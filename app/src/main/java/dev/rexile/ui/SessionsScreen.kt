@@ -176,7 +176,8 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
                             }
                         }
                         if (rows.isEmpty() && (query.isNotBlank() || show != Show.All)) continue
-                        item(key = "s:${s.id}") { SessionBlock(c, hub, st, s, rows, settings, now, selected, forceOpen = query.isNotBlank()) }
+                        // Two hosts can lead to the same server, so a session's ID alone may repeat.
+                        item(key = "s:${hub.host.id}:${s.id}") { SessionBlock(c, hub, st, s, rows, settings, now, selected, forceOpen = query.isNotBlank()) }
                     }
                 }
             }

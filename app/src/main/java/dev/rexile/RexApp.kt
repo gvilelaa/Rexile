@@ -231,21 +231,22 @@ class Graph(private val app: Application) {
 
     // ---- Terminals ----
 
-    private val open = object : LinkedHashMap<String, TerminalSession>(8, 0.75f, true) {}
+    /** By host and block, because two hosts can lead to the same server. */
+    private val open = LinkedHashMap<Pair<String, String>, TerminalSession>(8, 0.75f, true)
 
     /** Returns the terminal for a block, and keeps a few recent ones warm for quick switching. */
-    fun terminal(hub: HostHub, sessionId: String, blockId: String, keep: Set<String> = emptySet()): TerminalSession {
-        open[blockId]?.let { return it }
-        val t = TerminalSession(hub, sessionId, blockId, ::theme, ::applyText, hub.let { CoroutineScope(scope.coroutineContext + Dispatchers.Default) })
-        open[blockId] = t
-        val spare = open.keys.filter { it != blockId && it !in keep && hubList.value.none { h -> it in h.visibleBlocks.value } }
+    fun terminal(hub: HostHub, sessionId: String, blockId: String): TerminalSession {
+        val key = hub.host.id to blockId
+        open[key]?.let { return it }
+        val t = TerminalSession(hub, sessionId, blockId, ::theme, ::applyText, CoroutineScope(scope.coroutineContext + Dispatchers.Default))
+        open[key] = t
+        val spare = open.entries.filter { (k, v) -> k != key && k.second !in v.hub.visibleBlocks.value }.map { it.key }
         spare.take((open.size - 4).coerceAtLeast(0)).forEach { open.remove(it)?.close() }
         return t
     }
 
-    fun openTerminal(blockId: String): TerminalSession? = open[blockId]
-    fun closeTerminal(blockId: String) = open.remove(blockId)?.close()
-    private fun closeTerminals(hub: HostHub) = open.values.filter { it.hub === hub }.map { it.blockId }.forEach(::closeTerminal)
+    fun closeTerminal(blockId: String) = open.keys.filter { it.second == blockId }.forEach { open.remove(it)?.close() }
+    private fun closeTerminals(hub: HostHub) = open.keys.filter { it.first == hub.host.id }.forEach { open.remove(it)?.close() }
 
     fun applyText(t: NativeTerminal) {
         val s = settings.value
