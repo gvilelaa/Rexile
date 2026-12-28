@@ -356,6 +356,10 @@ class HostHub(
         if (mutable.value.blocks[blockId]?.unread == true) editBlock(blockId) { it.copy(unread = false) }
     }
 
+    fun markUnread(blockId: String) {
+        if (mutable.value.blocks[blockId]?.unread == false) editBlock(blockId) { it.copy(unread = true) }
+    }
+
     private suspend fun handle(conn: ControlConnection, e: RexEvent, scope: CoroutineScope) {
         val p = e.payload
         when (e.type) {

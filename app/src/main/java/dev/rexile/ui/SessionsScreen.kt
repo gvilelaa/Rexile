@@ -361,10 +361,16 @@ private fun SessionBlock(c: Controller, hub: HostHub, st: HostState, s: SessionV
                 item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Session, s.id, s.id, s.label) }
                 item("Move up", Glyphs.ArrowUp, enabled = i > 0) { c.attempt { hub.moveSession(s.id, all[i - 1]) } }
                 item("Move down", Glyphs.ArrowDown, enabled = i in 0 until all.lastIndex) { c.attempt { hub.moveSession(s.id, all.getOrNull(i + 2)) } }
-                item("Copy link", Glyphs.Link) { c.copy("rex://session?session=${s.id}") }
+                item("Copy session link", Glyphs.Link) { c.copy("rex://session?session=${s.id}") }
                 line()
-                item("Close session", Glyphs.Close, danger = true) { c.closeSession(hub, s) }
+                item("Close session", Glyphs.Close, danger = true) { c.confirmClose(hub, s) }
             }
+        }
+        if (!collapsed && s.tabs.isEmpty()) Row(
+            Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card).padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("No tabs", Modifier.weight(1f), color = rx.secondary)
+            BigButton("New tab", { c.newTab(hub, s.id) }, height = 38.dp, main = false)
         }
         AnimatedVisibility(!collapsed && rows.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
             Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card)) {
@@ -464,6 +470,11 @@ private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, u
             r.st.sessions.filter { it.id != s.id }.take(6).forEach { o ->
                 item("Move to ${o.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } }
             }
+            r.pane?.let { p ->
+                item("Copy tab link", Glyphs.Link) { c.copy(c.tabLink(s.id, p.blockId)) }
+                if (r.unread) item("Mark as read", Glyphs.Check) { r.tab.panes.forEach { hub.markRead(it.blockId) } }
+                else item("Mark as unread", Glyphs.Eye) { hub.markUnread(p.blockId) }
+            }
             line()
             item("Close tab", Glyphs.Close, danger = true) { c.closeTab(hub, s, r.tab) }
         }
@@ -525,10 +536,17 @@ private fun BottomBar(
                 }
                 Spacer(Modifier.width(10.dp))
                 val on = settings.activityView
-                RoundButton(
-                    Glyphs.Eye, if (on) "Show by session" else "Show agent activity", { c.graph.store.updateSettings { it.copy(activityView = !on) } }, size = 50.dp, elevation = 6.dp,
-                    container = if (on) rx.accent else rx.raised, tint = if (on) rx.onAccent else rx.content, onLongClick = { c.run("client.activity.next") }, badge = waiting && !on,
-                )
+                Box {
+                    var options by remember { mutableStateOf(false) }
+                    RoundButton(
+                        Glyphs.Eye, if (on) "Show by session. Hold for options" else "Show agent activity. Hold for options", { c.graph.store.updateSettings { it.copy(activityView = !on) } }, size = 50.dp, elevation = 6.dp,
+                        container = if (on) rx.accent else rx.raised, tint = if (on) rx.onAccent else rx.content, onLongClick = { options = true }, badge = waiting && !on,
+                    )
+                    Menu(options, { options = false }) {
+                        item("Next waiting agent", Glyphs.Hand) { c.run("client.activity.next") }
+                        item("Mark all as read", Glyphs.Check, enabled = hubs.any { h -> h.state.value.blocks.values.any { it.unread } }) { hubs.forEach { h -> h.state.value.blocks.forEach { (id, b) -> if (b.unread) h.markRead(id) } } }
+                    }
+                }
                 Spacer(Modifier.width(10.dp))
                 Box {
                     AddButton(drag) { adding = true }

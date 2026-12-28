@@ -116,7 +116,7 @@ private fun Overview(c: Controller, at: Screen.Overview, term: TermTheme) {
                     item("New tab", Glyphs.NewTab) { page?.let { c.newTab(hub, it.id) } }
                     item("Rename session…", Glyphs.Pencil) { page?.let { c.rename = RenameRequest(hub, LabelKind.Session, it.id, it.id, it.label) } }
                     line()
-                    item("Close session", Glyphs.Close, danger = true) { page?.let { c.closeSession(hub, it) } }
+                    item("Close session", Glyphs.Close, danger = true) { page?.let { c.confirmClose(hub, it) } }
                 }
             }
         }
@@ -165,6 +165,10 @@ private fun TabGrid(c: Controller, hub: HostHub, st: HostState, s: SessionView, 
     val tabs = order.mapNotNull { id -> s.tabs.firstOrNull { it.id == id } }
     // A tab on its own sits in the middle, not in the first column.
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    if (tabs.isEmpty()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("This session has no tabs", color = rx.secondary)
+        BigButton("New tab", { c.newTab(hub, s.id) }, Modifier.padding(top = 16.dp), Glyphs.NewTab)
+    }
     LazyVerticalGrid(
         GridCells.Adaptive(152.dp),
         (if (tabs.size == 1) Modifier.fillMaxHeight().width(220.dp) else Modifier.fillMaxSize()).pointerInput(s.id) {

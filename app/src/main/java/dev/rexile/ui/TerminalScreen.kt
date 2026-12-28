@@ -409,7 +409,8 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
             if (s != null && tab != null) Menu(tabMenu, { tabMenu = false }) {
                 item("Rename tab…", Glyphs.Pencil) { c.run("client.tab.rename") }
                 item("Rename session…", Glyphs.Pencil) { c.run("session.rename") }
-                item("Copy session link", Glyphs.Link) { c.run("session.copy_link") }
+                item("Copy tab link", Glyphs.Link) { c.run("session.copy_link") }
+                item("Mark as unread", Glyphs.Eye) { (tab.primary ?: pane)?.let { hub.markUnread(it.blockId) }; c.home() }
                 line()
                 item("Close other tabs", Glyphs.Close, enabled = s.tabs.size > 1) { c.run("client.tab.close_others") }
                 item("Close tab", Glyphs.Close, danger = true) { c.run("client.tab.close") }
