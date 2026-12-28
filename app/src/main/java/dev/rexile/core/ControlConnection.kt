@@ -12,8 +12,7 @@ import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
-import okhttp3.HttpUrl
-import okhttp3.OkHttpClient
+import dev.rexile.net.Route
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -47,8 +46,7 @@ data class Welcome(
  * new socket needs a fresh read of the server's state anyway.
  */
 class ControlConnection private constructor(
-    private val url: HttpUrl,
-    private val http: OkHttpClient,
+    private val route: Route,
 ) : WebSocketListener() {
     private val nextId = AtomicLong()
     private val waiting = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
@@ -63,14 +61,27 @@ class ControlConnection private constructor(
         private set
 
     private lateinit var socket: WebSocket
-    private lateinit var hello: String
+    private val opened = CompletableDeferred<Unit>()
+
+    /** When the oldest request was sent that nothing has followed, by [System.nanoTime], or 0. The server answers every request. */
+    @Volatile var askedAt = 0L
+        private set
+
+    /** How much has been sent since [askedAt], which takes a while on a slow network. */
+    @Volatile var askedBytes = 0L
+        private set
+
+    /** Wakes whoever watches over this connection, when a request begins a wait. */
+    val asked = Channel<Unit>(Channel.CONFLATED)
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
-        // OkHttp leaves messages under 1 KiB uncompressed, as the protocol asks for a hello.
-        webSocket.send(hello)
+        opened.complete(Unit)
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {
+        route.heard()
+        askedAt = 0
+        askedBytes = 0
         val m = RexJson.parseToJsonElement(text) as? JsonObject ?: return
         when (m.str("type")) {
             "welcome" -> {
@@ -126,11 +137,22 @@ class ControlConnection private constructor(
 
     private fun fail(cause: Throwable) {
         if (!closedFlag.compareAndSet(false, true)) return
+        opened.completeExceptionally(cause)
         welcome.completeExceptionally(cause)
         waiting.values.forEach { it.completeExceptionally(IOException("The connection dropped.", cause)) }
         waiting.clear()
         eventChannel.close()
         closed.complete(cause)
+    }
+
+    /** Starts the wait before sending, because the answer can be back before this thread goes on. */
+    private fun sendTimed(text: String): Boolean {
+        askedBytes += text.length
+        if (askedAt == 0L) {
+            askedAt = System.nanoTime()
+            asked.trySend(Unit)
+        }
+        return socket.send(text)
     }
 
     /** Queues a request at once, in call order, and returns its pending result. */
@@ -150,7 +172,7 @@ class ControlConnection private constructor(
         if (text.length > max || (text.length * 3L > max && text.encodeToByteArray().size > max)) {
             waiting.remove(id)
             result.completeExceptionally(RexException("too_large", "That's too large to send in one message.", 413))
-        } else if (closedFlag.get() || !socket.send(text)) {
+        } else if (closedFlag.get() || !sendTimed(text)) {
             waiting.remove(id)
             result.completeExceptionally(IOException("Not connected."))
         }
@@ -176,34 +198,46 @@ class ControlConnection private constructor(
         fail(CancellationException("Closed by the app."))
     }
 
+    /** Drops a connection that went silent. The server holds the client for a resume. */
+    fun giveUp() {
+        socket.cancel()
+        fail(java.net.SocketTimeoutException("The server stopped answering."))
+    }
+
+    /** Introduces this app. The server waits 5 seconds for it after [dial]. */
+    suspend fun greet(client: ClientInfo, reconnectToken: String?, timeoutMs: Long = 20_000) {
+        // OkHttp leaves messages under 1 KiB uncompressed, as the protocol asks for a hello.
+        socket.send(buildJsonObject {
+            put("type", "hello")
+            put("api_revision", API_REVISION)
+            if (reconnectToken != null) put("reconnect_token", reconnectToken)
+            putJsonObject("client") {
+                put("kind", "app")
+                put("platform", "other")
+                put("name", client.name)
+                put("version", client.version)
+                put("label", client.label.take(40))
+            }
+        }.toString())
+        try {
+            withTimeout(timeoutMs) { welcome.await() }
+        } catch (e: Throwable) {
+            socket.cancel()
+            throw e
+        }
+    }
+
     companion object {
-        suspend fun open(
-            url: HttpUrl,
-            http: OkHttpClient,
-            client: ClientInfo,
-            reconnectToken: String?,
-            timeoutMs: Long = 12_000,
-        ): ControlConnection {
-            val c = ControlConnection(url, http)
-            c.hello = buildJsonObject {
-                put("type", "hello")
-                put("api_revision", API_REVISION)
-                if (reconnectToken != null) put("reconnect_token", reconnectToken)
-                putJsonObject("client") {
-                    put("kind", "app")
-                    put("platform", "other")
-                    put("name", client.name)
-                    put("version", client.version)
-                    put("label", client.label.take(40))
-                }
-            }.toString()
+        /** Opens the socket and says nothing yet, so that several addresses can be tried side by side. */
+        suspend fun dial(route: Route, timeoutMs: Long = 25_000): ControlConnection {
+            val c = ControlConnection(route)
             val request = Request.Builder()
-                .url(url.newBuilder().encodedPath("/api/control").build())
+                .url(route.url.newBuilder().encodedPath("/api/control").build())
                 .header("Sec-WebSocket-Protocol", CONTROL_PROTOCOL)
                 .build()
-            c.socket = http.newWebSocket(request, c)
+            c.socket = route.http.newWebSocket(request, c)
             try {
-                withTimeout(timeoutMs) { c.welcome.await() }
+                withTimeout(timeoutMs) { c.opened.await() }
             } catch (e: Throwable) {
                 c.socket.cancel()
                 throw e

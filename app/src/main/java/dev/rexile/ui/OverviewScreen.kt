@@ -249,7 +249,7 @@ private fun TabCard(c: Controller, hub: HostHub, s: SessionView, r: TabRow, curr
             }
             Menu(menu, { menu = false }) {
                 item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Tab, s.id, r.tab.id, r.tab.label) }
-                r.st.sessions.filter { it.id != s.id }.take(6).forEach { o -> item("Move to ${o.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } } }
+                hub.state.value.sessions.filter { it.id != s.id }.take(6).forEach { o -> item("Move to ${o.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } } }
                 line()
                 item("Close tab", Glyphs.Close, danger = true) { c.closeTab(hub, s, r.tab) }
             }
@@ -269,9 +269,9 @@ private fun Preview(c: Controller, hub: HostHub, sessionId: String, blockId: Str
     var term by remember(blockId) { mutableStateOf<NativeTerminal?>(null) }
     VisibleEffect(hub, sessionId, blockId, theme) {
         var last: String? = null
-        var interval = 3_000L
+        var interval = 4_000L
         while (true) {
-            val text = hub.preview(sessionId, blockId)
+            val text = hub.previewEnd(sessionId, blockId)
             if (text != null && text != last) {
                 val size = runCatching { hub.terminal(sessionId, blockId, "size") }.getOrNull()
                 val cols = size?.int("columns") ?: 80
@@ -291,9 +291,10 @@ private fun Preview(c: Controller, hub: HostHub, sessionId: String, blockId: Str
                 term = t
                 old?.free()
                 last = text
-                interval = 3_000L
-            } else interval = minOf(interval * 2, 15_000L)
-            delay(interval)
+                interval = 4_000L
+            } else interval = minOf(interval * 2, 30_000L)
+            // On a slow network a miniature isn't worth much of what there is.
+            delay(interval + hub.rttMs * 10)
         }
     }
     DisposableEffect(blockId) { onDispose { term?.free(); term = null } }

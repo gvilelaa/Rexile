@@ -4,8 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.withTimeout
-import okhttp3.HttpUrl
-import okhttp3.OkHttpClient
+import dev.rexile.net.Route
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -54,9 +53,13 @@ object Handshake {
 }
 
 /** One data WebSocket after its handshake. Bytes arrive in order through [incoming]. */
-class DataChannel private constructor() : WebSocketListener() {
-    private lateinit var first: ByteArray
+class DataChannel private constructor(private val route: Route) : WebSocketListener() {
     private lateinit var socket: WebSocket
+    private val opened = CompletableDeferred<Unit>()
+
+    /** When anything last arrived, by [System.nanoTime]. */
+    @Volatile var heardAt = System.nanoTime()
+        private set
     private val handshake = CompletableDeferred<Handshake.DataWelcome>()
 
     // OkHttp delivers messages on its reader thread. Slow consumers apply TCP
@@ -67,10 +70,12 @@ class DataChannel private constructor() : WebSocketListener() {
     val closed = CompletableDeferred<Int>()
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
-        webSocket.send(first.toByteString())
+        opened.complete(Unit)
     }
 
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+        heardAt = System.nanoTime()
+        route.heard()
         if (!handshake.isCompleted) {
             try {
                 handshake.complete(Handshake.parse(bytes.toByteArray()))
@@ -90,7 +95,9 @@ class DataChannel private constructor() : WebSocketListener() {
     override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = end(-1, t.message)
 
     private fun end(code: Int, reason: String?) {
-        handshake.completeExceptionally(RexException("closed", reason ?: "The data connection closed.", code))
+        val why = RexException("closed", reason ?: "The data connection closed.", code)
+        opened.completeExceptionally(why)
+        handshake.completeExceptionally(why)
         incoming.close()
         closed.complete(code)
     }
@@ -104,34 +111,47 @@ class DataChannel private constructor() : WebSocketListener() {
         socket.close(1000, null)
     }
 
+    /** Gives up on a connection that went silent. What has arrived can still be read. */
+    fun abort() = socket.cancel()
+
     /** Drops the connection and leaves the stream waiting for a resume. */
     fun drop() {
         incoming.cancel()
         socket.cancel()
     }
 
+    val isOpen get() = opened.isCompleted
+
+    /** Whether the connection ended, or never came to be. */
+    val gone get() = closed.isCompleted
+
+    /** Sends the first message, which the server waits 5 seconds for after [dial]. */
+    suspend fun greet(firstMessage: ByteArray): Handshake.DataWelcome = try {
+        withTimeout(25_000) {
+            opened.await()
+            socket.send(firstMessage.toByteString())
+            handshake.await()
+        }
+    } catch (e: Throwable) {
+        drop()
+        throw e
+    }
+
     companion object {
-        suspend fun open(
-            url: HttpUrl,
-            http: OkHttpClient,
-            protocol: String,
-            firstMessage: ByteArray,
-        ): Pair<DataChannel, Handshake.DataWelcome> {
-            val c = DataChannel()
-            c.first = firstMessage
-            c.socket = http.newWebSocket(
+        /** Starts to open a socket and returns at once, so that the way is ready by the time there's a ticket. */
+        fun dial(route: Route, protocol: String): DataChannel {
+            val c = DataChannel(route)
+            c.socket = route.data.newWebSocket(
                 Request.Builder()
-                    .url(url.newBuilder().encodedPath("/api/data").build())
+                    .url(route.url.newBuilder().encodedPath("/api/data").build())
                     .header("Sec-WebSocket-Protocol", protocol)
                     .build(),
                 c,
             )
-            return try {
-                c to withTimeout(12_000) { c.handshake.await() }
-            } catch (e: Throwable) {
-                c.drop()
-                throw e
-            }
+            return c
         }
+
+        suspend fun open(route: Route, protocol: String, firstMessage: ByteArray): Pair<DataChannel, Handshake.DataWelcome> =
+            dial(route, protocol).let { it to it.greet(firstMessage) }
     }
 }

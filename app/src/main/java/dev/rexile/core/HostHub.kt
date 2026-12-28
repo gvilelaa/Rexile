@@ -4,7 +4,9 @@ import dev.rexile.data.Host
 import dev.rexile.net.Address
 import dev.rexile.net.Route
 import dev.rexile.net.Router
+import dev.rexile.net.SignInRefused
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -41,12 +44,22 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.util.UUID
 
-/** A short outage gets two more attempts. After that wait for an explicit retry. */
+/** How many failures in a row it takes to call a server unreachable. Attempts go on after that, further and further apart. */
+internal const val GIVE_UP = 3
+
+/**
+ * How long to wait before the next attempt, or null when another can't help. Most drops last a moment, so the first
+ * attempts come quickly. A server that's off costs less and less. A change of network ends any wait at once.
+ */
 internal fun reconnectDelay(attempt: Int, fatal: Boolean, background: Boolean): Long? = when {
-    fatal || attempt >= 3 -> null
-    attempt == 1 -> if (background) 5_000L else 2_000L
-    else -> if (background) 30_000L else 10_000L
+    fatal -> null
+    background -> longArrayOf(1_000, 5_000, 15_000, 60_000, 180_000, 600_000, 900_000)[(attempt - 1).coerceIn(0, 6)]
+    else -> longArrayOf(300, 1_500, 4_000, 8_000, 15_000, 30_000, 60_000)[(attempt - 1).coerceIn(0, 6)]
 }
+
+/** How long an answer may take. A network that has shown itself to be slow gets longer. */
+internal fun patience(rttMs: Long, unansweredBytes: Long, hurry: Boolean): Long =
+    (if (hurry) (rttMs * 5).coerceIn(4_000, 12_000) else (rttMs * 10).coerceIn(10_000, 25_000)) + unansweredBytes / 10
 
 enum class LinkState { Off, Connecting, Online, Reconnecting, Failed }
 
@@ -91,6 +104,8 @@ class HostHub(
     /** What this app offers to key bindings, as client.keymap takes it. */
     private val offer: () -> JsonObject? = { null },
     private val initialTheme: suspend (HostHub) -> Unit = {},
+    /** Whether the phone has a network. Without one there's no use in trying. */
+    private val networkUp: () -> Boolean = { true },
 ) {
     @Volatile var host: Host = host
         private set
@@ -104,9 +119,16 @@ class HostHub(
     private val keys = MutableStateFlow<Keymap?>(null)
     val keymap: StateFlow<Keymap?> = keys
 
-    private suspend fun loadKeymap(conn: ControlConnection) {
+    /** What the keymap was made from. The server gives the same answer until its config, or this app's part, changes. */
+    private var keymapFrom: Any? = null
+
+    private suspend fun loadKeymap(conn: ControlConnection, from: Any? = null) {
         val o = offer() ?: return
-        runCatching { Keymap.parse(conn.call("client.keymap") { o.forEach { (k, v) -> put(k, v) } }) }.onSuccess { keys.value = it }
+        if (from != null && keys.value != null && keymapFrom == from to o) return
+        runCatching { Keymap.parse(conn.call("client.keymap") { o.forEach { (k, v) -> put(k, v) } }) }.onSuccess {
+            keys.value = it
+            keymapFrom = from?.let { f -> f to o }
+        }
     }
 
     private class Live(val conn: ControlConnection, val route: Route)
@@ -115,6 +137,10 @@ class HostHub(
     @Volatile private var themeRead: Job? = null
     suspend fun awaitTheme() { themeRead?.join() }
 
+    /** Waits until the layout of every session is known. */
+    @Volatile private var viewsRead: Job? = null
+    suspend fun awaitViews() { viewsRead?.join() }
+
     private var runner: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var reconnectToken: String? = null
@@ -122,7 +148,23 @@ class HostHub(
     private val attached = HashSet<String>()
     private val attachLock = Mutex()
     private val refreshing = HashSet<String>()
-    private val blockReads = Semaphore(12)
+    private val blockReads = Semaphore(24)
+
+    /** The way to the server, from the moment it's open. Streams can start before the control connection is ready. */
+    private val way = MutableStateFlow<Route?>(null)
+
+    /** Terminals that want their output, with their sessions, so that one request can bring what they need. */
+    private val wanted = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val tickets = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()
+
+    /** Fires when it's worth trying again at once: the network came back, or the server did. */
+    private val hintFlow = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val hints: SharedFlow<Unit> = hintFlow
+
+    /** The last measured time for a message to get there and back. */
+    @Volatile var rttMs = 0L
+        private set
+    @Volatile private var hurry = false
 
     /** Blocks on screen now, which never count as unread. */
     val visibleBlocks = MutableStateFlow<Set<String>>(emptySet())
@@ -148,11 +190,78 @@ class HostHub(
         host = h
         if (changed) {
             lastGood = null
+            way.value = null
             if (runner != null) restart()
         }
     }
 
+    /** While the app is away, only what's worth a notification matters. The rest waits until someone looks. */
     @Volatile var background = false
+        set(v) {
+            field = v
+            if (!v) {
+                if (unanswered) wake.trySend(Unit)
+                flushSoon()
+                checkUp()
+                live.value?.conn?.let { conn -> scope.launch { catchUp(conn) } }
+            }
+        }
+
+    /** Makes sure now that the connection still works, as after a change of network or a long sleep. */
+    fun checkUp() {
+        val conn = live.value?.conn ?: return nudge()
+        hurry = true
+        beat(conn)
+    }
+
+    /** [checkUp], for when Android wakes the app for only a few seconds. Returns once it's known how things are. */
+    suspend fun checkUpAndWait() {
+        val began = System.nanoTime()
+        val l = live.value
+        checkUp()
+        withTimeoutOrNull(9_000) {
+            if (l != null) while (l.route.heardAt < began && !l.conn.closed.isCompleted) delay(50)
+            // Back online, or it's clear that this won't be the time.
+            if (l == null || l.conn.closed.isCompleted) state.first { it.link == LinkState.Online || it.link == LinkState.Off }
+        }
+    }
+
+    /** The smallest thing that the server answers. Naming this client what it's called already changes nothing. */
+    private fun beat(conn: ControlConnection) {
+        val at = System.nanoTime()
+        conn.send("client.set_label", buildJsonObject { put("label", shortLabel(clientInfo().label)) }).invokeOnCompletion { e ->
+            if (e == null) {
+                val took = (System.nanoTime() - at) / 1_000_000
+                rttMs = if (rttMs == 0L) took else (rttMs * 3 + took) / 4
+            }
+        }
+    }
+
+    /**
+     * Notices when the server is gone without a word, and does nothing while there's other traffic. The server pings
+     * every 2 minutes, which keeps the way open, so in the background a sign of life every few minutes will do.
+     */
+    private suspend fun keepWatch(l: Live) {
+        val conn = l.conn
+        while (!conn.closed.isCompleted) {
+            currentCoroutineContext().ensureActive()
+            val now = System.nanoTime()
+            val asked = conn.askedAt
+            if (asked != 0L) {
+                val left = patience(rttMs, conn.askedBytes, hurry) - (now - maxOf(asked, l.route.heardAt)) / 1_000_000
+                if (left <= 0) {
+                    // It may have been the network that's slower than it seemed, so allow the next one more.
+                    rttMs = (rttMs * 2).coerceIn(1_000, 5_000)
+                    return conn.giveUp()
+                }
+                delay(left.coerceIn(100, 2_000))
+                continue
+            }
+            hurry = false
+            val left = (if (background) 240_000L else 20_000L) - (now - l.route.heardAt) / 1_000_000
+            if (left <= 0) beat(conn) else withTimeoutOrNull(left) { conn.asked.receive() }
+        }
+    }
 
     fun start() {
         if (runner?.isActive == true) return
@@ -165,6 +274,8 @@ class HostHub(
         runner = null
         val l = live.value
         live.value = null
+        way.value = null
+        synchronized(outbox) { outbox.clear() }
         l?.conn?.close(clean)
         job.cancel()
         scope.launch(Dispatchers.IO) {
@@ -183,14 +294,19 @@ class HostHub(
 
     /** Skips the current backoff, such as when the network came back. */
     fun nudge() {
-        if (state.value.link == LinkState.Reconnecting) wake.trySend(Unit)
+        if (!unanswered && (state.value.link == LinkState.Reconnecting || state.value.link == LinkState.Failed)) wake.trySend(Unit)
+        hintFlow.tryEmit(Unit)
     }
+
+    /** Whether a sign-in failed while the app was away. */
+    @Volatile private var unanswered = false
 
     private suspend fun run() {
         var attempt = 0
         while (true) {
             wake.tryReceive()
-            mutable.update { it.copy(link = if (it.views.isEmpty() && it.connectedAt == 0L) LinkState.Connecting else LinkState.Reconnecting) }
+            // A server that's been out of reach for a while stays marked so, instead of flickering with every attempt.
+            if (attempt < GIVE_UP) mutable.update { it.copy(link = if (it.views.isEmpty() && it.connectedAt == 0L) LinkState.Connecting else LinkState.Reconnecting) }
             val started = System.currentTimeMillis()
             val error = try {
                 session()
@@ -206,16 +322,30 @@ class HostHub(
             val connectedAt = mutable.value.connectedAt
             if (connectedAt >= started && System.currentTimeMillis() - connectedAt > 20_000) attempt = 0
             attempt++
-            val fatal = error is RexException && error.code == "forbidden"
+            val fatal = error is RexException && error.code == "forbidden" || error is SignInRefused
             val wait = reconnectDelay(attempt, fatal, background)
             mutable.update {
                 it.copy(
-                    link = if (wait == null) LinkState.Failed else LinkState.Reconnecting,
+                    link = if (wait == null || attempt >= GIVE_UP) LinkState.Failed else LinkState.Reconnecting,
                     error = readable(error), route = null, drops = it.drops + 1,
                 )
             }
-            if (wait == null) kotlinx.coroutines.awaitCancellation()
-            withTimeoutOrNull(wait) { wake.receive() }
+            if (wait == null) {
+                if (!background) kotlinx.coroutines.awaitCancellation()
+                // A sign-in may have asked for something with nobody there to answer. Ask again once there is.
+                unanswered = true
+                try {
+                    if (background) wake.receive()
+                } finally {
+                    unanswered = false
+                }
+                attempt = 0
+                continue
+            }
+            // Without a network, only its return matters. A little chance keeps several phones from coming back in step.
+            val patient = if (networkUp()) wait + (wait * Math.random() / 5).toLong() else 300_000L
+            // Something changed for the better, so start over with quick attempts, if someone is there to see it.
+            if (withTimeoutOrNull(patient) { wake.receive() } != null && !background) attempt = 0
         }
     }
 
@@ -229,50 +359,129 @@ class HostHub(
 
     /** Connects, stays until the connection ends, and returns why it did. */
     private suspend fun session(): Throwable {
-        val all = router.candidates(host)
-        if (all.isEmpty()) return IllegalArgumentException("This host has no address.")
-        val ordered = listOfNotNull(lastGood) + all.filter { it != lastGood }
-        var firstError: Throwable? = null
-        for (address in ordered) {
-            var route: Route? = null
-            try {
-                route = router.open(host, address)
-                val conn = ControlConnection.open(route.url, route.http, clientInfo(), reconnectToken)
-                lastGood = address
-                val mine = Live(conn, route)
-                try {
-                    return serve(mine)
-                } finally {
-                    // Only this connection's. A quick restart may already have set up the next one.
-                    live.compareAndSet(mine, null)
-                    conn.close(clean = false)
+        var held: Pair<Route, ControlConnection>? = null
+        val (route, conn) = try {
+            reach { held = it }
+        } catch (e: CancellationException) {
+            // Stopped between getting through and getting here.
+            held?.let { (route, conn) -> conn.close(clean = false); route.close() }
+            if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            return e
+        } catch (e: Throwable) {
+            return e
+        }
+        val mine = Live(conn, route)
+        try {
+            way.value = route
+            val at = System.nanoTime()
+            conn.greet(clientInfo(), reconnectToken)
+            rttMs = maxOf(rttMs / 2, (System.nanoTime() - at) / 1_000_000)
+            lastGood = route.address
+            return serve(mine)
+        } catch (e: CancellationException) {
+            if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            return e
+        } catch (e: Throwable) {
+            return e
+        } finally {
+            // Only this connection's. A quick restart may already have set up the next one.
+            live.compareAndSet(mine, null)
+            conn.close(clean = false)
+            // A stream can resume by itself over the web, but not through an SSH login that's gone.
+            if (route.address is Address.Ssh) way.compareAndSet(route, null)
+            route.close()
+        }
+    }
+
+    /**
+     * Opens the way that answers first. Each address gets a head start on the next one, which begins at once when it
+     * fails. One that needs a login never runs beside another, because it may have to ask the person something.
+     */
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private suspend fun reach(hold: (Pair<Route, ControlConnection>) -> Unit): Pair<Route, ControlConnection> = coroutineScope {
+        val good = lastGood
+        // The one that worked last goes first, still ahead of the other ways to that same address and never beside them.
+        val choices = router.choices(host).map { ways -> if (good in ways) listOfNotNull(good) + (ways - good!!) else ways }.sortedByDescending { good in it }
+        if (choices.isEmpty()) throw IllegalArgumentException("This host has no address.")
+        val won = CompletableDeferred<Pair<Route, ControlConnection>?>()
+        val failures = arrayOfNulls<Throwable>(choices.size)
+        val jobs = ArrayList<Job>()
+        choices.forEachIndexed { i, ways ->
+            val before = jobs.toList()
+            jobs += launch {
+                val login = choices.take(i + 1).any { it.any { way -> way is Address.Ssh } }
+                if (login) before.joinAll() else before.lastOrNull()?.let { withTimeoutOrNull(1_500) { it.join() } }
+                // The ways to one address go in order, so that a slow HTTPS never loses to plain HTTP.
+                for (address in ways) {
+                    var route: Route? = null
+                    try {
+                        route = router.open(host, address)
+                        val got = route to ControlConnection.dial(route)
+                        if (won.complete(got)) route = null else got.second.close(clean = false)
+                        return@launch
+                    } catch (e: CancellationException) {
+                        if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                        failures[i] = failures[i] ?: e
+                    } catch (e: Throwable) {
+                        failures[i] = failures[i] ?: e
+                        if (e is RexException && e.code == "forbidden") break
+                    } finally {
+                        route?.close()
+                    }
                 }
-            } catch (e: CancellationException) {
-                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                firstError = firstError ?: e
-            } catch (e: Throwable) {
-                // The first address says the most: later ones are usually guesses.
-                firstError = firstError ?: e
-                if (e is RexException && e.code == "forbidden") return e
-            } finally {
-                route?.close()
             }
         }
-        return firstError ?: IllegalStateException("Couldn't connect.")
+        launch {
+            jobs.joinAll()
+            // The first address says the most: later ones are usually guesses.
+            won.completeExceptionally(failures.firstOrNull { it is RexException && it.code == "forbidden" || it is SignInRefused } ?: failures.firstNotNullOfOrNull { it } ?: IllegalStateException("Couldn't connect."))
+        }
+        var taken = false
+        try {
+            won.await()!!.also { hold(it); taken = true }
+        } finally {
+            coroutineContextCancelChildren()
+            // Stopped just as one of them got through.
+            if (!taken && !won.complete(null) && won.getCompletionExceptionOrNull() == null) won.getCompleted()?.let { (route, conn) ->
+                conn.close(clean = false)
+                route.close()
+            }
+        }
     }
 
     private suspend fun serve(l: Live): Throwable = coroutineScope {
         val conn = l.conn
-        if (!conn.info.resumed) attachLock.withLock { attached.clear() }
+        val watch = launch { keepWatch(l) }
+        val had = attachLock.withLock { attached.toSet().also { if (!conn.info.resumed) attached.clear() } }
         reconnectToken = conn.info.reconnectToken ?: reconnectToken
-        val boot = conn.call("session.bootstrap") {
+        val views = mutable.value.views
+        synchronized(touched) { touched.clear() }
+        tickets.clear()
+        // One request brings the sessions in use, laid out, with a ticket for each terminal.
+        val boot = conn.call("session.bootstrap", timeoutMs = 30_000) {
             put("event_scope", "all")
-            putJsonArray("attach_session_ids") { attached.forEach { add(it) } }
+            putJsonArray("attach_session_ids") { (had + wanted.values).forEach { add(it) } }
+            if (wanted.isNotEmpty()) putJsonArray("data_tickets") {
+                addJsonObject { put("creator_name", TERMINAL); put("data_ref_id", "terminal"); put("subprotocol", TERMINAL_PROTOCOL) }
+            }
         }
         val status = boot.obj("server_status")
         val sessions = boot.obj("attach_all")?.arr("sessions")?.objects().orEmpty().mapNotNull { it.str("session_id") }
-        mutable.update { it.copy(serverHostId = status?.str("host_id"), route = l.route.description) }
-        loadAll(conn, sessions)
+        val mine = boot.arr("attached_sessions").objects().mapNotNull { it.obj("view") }.map(::parseSessionView)
+        attachLock.withLock { mine.forEach { attached += it.id } }
+        boot.arr("data_tickets").objects().forEach { t ->
+            val block = t.str("block_id") ?: return@forEach
+            if (wanted.containsKey(block)) t.str("ticket")?.let { tickets[block] = it to System.nanoTime() + (t.long("expires_in_ms") ?: 0) * 1_000_000 * 3 / 4 }
+        }
+        mutable.update { s ->
+            s.copy(
+                serverHostId = status?.str("host_id"), route = l.route.description, order = sessions,
+                views = s.views.filterKeys { it in sessions } + mine.associateBy { it.id },
+            )
+        }
+        // Set before the connection is published, because terminals wait for it. It starts below.
+        val layouts = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { loadViews(conn, sessions, mine) }
+        viewsRead = layouts
         themeRead = launch {
             try {
                 initialTheme(this@HostHub)
@@ -282,75 +491,158 @@ class HostHub(
                 // An unavailable terminal should never prevent the host from connecting.
             }
         }
-        live.value = l
-        mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
-        launch { runCatching { conn.call("server.version") }.getOrNull()?.let { v -> mutable.update { it.copy(serverVersion = v.str("rex_version") ?: v.str("version")) } } }
-        launch { loadKeymap(conn) }
+        // Keys typed during the outage go first, in order.
+        synchronized(outbox) {
+            val now = android.os.SystemClock.elapsedRealtimeNanos()
+            outbox.forEach { (at, method, payload) -> if (now - at < TYPE_AHEAD_NS) conn.send(method, payload) }
+            outbox.clear()
+            live.value = l
+        }
+        fun online() = mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
+        // With every session known from before there's something to show already, and the rest catches up.
+        val known = sessions.all { it in views || mine.any { v -> v.id == it } }
+        if (known) online()
+        hintFlow.tryEmit(Unit)
         val pump = launch { for (e in conn.events) handle(conn, e, this@coroutineScope) }
+        launch {
+            layouts.join()
+            if (!known) online()
+            loadBlocks(conn)
+        }
+        val run = status?.str("instance_id")
+        if (run == null || run != versionFrom || mutable.value.serverVersion == null) launch {
+            runCatching { conn.call("server.version") }.getOrNull()?.let { v ->
+                versionFrom = run
+                mutable.update { it.copy(serverVersion = v.str("rex_version") ?: v.str("version")) }
+            }
+        }
+        launch { loadKeymap(conn, status?.obj("config")?.let { Triple(run, it.long("generation"), it.str("hash")) }) }
         val reason = conn.closed.await()
+        watch.cancel()
         pump.cancel()
         coroutineContextCancelChildren()
         reason
     }
 
+    private var versionFrom: String? = null
+
     private fun CoroutineScope.coroutineContextCancelChildren() = coroutineContext[Job]?.children?.forEach { it.cancel() }
 
-    private suspend fun loadAll(conn: ControlConnection, ids: List<String>) = coroutineScope {
-        val views = ids.map { id -> async { runCatching { parseSessionView(conn.call("session.view") { put("session_id", id) }) }.getOrNull() } }.awaitAll().filterNotNull()
+    /** Reads the layouts that the first request didn't bring. */
+    private suspend fun loadViews(conn: ControlConnection, ids: List<String>, have: List<SessionView>) = coroutineScope {
+        val rest = ids.filter { id -> have.none { it.id == id } }
+        val views = rest.map { id -> async { readView(conn, id) } }.awaitAll().filterNotNull()
         mutable.update { s ->
-            val present = views.flatMap { it.tabs }.flatMap { it.panes }.map { it.blockId }.toSet()
-            s.copy(order = ids, views = views.associateBy { it.id }, blocks = s.blocks.filterKeys { it in present })
+            // A layout that an event brought in the meantime may be newer.
+            val next = s.views + views.filter { v -> (s.views[v.id]?.revision ?: -1) <= v.revision }.associateBy { it.id }
+            val present = next.values.flatMap { it.tabs }.flatMap { it.panes }.mapTo(HashSet()) { it.blockId }
+            s.copy(views = next, blocks = s.blocks.filterKeys { it in present })
         }
-        // During bootstrap the event pump hasn't started. Publish once, avoiding
-        // a copy of the full map and a screen update for every individual pane.
+    }
+
+    private suspend fun readView(conn: ControlConnection, id: String): SessionView? =
+        runCatching { parseSessionView(conn.call("session.view", timeoutMs = 30_000) { put("session_id", id) }) }.getOrNull()
+
+    private class Loaded(val process: JsonObject?, val title: JsonObject?, val status: JsonObject?)
+
+    /** Asks about every terminal, those on screen first. In the background only the agents matter. */
+    private suspend fun loadBlocks(conn: ControlConnection) = coroutineScope {
+        val quiet = background
+        if (quiet) stale = true
         val before = mutable.value.blocks
-        val requests = views.flatMap { v ->
-            v.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { pane ->
-                async { readBlock(conn, v.id, pane.blockId, before[pane.blockId] ?: BlockInfo()) }
-            }
-        }
-        val loaded = requests.awaitAll().associate { (id, info) -> id to info }
-        mutable.update { state ->
-            state.copy(blocks = loaded.mapValues { (id, info) ->
-                if (info.unread && state.blocks[id]?.unread == false) info.copy(unread = false) else info
-            })
-        }
-        // A live connection may have missed the transition while the network was down.
-        if (background) for (v in views) for (tab in v.tabs) for (pane in tab.panes) {
-            val id = pane.blockId
-            val old = before[id] ?: continue
-            val current = loaded[id]?.status ?: continue
-            if (current.needsAlertAfter(old.statuses[current.id])) {
+        val on = visibleBlocks.value
+        val panes = mutable.value.sessions.flatMap { v -> v.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { v.id to it.blockId } }.sortedByDescending { it.second in on }
+        for ((sid, id) in panes) launch {
+            val got = readBlock(conn, sid, id, statusOnly = quiet)
+            editBlock(id, soon = !quiet) { it.with(id, got) }
+            // The connection may have missed the change while the network was down.
+            val old = before[id] ?: return@launch
+            val current = mutable.value.blocks[id]?.status ?: return@launch
+            if (quiet && current.needsAlertAfter(old.statuses[current.id])) {
                 editBlock(id) { it.copy(unread = true) }
-                signalFlow.emit(HubSignal.Status(v.id, id, current))
+                signalFlow.emit(HubSignal.Status(sid, id, current))
             }
         }
     }
 
-    private suspend fun readBlock(conn: ControlConnection, sessionId: String, id: String, old: BlockInfo): Pair<String, BlockInfo> = coroutineScope {
+    private suspend fun readBlock(conn: ControlConnection, sessionId: String, id: String, statusOnly: Boolean = false): Loaded = coroutineScope {
         val args = blockArgs(sessionId, id)
         fun get(method: String) = async {
-            blockReads.withPermit { runCatching { conn.call("$TERMINAL.$method", args) }.getOrNull() }
+            blockReads.withPermit { runCatching { conn.call("$TERMINAL.$method", args, 30_000) }.getOrNull() }
         }
-        val process = get("process")
-        val title = get("title")
         val status = get("program_status")
-        val pr = process.await()
-        id to old.copy(
-            process = (pr?.obj("foreground") ?: pr?.obj("child"))?.let(::parseProcess) ?: old.process,
-            home = pr?.str("home") ?: old.home,
-            title = title.await()?.str("title")?.let(::plainText) ?: old.title,
-            exited = pr?.obj("last_exit") != null && pr.obj("child") == null,
-            statuses = status.await()?.arr("records")?.objects()?.map(::parseProgramStatus)?.associateBy { it.id } ?: old.statuses,
+        val process = if (statusOnly) null else get("process")
+        val title = if (statusOnly) null else get("title")
+        Loaded(process?.await(), title?.await(), status.await())
+    }
+
+    /** What events have said since the connection began, as block and kind. It's newer than an answer that was on its way. */
+    private val touched = HashSet<String>()
+    private fun touch(id: String, kind: String) = synchronized(touched) { touched.add("$id/$kind") }
+    private fun touched(id: String, kind: String) = synchronized(touched) { "$id/$kind" in touched }
+
+    private fun BlockInfo.with(id: String, l: Loaded): BlockInfo {
+        val pr = l.process
+        // One that was removed while the answer was on its way stays gone.
+        val records = l.status?.arr("records")?.objects()?.map(::parseProgramStatus)?.associateBy { it.id }?.filterKeys { !touched(id, "gone:$it") }
+        return copy(
+            process = process.takeIf { touched(id, "process") } ?: (pr?.obj("foreground") ?: pr?.obj("child"))?.let(::parseProcess) ?: process,
+            home = pr?.str("home") ?: home,
+            title = title.takeIf { touched(id, "title") } ?: l.title?.str("title")?.let(::plainText) ?: title,
+            exited = if (pr == null) exited else touched(id, "exited") || pr.obj("last_exit") != null && pr.obj("child") == null,
+            statuses = when {
+                records == null -> statuses
+                !touched(id, "status") -> records
+                else -> records + statuses.filter { (k, v) -> v.updatedAt >= (records[k]?.updatedAt ?: Long.MIN_VALUE) }
+            },
         )
     }
 
-    private fun editBlock(id: String, f: (BlockInfo) -> BlockInfo) =
-        mutable.update { state ->
-            val old = state.blocks[id]
-            val next = f(old ?: BlockInfo())
-            if (next == old) state else state.copy(blocks = state.blocks + (id to next))
+    /** Changes that nobody needs to see at once, such as a title that a program animates. The latest of a kind counts. */
+    private val later = LinkedHashMap<String, LinkedHashMap<String, (BlockInfo) -> BlockInfo>>()
+    private var flushing = false
+
+    /**
+     * Changes what's known about a block. Every change redraws the screens that show it, so those that can wait go
+     * together a few times a second, and in the background only once someone looks.
+     */
+    private fun editBlock(id: String, soon: Boolean = false, kind: String = "", f: (BlockInfo) -> BlockInfo) {
+        if (soon) {
+            synchronized(later) { later.getOrPut(id) { LinkedHashMap() }[kind] = f }
+            if (!background) flushSoon()
+            return
         }
+        val first = synchronized(later) { later.remove(id)?.values?.toList() }.orEmpty()
+        mutable.update { state -> state.edit(id) { old -> f(first.fold(old) { b, g -> g(b) }) } }
+    }
+
+    private fun HostState.edit(id: String, f: (BlockInfo) -> BlockInfo): HostState {
+        val old = blocks[id]
+        val next = f(old ?: BlockInfo())
+        return if (next == old) this else copy(blocks = blocks + (id to next))
+    }
+
+    private fun flushSoon() {
+        synchronized(later) { if (flushing || later.isEmpty()) return else flushing = true }
+        scope.launch {
+            delay(200)
+            val all = synchronized(later) {
+                flushing = false
+                later.mapValues { it.value.values.toList() }.also { later.clear() }
+            }
+            mutable.update { state -> all.entries.fold(state) { st, (id, edits) -> st.edit(id) { b -> edits.fold(b) { x, g -> g(x) } } } }
+        }
+    }
+
+    /** Whether changes were left unread while the app was away. */
+    @Volatile private var stale = false
+
+    private suspend fun catchUp(conn: ControlConnection) {
+        if (!stale) return
+        stale = false
+        refreshSessions(conn, all = true)
+        loadBlocks(conn)
+    }
 
     fun markRead(blockId: String) {
         if (mutable.value.blocks[blockId]?.unread == true) editBlock(blockId) { it.copy(unread = false) }
@@ -364,7 +656,7 @@ class HostHub(
         val p = e.payload
         when (e.type) {
             "keymap_changed" -> scope.launch { loadKeymap(conn) }
-            "session_created", "session_destroyed", "session_moved" -> scope.launch { refreshSessions(conn) }
+            "session_created", "session_destroyed", "session_moved" -> if (background) stale = true else scope.launch { refreshSessions(conn) }
             "session_event" -> {
                 val sid = p.str("session_id") ?: return
                 val ev = p.obj("event") ?: return
@@ -372,7 +664,10 @@ class HostHub(
                 when (ev.str("type")) {
                     "session_view_changed" -> if ((body.long("revision") ?: Long.MAX_VALUE) > (mutable.value.views[sid]?.revision ?: -1)) refreshView(conn, sid, scope)
                     "session_label_changed", "window_label_changed", "block_owner_changed" -> refreshView(conn, sid, scope)
-                    "block_closed" -> body.str("block_id")?.let { id -> mutable.update { it.copy(blocks = it.blocks - id) } }
+                    "block_closed" -> body.str("block_id")?.let { id ->
+                        synchronized(later) { later.remove(id) }
+                        mutable.update { it.copy(blocks = it.blocks - id) }
+                    }
                     "block_event" -> blockEvent(sid, body)
                 }
             }
@@ -392,21 +687,35 @@ class HostHub(
         val id = e.str("block_id") ?: return
         val p = e.obj("payload") ?: JsonObject(emptyMap())
         when (e.str("name")) {
-            "title_changed" -> editBlock(id) { it.copy(title = p.str("title")?.let(::plainText)) }
-            "progress_report" -> editBlock(id) { it.copy(report = parseProgress(p)) }
-            "pwd_changed" -> editBlock(id) { it.copy(pwd = p.str("pwd")) }
-            "process_changed" -> p.obj("foreground")?.let { f -> editBlock(id) { it.copy(process = parseProcess(f)) } }
-            "child_exited" -> editBlock(id) { it.copy(exited = true, report = null) }
-            "ports_changed" -> editBlock(id) { b -> b.copy(ports = p.arr("ports").objects().mapNotNull { it.int("port") }.distinct()) }
+            "title_changed" -> {
+                touch(id, "title")
+                val title = p.str("title")?.let(::plainText)
+                editBlock(id, soon = true, kind = "title") { if (sameTitle(it.title, title)) it else it.copy(title = title) }
+            }
+            "progress_report" -> parseProgress(p).let { report -> editBlock(id, soon = true, kind = "progress") { it.copy(report = report) } }
+            "pwd_changed" -> editBlock(id, soon = true, kind = "pwd") { it.copy(pwd = p.str("pwd")) }
+            "process_changed" -> p.obj("foreground")?.let(::parseProcess)?.let { f ->
+                touch(id, "process")
+                editBlock(id, soon = true, kind = "process") { it.copy(process = f) }
+            }
+            "child_exited" -> {
+                touch(id, "exited")
+                editBlock(id) { it.copy(exited = true, report = null) }
+            }
+            "ports_changed" -> p.arr("ports").objects().mapNotNull { it.int("port") }.distinct().let { ports -> editBlock(id, soon = true, kind = "ports") { it.copy(ports = ports) } }
             "program_status_changed" -> {
                 val st = parseProgramStatus(p.obj("record") ?: return).copy(id = p.str("id").orEmpty())
                 val notable = st.notable
+                touch(id, "status")
+                synchronized(touched) { touched -= "$id/gone:${st.id}" }
                 val previous = mutable.value.blocks[id]
                 editBlock(id) { it.copy(statuses = it.statuses + (st.id to st), unread = if (id in visibleBlocks.value) false else notable) }
                 if (notable && (previous?.unread != true || previous.statuses[st.id] != st)) signalFlow.emit(HubSignal.Status(sessionId, id, st))
             }
             "program_status_removed" -> {
+                touch(id, "status")
                 val gone = p.arr("ids").mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
+                gone.forEach { touch(id, "gone:$it") }
                 editBlock(id) { it.copy(statuses = it.statuses - gone) }
             }
             "clipboard_written" -> signalFlow.emit(HubSignal.Clipboard(id, sessionId, p.str("text"), p.long("id")))
@@ -414,14 +723,18 @@ class HostHub(
         }
     }
 
-    private suspend fun refreshSessions(conn: ControlConnection) {
+    private suspend fun refreshSessions(conn: ControlConnection, all: Boolean = false) {
         val ids = runCatching { conn.call("session.list") }.getOrNull()?.arr("sessions")?.objects()?.mapNotNull { it.str("session_id") } ?: return
         mutable.update { s -> s.copy(order = ids, views = s.views.filterKeys { it in ids }) }
-        for (id in ids) if (id !in mutable.value.views) fetchView(conn, id)
+        coroutineScope { for (id in ids) if (all || id !in mutable.value.views) launch { fetchView(conn, id, blocks = !all) } }
     }
 
     /** Coalesces a burst of layout changes into one or two reads. */
     private fun refreshView(conn: ControlConnection, id: String, scope: CoroutineScope) {
+        if (background) {
+            stale = true
+            return
+        }
         synchronized(refreshing) { if (!refreshing.add(id)) return }
         scope.launch {
             try {
@@ -433,25 +746,17 @@ class HostHub(
         }
     }
 
-    private suspend fun fetchView(conn: ControlConnection, id: String) {
-        val v = runCatching { parseSessionView(conn.call("session.view") { put("session_id", id) }) }.getOrNull() ?: return
+    private suspend fun fetchView(conn: ControlConnection, id: String, blocks: Boolean = true) {
+        val v = readView(conn, id) ?: return
         mutable.update { s ->
             if ((s.views[id]?.revision ?: -1) > v.revision) s else s.copy(views = s.views + (id to v), order = if (id in s.order) s.order else s.order + id)
         }
-        coroutineScope {
+        if (blocks) coroutineScope {
             for (tab in v.tabs) for (pane in tab.panes) {
                 if (!pane.isTerminal || pane.blockId in mutable.value.blocks) continue
                 launch {
-                    val (id, info) = readBlock(conn, v.id, pane.blockId, BlockInfo())
-                    editBlock(id) { current ->
-                        info.copy(
-                            title = current.title ?: info.title,
-                            process = current.process ?: info.process,
-                            statuses = info.statuses + current.statuses,
-                            unread = current.unread, pwd = current.pwd, ports = current.ports,
-                            exited = current.exited || info.exited,
-                        )
-                    }
+                    val got = readBlock(conn, v.id, pane.blockId)
+                    editBlock(pane.blockId, soon = true, kind = "read") { it.with(pane.blockId, got) }
                 }
             }
         }
@@ -464,6 +769,26 @@ class HostHub(
 
     suspend fun route(): Route = awaitLive().route
 
+    /** The way to the server, which may be open before the connection is ready, or stay open after it drops. */
+    suspend fun way(): Route = way.first { it != null }!!
+
+    /** Waits until the server is reached another way than [old], as after a change of network. */
+    suspend fun awaitOtherWay(old: Route) { way.first { it != null && it !== old } }
+
+    /** Says that a terminal wants its output, or no longer does. */
+    fun want(sessionId: String, blockId: String, on: Boolean) {
+        if (on) wanted[blockId] = sessionId else {
+            wanted -= blockId
+            tickets -= blockId
+        }
+    }
+
+    /** Waits until the connection is ready, and returns the ticket that came with it, if there is one. */
+    suspend fun ready(blockId: String): String? {
+        live.first { it != null }
+        return tickets.remove(blockId)?.takeIf { (_, until) -> System.nanoTime() < until }?.first
+    }
+
     suspend fun call(method: String, timeoutMs: Long = 15_000, build: JsonObjectBuilder.() -> Unit = {}): JsonObject =
         awaitLive().conn.call(method, timeoutMs, build)
 
@@ -474,11 +799,26 @@ class HostHub(
             putJsonObject("args", args)
         }
 
-    /** Sends without waiting, and keeps the order of calls. Typing goes this way. False when offline. */
+    /** Sends without waiting, and keeps the order of calls. False when offline. */
     fun post(method: String, build: JsonObjectBuilder.() -> Unit): Boolean {
         val conn = live.value?.conn ?: return false
         conn.send(method, buildJsonObject(build))
         return true
+    }
+
+    private data class Typed(val at: Long, val method: String, val payload: JsonObject)
+    private val outbox = ArrayDeque<Typed>()
+
+    /** Sends what someone typed. During a short outage it waits for the connection, as it would in an SSH session. */
+    fun type(method: String, build: JsonObjectBuilder.() -> Unit) {
+        val payload = buildJsonObject(build)
+        synchronized(outbox) {
+            val conn = live.value?.conn
+            when {
+                conn != null -> conn.send(method, payload)
+                state.value.link in setOf(LinkState.Reconnecting, LinkState.Online) && outbox.size < 500 -> outbox += Typed(android.os.SystemClock.elapsedRealtimeNanos(), method, payload)
+            }
+        }
     }
 
     /** Data streams and ownership need a real attachment, which attach_all isn't. */
@@ -589,7 +929,7 @@ class HostHub(
     }
 
     /** Gives this device another name on the server, without a new connection. */
-    fun setClientLabel(label: String) = post("client.set_label") { put("label", plainText(label).take(40).let { if (it.encodeToByteArray().size > 64) it.take(16) else it }) }
+    fun setClientLabel(label: String) = post("client.set_label") { put("label", shortLabel(label)) }
 
     suspend fun setLabel(kind: LabelKind, sessionId: String, id: String, label: String) = when (kind) {
         LabelKind.Session -> call("session.set_label") { put("session_id", sessionId); put("label", label) }
@@ -683,9 +1023,18 @@ class HostHub(
     suspend fun transferTab(sessionId: String, tabId: String, to: String) =
         call("session.transfer_window") { put("session_id", sessionId); put("window_id", tabId); put("to_session_id", to) }
 
-    /** The screen as escape sequences, for previews of terminals that aren't open. */
-    suspend fun preview(sessionId: String, blockId: String): String? =
-        runCatching { terminal(sessionId, blockId, "format") { put("format", "vt") }.str("content") }.getOrNull()
+    /**
+     * The end of a terminal's screen and history, as escape sequences. The whole of it can be a megabyte, so what
+     * lies further back than [bytes] stays on the server.
+     */
+    suspend fun previewEnd(sessionId: String, blockId: String, bytes: Int = 24_000): String? = runCatching {
+        val r = terminal(sessionId, blockId, "format", 30_000) { put("format", "vt"); put("max_bytes", bytes) }
+        val id = r.long("id") ?: return@runCatching r.str("content")
+        val total = r.long("total") ?: return@runCatching r.str("content")
+        val tail = terminal(sessionId, blockId, "blob_read", 30_000) { put("id", id); put("offset", (total - bytes).coerceAtLeast(0)); put("max_bytes", bytes * 2) }
+        // The first line is cut anywhere, even inside a sequence.
+        tail.str("data")?.substringAfter('\n')
+    }.getOrNull()
 
     data class PeerClient(val id: String, val name: String, val kind: String?, val platform: String?)
 
@@ -705,6 +1054,11 @@ class HostHub(
     }
 
     companion object {
+        /** How long typing waits out an outage, sleep included. Later than that, what it was meant for may be gone. */
+        private const val TYPE_AHEAD_NS = 12_000_000_000L
+
+        private fun shortLabel(label: String) = plainText(label).take(40).let { if (it.encodeToByteArray().size > 64) it.take(16) else it }
+
         fun blockArgs(sessionId: String, blockId: String, args: JsonObject? = null): JsonObject = buildJsonObject {
             put("session_id", sessionId)
             put("block_id", blockId)

@@ -5,9 +5,14 @@ import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TermTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -15,8 +20,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -51,6 +54,9 @@ class TerminalSession(
     val state: StateFlow<StreamState> = streamState
     val error = MutableStateFlow<String?>(null)
     val bell = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+
+    /** Fires when output has arrived. */
+    val output = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     /** How many views show this. While there are any, it stays connected. */
     @Volatile var holders = 0
@@ -123,7 +129,9 @@ class TerminalSession(
         }
         scope.launch(Dispatchers.IO) {
             streaming.collectLatest { active ->
-                if (active && state.value != StreamState.Ended) {
+                val on = active && state.value != StreamState.Ended
+                hub.want(sessionId, blockId, on)
+                if (on) {
                     streamState.value = if (terminal.value == null) StreamState.Loading else StreamState.Reconnecting
                     run()
                 }
@@ -131,32 +139,69 @@ class TerminalSession(
         }
     }
 
-    private class Stream(val term: NativeTerminal, val pump: Thread)
+    /** A stream of output, and how far it has been read. The server lets it go on over another connection for a while. */
+    private class Stream(val term: NativeTerminal, val pump: Thread, var token: ByteArray, var retainMs: Long) {
+        var received = 0L
+
+        /** Until when the server keeps it after a drop, by [System.nanoTime]. */
+        var until = 0L
+        fun dropped() { until = System.nanoTime() + retainMs * 1_000_000 }
+    }
+
+    /** The stream of a terminal that went out of sight a moment ago. */
+    private var parked: Stream? = null
 
     private suspend fun run() {
         var failures = 0
         while (!closed) {
             var stream: Stream? = null
+            var early: DataChannel? = null
             var openedAt = 0L
             var reason: String? = null
             try {
-                hub.online.first { it }
-                hub.awaitTheme()
-                hub.ensureAttached(sessionId)
-                val route = hub.route()
-                // Take the size first, so that the snapshot arrives laid out for this screen. A view that's
-                // about to show sets both within a frame or two.
-                withTimeoutOrNull(250) { owning.first { it }; grid.first { it != null } }
-                claimed = false
-                claimOnce()
-                val ticket = hub.ticket(sessionId, blockId, "terminal", TERMINAL_PROTOCOL)
-                val (channel, welcome) = DataChannel.open(route.url, route.http, TERMINAL_PROTOCOL, Handshake.hello(ticket))
-                openedAt = System.nanoTime()
-                stream = begin(welcome.nonce)
-                if (!follow(stream.term, channel, welcome)) return
+                val kept = parked
+                parked = null
+                if (kept != null) {
+                    stream = kept
+                    val channel = resume(kept)
+                    // It's been too long, or more has happened than the server could keep.
+                    if (channel == null) continue
+                    openedAt = System.nanoTime()
+                    streamState.value = StreamState.Live
+                    if (!follow(kept, channel)) return
+                } else {
+                    // Opening a socket takes a few trips, so that begins while the control connection gets ready.
+                    val way = hub.way()
+                    early = DataChannel.dial(way, TERMINAL_PROTOCOL)
+                    val given = hub.ready(blockId)
+                    hub.awaitTheme()
+                    hub.ensureAttached(sessionId)
+                    // Take the size first, so that the snapshot arrives laid out for this screen. A view that's
+                    // about to show sets both within a frame or two.
+                    withTimeoutOrNull(250) { owning.first { it }; grid.first { it != null } }
+                    claimed = false
+                    val ticket = coroutineScope {
+                        val ask = given ?: async { hub.ticket(sessionId, blockId, "terminal", TERMINAL_PROTOCOL) }
+                        claimOnce()
+                        if (ask is Deferred<*>) ask.await() as String else ask as String
+                    }
+                    // One that's still trying an address from before the server was reached another way won't get there.
+                    val route = hub.route()
+                    val channel = early.takeUnless { it.gone || !it.isOpen && way !== route } ?: early.drop().let { DataChannel.dial(route, TERMINAL_PROTOCOL) }
+                    early = channel
+                    val welcome = channel.greet(Handshake.hello(ticket))
+                    early = null
+                    openedAt = System.nanoTime()
+                    stream = begin(welcome)
+                    if (!follow(stream, channel)) return
+                }
                 reason = "The terminal stream closed."
             } catch (e: CancellationException) {
-                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) {
+                    // Out of sight, but perhaps not for long. Everything is kept, ready to go on from here.
+                    if (!closed && stream != null && stream.term === terminal.value) parked = stream
+                    throw e
+                }
             } catch (e: Throwable) {
                 reason = e.message
                 if (e is RexException && (e.code == "not_found" || e.code == "session_not_found")) {
@@ -164,7 +209,8 @@ class TerminalSession(
                     return
                 }
             } finally {
-                stream?.let {
+                early?.drop()
+                stream?.takeIf { it !== parked }?.let {
                     it.term.closeInput()
                     // Never let a previous snapshot publish over the next one.
                     it.pump.join()
@@ -175,19 +221,20 @@ class TerminalSession(
             if (failures >= 3) {
                 error.value = reason ?: "The terminal took too long to answer."
                 streamState.value = StreamState.Failed
-                streamState.first { it != StreamState.Failed }
-                failures = 0
+                // Until someone asks for another try, the host comes back, or some time has gone by.
+                withTimeoutOrNull(30_000) { merge(streamState.filter { it != StreamState.Failed }, hub.hints).first() }
+                streamState.value = if (terminal.value == null) StreamState.Loading else StreamState.Reconnecting
             } else {
                 streamState.value = StreamState.Reconnecting
-                delay(if (failures == 1) 800L else 4_000L)
+                withTimeoutOrNull(if (failures == 1) 800L else 4_000L) { hub.hints.first() }
             }
         }
     }
 
     /** Starts a fresh terminal. The old one stays on screen until the new one can draw. */
-    private fun begin(nonce: ULong): Stream {
+    private fun begin(welcome: Handshake.DataWelcome): Stream {
         val t = NativeTerminal()
-        t.setNonce(nonce)
+        t.setNonce(welcome.nonce)
         t.setTheme(theme())
         configure(t)
         val pump = thread(name = "term-pump", isDaemon = true) {
@@ -206,32 +253,40 @@ class TerminalSession(
                     old?.free()
                 }
                 if (ev and NativeTerminal.EV_BELL != 0) bell.tryEmit(Unit)
+                output.tryEmit(Unit)
                 watchers.forEach { it.onOutput() }
             }
             if (terminal.value !== t || closed) t.free()
         }
-        return Stream(t, pump)
+        return Stream(t, pump, welcome.token, welcome.retainMs)
     }
 
     /** Reads until the stream ends. Returns false when there's nothing more to show. */
-    private suspend fun follow(term: NativeTerminal, first: DataChannel, welcome: Handshake.DataWelcome): Boolean {
+    private suspend fun follow(s: Stream, first: DataChannel): Boolean {
         var channel = first
-        var token = welcome.token
-        var received = 0L
-        var retain = welcome.retainMs
         while (true) {
             try {
-                for (chunk in channel.incoming) {
-                    currentCoroutineContext().ensureActive()
-                    term.feed(chunk)
-                    received += chunk.size
+                coroutineScope {
+                    val guard = launch {
+                        // Both connections go the same way. When the other one is found dead, so is a silent one here.
+                        hub.online.first { it }
+                        hub.online.first { !it }
+                        if (System.nanoTime() - channel.heardAt > 2_000_000_000L) channel.abort()
+                    }
+                    for (chunk in channel.incoming) {
+                        s.term.feed(chunk)
+                        s.received += chunk.size
+                    }
+                    guard.cancel()
                 }
             } catch (e: Throwable) {
-                channel.finish()
+                s.dropped()
+                if (closed) channel.finish() else channel.drop()
                 throw e
             }
+            s.dropped()
             val code = channel.closed.await()
-            Log.i(TAG, "Stream dropped with $code after $received bytes")
+            Log.i(TAG, "Stream dropped with $code after ${s.received} bytes")
             when (code) {
                 4000 -> {
                     streamState.value = StreamState.Ended
@@ -241,32 +296,42 @@ class TerminalSession(
                 1000, 1008, 1011, 1013 -> return true
             }
             streamState.value = StreamState.Reconnecting
-            channel = resume(token, received, retain)?.also { (_, w) ->
-                token = w.token
-                retain = w.retainMs
-            }?.first ?: return true
+            channel = resume(s) ?: return true
             streamState.value = StreamState.Live
         }
     }
 
-    private suspend fun resume(token: ByteArray, received: Long, retainMs: Long): Pair<DataChannel, Handshake.DataWelcome>? {
-        val deadline = System.currentTimeMillis() + retainMs
-        repeat(2) { attempt ->
-            if (System.currentTimeMillis() >= deadline || hub.state.value.link != LinkState.Online) return null
+    /** Goes on where a stream stopped. It needs no ticket and doesn't wait for the control connection. */
+    private suspend fun resume(s: Stream): DataChannel? {
+        var wait = 300L
+        while (true) {
+            val left = (s.until - System.nanoTime()) / 1_000_000
+            if (left <= 0) return null
+            val route = withTimeoutOrNull(left) { hub.way() } ?: return null
+            val channel = DataChannel.dial(route, TERMINAL_PROTOCOL)
             try {
-                val route = hub.route()
-                return DataChannel.open(route.url, route.http, TERMINAL_PROTOCOL, Handshake.resume(token, received))
+                val w = coroutineScope {
+                    val moved = launch {
+                        hub.awaitOtherWay(route)
+                        // Past this point the server may have taken the resume, which works only once.
+                        if (!channel.isOpen) channel.abort()
+                    }
+                    channel.greet(Handshake.resume(s.token, s.received)).also { moved.cancel() }
+                }
+                s.token = w.token
+                s.retainMs = w.retainMs
+                return channel
             } catch (e: Handshake.Rejected) {
-                Log.i(TAG, "Resume at $received bytes refused, reason ${e.reason}")
+                Log.i(TAG, "Resume at ${s.received} bytes refused, reason ${e.reason}")
                 return null
             } catch (e: CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
             } catch (e: Throwable) {
                 Log.i(TAG, "Resume attempt failed: ${e.message}")
             }
-            if (attempt == 0) delay(500)
+            withTimeoutOrNull(wait) { hub.hints.first() }
+            wait = (wait * 2).coerceAtMost(5_000)
         }
-        return null
     }
 
     fun retry() {
@@ -382,7 +447,7 @@ class TerminalSession(
 
     /** [prefix] holds the keys before this one, when it ends a sequence that a Lua function is bound to. */
     fun key(e: KeyInput, prefix: List<String> = emptyList()) {
-        hub.post("client.key") {
+        hub.type("client.key") {
             put("session_id", sessionId)
             put("block_id", blockId)
             put("key", e.toJson())
@@ -402,7 +467,7 @@ class TerminalSession(
     }
 
     fun paste(text: String) {
-        hub.post("block.event") {
+        hub.type("block.event") {
             put("session_id", sessionId)
             put("block_id", blockId)
             putJsonObject("event") {
@@ -413,7 +478,7 @@ class TerminalSession(
     }
 
     fun write(data: ByteArray) {
-        hub.post("$TERMINAL.write") {
+        hub.type("$TERMINAL.write") {
             put("session_id", sessionId)
             put("block_id", blockId)
             putJsonObject("args") { put("data", data.toString(Charsets.ISO_8859_1)) }
@@ -427,6 +492,7 @@ class TerminalSession(
         if (closed) return
         val wasOwning = owning.value
         closed = true
+        hub.want(sessionId, blockId, false)
         watchers.clear()
         if (wasOwning) hub.post("session.disown_block") {
             put("session_id", sessionId)

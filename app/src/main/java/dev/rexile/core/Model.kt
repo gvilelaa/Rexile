@@ -158,6 +158,17 @@ fun plainText(s: String): String = buildString(s.length) {
     }
 }.trim()
 
+/**
+ * Whether two titles differ only in the mark in front of them. Agents turn one while they work, about once a second,
+ * and a mark that moves isn't worth drawing the list again for.
+ */
+fun sameTitle(a: String?, b: String?): Boolean {
+    if (a == b) return true
+    if (a == null || b == null) return false
+    fun rest(s: String) = s.indexOfFirst { it.isLetterOrDigit() }.let { if (it < 0) s else s.substring(it) }
+    return a.isNotEmpty() && b.isNotEmpty() && !a[0].isLetterOrDigit() && !b[0].isLetterOrDigit() && rest(a) == rest(b)
+}
+
 /** What a program says with OSC 9;4, the older way to report progress. A null percentage means it's busy. */
 data class ProgressReport(val state: ActivityState, val progress: Int?)
 

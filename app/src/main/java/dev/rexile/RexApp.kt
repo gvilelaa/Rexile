@@ -5,7 +5,9 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import dev.rexile.core.ClientInfo
 import dev.rexile.core.HostHub
@@ -139,16 +141,47 @@ class Graph(private val app: Application) {
         network.value = connectivity.activeNetwork != null
         connectivity.registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
+                private var validated = false
+                private var addresses: Any? = null
+
                 override fun onAvailable(network: Network) {
                     this@Graph.network.value = true
-                    scope.launch { nudge() }
+                    validated = false
+                    addresses = null
+                    changed()
                 }
 
                 override fun onLost(network: Network) {
                     this@Graph.network.value = false
                 }
+
+                // A network can be there for a while before it leads anywhere, as behind a sign-in page.
+                override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) {
+                    val now = c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    if (now && !validated) scope.launch { nudge() }
+                    validated = now
+                }
+
+                override fun onLinkPropertiesChanged(network: Network, p: LinkProperties) {
+                    val now = p.interfaceName to p.linkAddresses.toSet()
+                    if (addresses != null && addresses != now) changed()
+                    addresses = now
+                }
+
+                /** Connections made over the last network may be dead without knowing it. */
+                private fun changed() {
+                    scope.launch {
+                        tailscale.networkChanged()
+                        hubList.value.forEach { it.checkUp() }
+                    }
+                }
             },
         )
+    }
+
+    /** Checks on every connection while Android lets the app run for a few seconds. */
+    suspend fun checkUp() = kotlinx.coroutines.coroutineScope {
+        hubList.value.forEach { if (it.host.enabled) launch { it.checkUpAndWait() } }
     }
 
     private fun nudge() = hubList.value.forEach { if (it.state.value.link != LinkState.Online) it.nudge() }
@@ -165,6 +198,7 @@ class Graph(private val app: Application) {
 
     private suspend fun importTheme(hub: HostHub) {
         if (!wantsTheme(hub) || hub.background) return
+        hub.awaitViews()
         val panes = hub.state.value.sessions.flatMap { session ->
             session.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { session.id to it }
         }
@@ -193,7 +227,7 @@ class Graph(private val app: Application) {
         val old = hubList.value.associateBy { it.host.id }
         val next = list.map { h ->
             old[h.id]?.also { it.configure(h) } ?: HostHub(
-                h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer }, ::importTheme,
+                h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer }, ::importTheme, { network.value },
             ).also(::watch)
         }
         old.values.filter { o -> list.none { it.id == o.host.id } }.forEach {
@@ -230,7 +264,8 @@ class Graph(private val app: Application) {
         hubList.value.forEach { it.hideAll() }
         for (session in open.values) {
             session.setOwning(false)
-            session.stream(false)
+            // A look at another app and back shouldn't cost a reload.
+            session.stream(false, 8_000)
         }
         trimIdle()
         if (settings.value.keepConnected && hubList.value.any { it.host.enabled }) {

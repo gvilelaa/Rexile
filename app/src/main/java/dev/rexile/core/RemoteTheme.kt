@@ -14,7 +14,7 @@ internal suspend fun HostHub.readTheme(sessionId: String, blockId: String): Term
     ensureAttached(sessionId)
     val route = route()
     val ticket = ticket(sessionId, blockId, "terminal", TERMINAL_PROTOCOL)
-    val (stream, welcome) = DataChannel.open(route.url, route.http, TERMINAL_PROTOCOL, Handshake.hello(ticket))
+    val (stream, welcome) = DataChannel.open(route, TERMINAL_PROTOCOL, Handshake.hello(ticket))
     try {
         val reader = ThemeReader(welcome.nonce)
         for (chunk in stream.incoming) {

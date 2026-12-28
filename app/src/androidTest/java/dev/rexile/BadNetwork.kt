@@ -1,0 +1,153 @@
+package dev.rexile
+
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.concurrent.thread
+
+/**
+ * A slow and unreliable network, for tests: it carries TCP to a server with [delayMs] each way, can cut every
+ * connection or let them die without a word, and counts what the app sends.
+ */
+class BadNetwork(private val host: String, private val port: Int, @Volatile var delayMs: Long = 0) {
+    private val listener = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
+    val url = "http://127.0.0.1:${listener.localPort}"
+    @Volatile var up = true
+
+    val connections = AtomicInteger()
+    val bytesUp = AtomicLong()
+    val bytesDown = AtomicLong()
+
+    /** Methods called, and other WebSocket messages by kind, with how many of each. */
+    val sent = ConcurrentHashMap<String, AtomicInteger>()
+
+    private class Link(val a: Socket, val b: Socket) { @Volatile var dead = false }
+    private val links = Collections.synchronizedSet(HashSet<Link>())
+
+    init {
+        thread(isDaemon = true) {
+            runCatching {
+                while (true) {
+                    val a = listener.accept()
+                    if (!up) { a.close(); continue }
+                    connections.incrementAndGet()
+                    thread(isDaemon = true) {
+                        runCatching {
+                            a.tcpNoDelay = true
+                            // Loopback connects at once, so the trip that a real handshake takes is added here.
+                            Thread.sleep(delayMs * 2)
+                            val link = Link(a, Socket(host, port).apply { tcpNoDelay = true })
+                            links += link
+                            carry(link, a, link.b, bytesUp, Frames())
+                            carry(link, link.b, a, bytesDown, null)
+                        }.onFailure { runCatching { a.close() } }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun carry(link: Link, from: Socket, to: Socket, count: AtomicLong, frames: Frames?) {
+        val queue = LinkedBlockingQueue<Pair<Long, ByteArray>>()
+        thread(isDaemon = true) {
+            runCatching {
+                val buf = ByteArray(16 * 1024)
+                val input = from.getInputStream()
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    count.addAndGet(n.toLong())
+                    frames?.add(buf, n)
+                    if (!link.dead) queue.put(System.nanoTime() + delayMs * 1_000_000 to buf.copyOf(n))
+                }
+            }
+            queue.put(System.nanoTime() + delayMs * 1_000_000 to ByteArray(0))
+        }
+        thread(isDaemon = true) {
+            runCatching {
+                val out: OutputStream = to.getOutputStream()
+                while (true) {
+                    val (due, data) = queue.take()
+                    val wait = due - System.nanoTime()
+                    if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
+                    if (link.dead) continue
+                    if (data.isEmpty()) break
+                    out.write(data)
+                }
+            }
+            if (!link.dead) { runCatching { from.close() }; runCatching { to.close() }; links -= link }
+        }
+    }
+
+    /** Reads the app's masked WebSocket frames far enough to name them. */
+    private inner class Frames {
+        private var rest = ByteArray(0)
+        private var open = false
+
+        fun add(b: ByteArray, n: Int) {
+            rest += b.copyOf(n)
+            if (!open) {
+                val i = String(rest, Charsets.ISO_8859_1).indexOf("\r\n\r\n")
+                if (i < 0) return
+                open = true
+                rest = rest.copyOfRange(i + 4, rest.size)
+            }
+            while (rest.size >= 6) {
+                var at = 2
+                var len = (rest[1].toInt() and 127).toLong()
+                if (len == 126L) {
+                    if (rest.size < 8) return
+                    len = ((rest[2].toLong() and 255) shl 8) or (rest[3].toLong() and 255)
+                    at = 4
+                } else if (len == 127L) {
+                    if (rest.size < 14) return
+                    len = (2..9).fold(0L) { v, i -> (v shl 8) or (rest[i].toLong() and 255) }
+                    at = 10
+                }
+                val end = at + 4 + len.toInt()
+                if (rest.size < end) return
+                val name = when (rest[0].toInt() and 15) {
+                    9 -> "ping"
+                    10 -> "pong"
+                    8 -> "close"
+                    2 -> "data"
+                    else -> if (rest[0].toInt() and 0x40 != 0) "deflated" else {
+                        val text = String(ByteArray(len.toInt()) { (rest[at + 4 + it].toInt() xor rest[at + (it and 3)].toInt()).toByte() })
+                        Regex("\"method\":\"([^\"]+)\"").find(text)?.groupValues?.get(1)?.substringAfter("superlogical.") ?: "hello"
+                    }
+                }
+                sent.getOrPut(name) { AtomicInteger() }.incrementAndGet()
+                rest = rest.copyOfRange(end, rest.size)
+            }
+        }
+    }
+
+    val messages get() = sent.values.sumOf { it.get() }
+
+    fun reset() {
+        connections.set(0); bytesUp.set(0); bytesDown.set(0); sent.clear()
+    }
+
+    /** Ends every connection, as a network that's lost does. */
+    fun cut() = synchronized(links) { links.toList() }.forEach { l ->
+        listOf(l.a, l.b).forEach { s -> runCatching { s.setSoLinger(true, 0) }; runCatching { s.close() } }
+        links -= l
+    }
+
+    /** Lets today's connections go silent without ending them, as a change of network can. New ones work. */
+    fun strand() = synchronized(links) { links.forEach { it.dead = true } }
+
+    fun close() {
+        up = false
+        cut()
+        listener.close()
+    }
+
+    override fun toString() = "conns=$connections up=${bytesUp}B down=${bytesDown}B messages=$messages ${sent.entries.sortedByDescending { it.value.get() }.joinToString { "${it.key}×${it.value}" }}"
+}

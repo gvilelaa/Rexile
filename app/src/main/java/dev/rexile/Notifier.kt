@@ -1,11 +1,13 @@
 package dev.rexile
 
 import android.Manifest
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -76,6 +78,7 @@ class Notifier(private val app: Context) {
         shown += id
         // A program can change its state as fast as it can write. The news still shows, but only the first makes a sound.
         val now = android.os.SystemClock.elapsedRealtime()
+        alerted.values.removeAll { now - it > 60_000 }
         val quiet = alerted[id]?.let { now - it < 8_000 } == true
         if (!quiet) alerted[id] = now
         manager.notify(
@@ -151,6 +154,7 @@ class ConnectionService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        CheckUp.schedule(this)
         scope.launch(Dispatchers.Default) {
             graph.hubs.collectLatest { hubs ->
                 if (hubs.none { it.host.enabled }) {
@@ -207,6 +211,7 @@ class ConnectionService : Service() {
 
     override fun onDestroy() {
         running = false
+        CheckUp.cancel(this)
         scope.cancel()
         graph.disconnectAll()
         super.onDestroy()
@@ -222,5 +227,36 @@ class ConnectionService : Service() {
         fun stop(c: Context) {
             if (running) c.stopService(Intent(c, ConnectionService::class.java))
         }
+    }
+}
+
+/**
+ * Looks after background connections while the phone sleeps. The app's own timers stand still then, so a connection
+ * that died without a word would stay dead. Android picks the moment, and may put it off to save power.
+ */
+class CheckUp : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (!ConnectionService.running) return
+        schedule(context)
+        // Keeps the phone awake until it's done, for 10 seconds at most.
+        val pending = goAsync()
+        context.graph.scope.launch(Dispatchers.Default) {
+            try {
+                context.graph.checkUp()
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    companion object {
+        private const val EVERY = 15 * 60_000L
+
+        private fun intent(c: Context) = PendingIntent.getBroadcast(c, 2, Intent(c, CheckUp::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+        fun schedule(c: Context) = c.getSystemService(AlarmManager::class.java)
+            .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, android.os.SystemClock.elapsedRealtime() + EVERY, intent(c))
+
+        fun cancel(c: Context) = c.getSystemService(AlarmManager::class.java).cancel(intent(c))
     }
 }

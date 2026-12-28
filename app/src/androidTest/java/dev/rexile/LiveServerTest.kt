@@ -37,9 +37,11 @@ import dev.rexile.term.Themes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -105,27 +107,67 @@ class LiveServerTest {
         }
     }
 
-    @Test fun offlineWaitsForManualRetry() = runBlocking {
+    /** Someone sees that a host is out of reach, and it comes back by itself once the network does. */
+    @Test fun offlineIsReportedAndRecovers() = runBlocking {
         val u = java.net.URI(server)
         val proxy = FlakyProxy(u.host, u.port)
         try {
             proxy.cut()
             hub.configure(hub.host.copy(addresses = listOf(proxy.url)))
             withTimeout(20_000) { hub.state.first { it.link == LinkState.Failed } }
-            val drops = hub.state.value.drops
-            assertEquals(3, drops)
+            assertEquals(3, hub.state.value.drops)
             proxy.up = true
             hub.nudge()
-            hub.start()
-            delay(1000)
-            assertEquals(LinkState.Failed, hub.state.value.link)
-            assertEquals(drops, hub.state.value.drops)
-            hub.restart()
-            withTimeout(8000) { hub.state.first { it.link == LinkState.Online } }
+            withTimeout(5_000) { hub.state.first { it.link == LinkState.Online } }
             Unit
         } finally {
             proxy.close()
         }
+    }
+
+    /** What's typed while the connection is away for a moment arrives once, in order. */
+    @Test fun typingWaitsOutAShortOutage() = runBlocking {
+        val u = java.net.URI(server)
+        val proxy = FlakyProxy(u.host, u.port)
+        try {
+            hub.configure(hub.host.copy(addresses = listOf(proxy.url)))
+            withTimeout(10_000) { hub.state.first { it.link == LinkState.Online && it.route?.contains("127.0.0.1") == true } }
+            val t = open()
+            proxy.cut()
+            withTimeout(5_000) { hub.state.first { it.link != LinkState.Online } }
+            t.type("echo typed-")
+            t.type("while-away\n")
+            delay(300)
+            proxy.up = true
+            hub.nudge()
+            waitFor(t, "\ntyped-while-away")
+            t.close()
+        } finally {
+            proxy.close()
+        }
+    }
+
+    /** An address that leads nowhere holds up the next one only for a moment. */
+    @Test fun aDeadAddressDoesNotHoldUpTheNext() = runBlocking {
+        hub.stop(clean = true)
+        // Listens, but never answers.
+        val silent = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val began = System.nanoTime()
+        hub.configure(hub.host.copy(addresses = listOf("http://127.0.0.1:${silent.localPort}", server)))
+        hub.start()
+        withTimeout(6_000) { hub.state.first { it.link == LinkState.Online } }
+        assertTrue((System.nanoTime() - began) / 1_000_000 < 4_000)
+        silent.close()
+    }
+
+    @Test fun previewsOnlyTheEndOfALongHistory() = runBlocking {
+        val t = open()
+        t.type("clear; for i in \$(seq 1 3000); do echo \"history line \$i of many\"; done; echo the-very-end\n")
+        waitFor(t, "\nthe-very-end")
+        val end = hub.previewEnd(t.sessionId, t.blockId, 8_000)!!
+        assertTrue(end.length < 20_000)
+        assertTrue("the-very-end" in end && "history line 3000 of many" in end && "history line 5 of" !in end)
+        t.close()
     }
 
     @Test fun losesNoOutputWhenConnectionsDrop() = runBlocking {
@@ -354,6 +396,9 @@ class LiveServerTest {
 
     @Test fun sendsKeysInOrder() = runBlocking {
         val t = open()
+        // Before the shell's prompt the kernel edits the line, and it knows no arrows.
+        withTimeout(8_000) { while (text(t).isBlank()) delay(50) }
+        delay(300)
         t.type("echo abXc")
         t.key(KeyInput.parse("left")!!)
         t.key(KeyInput("backspace"))
@@ -436,9 +481,46 @@ class LiveServerTest {
             assertEquals("Allow?", state.blocks[t.blockId]?.status?.message)
             assertTrue("background-output" !in text(t))
             t.stream(true)
-            withTimeout(10_000) { t.terminal.first { it != null && it !== first } }
             waitFor(t, "background-output")
+            // It went on where it stopped, instead of loading everything again.
+            assertTrue(t.terminal.value === first)
         } finally {
+            t.close()
+        }
+    }
+
+    /** An agent at work turns its title every second. Away from the screen that costs no update and no request. */
+    @Test fun staysQuietInTheBackgroundUntilSomethingMatters() = runBlocking {
+        val u = java.net.URI(server)
+        val net = BadNetwork(u.host, u.port)
+        val phone = HostHub(Host(name = "phone", addresses = listOf(net.url)), Router(AppStore(context), Tailscale(context), SshPrompts()), { ClientInfo("Rexile", "test", "phone") }, scope)
+        val t = open()
+        try {
+            phone.start()
+            withTimeout(10_000) { phone.state.first { it.blocks[t.blockId]?.process != null } }
+            delay(1_000)
+            phone.background = true
+            var updates = 0
+            val count = scope.launch { phone.state.collect { updates++ } }
+            delay(200)
+            net.reset()
+            updates = 0
+            t.type("for i in 1 2 3 4 5 6 7 8 9 10; do printf \"\\033]0;Step \$i\\007\"; sleep 0.3; done\n")
+            delay(4_500)
+            assertEquals(0, updates)
+            assertEquals("$net", 0, net.messages)
+            // What needs a person comes through at once.
+            val alert = scope.async { withTimeout(5_000) { phone.signals.first { it is dev.rexile.core.HubSignal.Status } } }
+            delay(100)
+            t.type("printf '\\033]7501;state=blocked:kind=permission:app=claude:msg=QWxsb3c/\\033\\\\'\n")
+            assertEquals(t.blockId, (alert.await() as dev.rexile.core.HubSignal.Status).blockId)
+            // And everything is up to date again once someone looks.
+            phone.background = false
+            withTimeout(3_000) { phone.state.first { it.blocks[t.blockId]?.title != null } }
+            count.cancel()
+        } finally {
+            phone.stop(clean = true)
+            net.close()
             t.close()
         }
     }

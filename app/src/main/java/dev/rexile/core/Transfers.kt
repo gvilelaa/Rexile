@@ -58,7 +58,7 @@ suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<Uploa
             put("count", items.size)
         }.str("ticket") ?: throw IOException("The server didn't accept the upload.")
         val r = route()
-        val (channel, _) = DataChannel.open(r.url, r.http, BYTES_PROTOCOL, Handshake.hello(ticket))
+        val (channel, _) = DataChannel.open(r, BYTES_PROTOCOL, Handshake.hello(ticket))
         try {
             item.open().use { input -> channel.sendAll(input) { progress(((before + it).toFloat() / total).coerceAtMost(1f)) } }
             val code = channel.closed.await()
@@ -84,7 +84,7 @@ suspend fun HostHub.download(sessionId: String, blockId: String, path: String, d
     val folder = File(dir, UUID.randomUUID().toString()).apply { mkdirs() }
     val out = File(folder, name)
     val route = route()
-    val (channel, _) = DataChannel.open(route.url, route.http, BYTES_PROTOCOL, Handshake.hello(ticket))
+    val (channel, _) = DataChannel.open(route, BYTES_PROTOCOL, Handshake.hello(ticket))
     try {
         channel.send(ByteString.EMPTY)
         var got = 0L
@@ -161,7 +161,7 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
                 hub.ensureAttached(session)
                 val ticket = hub.ticket(session, block, "conn:${UUID.randomUUID()}", BYTES_PROTOCOL)
                 val r = hub.route()
-                return DataChannel.open(r.url, r.http, BYTES_PROTOCOL, Handshake.hello(ticket)).first
+                return DataChannel.open(r, BYTES_PROTOCOL, Handshake.hello(ticket)).first
             } catch (e: RexException) {
                 if (attempt > 0) throw e
             }

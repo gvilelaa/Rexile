@@ -3,7 +3,9 @@ package dev.rexile
 import dev.rexile.core.ActivityState
 import dev.rexile.core.BlockInfo
 import dev.rexile.core.ProgramStatus
+import dev.rexile.core.patience
 import dev.rexile.core.reconnectDelay
+import dev.rexile.core.sameTitle
 import dev.rexile.core.needsAlertAfter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -11,12 +13,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PerformanceTest {
-    @Test fun stopsAfterTwoRetriesAndNeverRetriesForbidden() {
+    @Test fun retriesFurtherApartAndNeverWhenRefused() {
         for (background in listOf(true, false)) {
-            assertTrue(reconnectDelay(2, false, background)!! > reconnectDelay(1, false, background)!!)
-            assertNull(reconnectDelay(3, false, background))
+            val waits = (1..20).map { reconnectDelay(it, false, background)!! }
+            assertEquals(waits.sorted(), waits)
+            assertTrue(waits.first() <= 1_000 && waits.last() <= 15 * 60_000)
             assertNull(reconnectDelay(1, true, background))
         }
+        // Away from the screen an unreachable server costs far less.
+        assertTrue(reconnectDelay(20, false, true)!! >= 10 * reconnectDelay(20, false, false)!!)
+    }
+
+    @Test fun waitsLongerOnSlowNetworks() {
+        assertEquals(10_000, patience(20, 0, hurry = false))
+        assertEquals(20_000, patience(2_000, 0, hurry = false))
+        assertTrue(patience(20, 0, hurry = true) < patience(20, 0, hurry = false))
+        // A long paste over a slow link isn't a dead connection.
+        assertTrue(patience(20, 500_000, hurry = false) >= 60_000)
+    }
+
+    @Test fun aTurningMarkIsNoNewTitle() {
+        assertTrue(sameTitle("⠂ Fix the build", "⠐ Fix the build"))
+        assertTrue(sameTitle("✳ Fix the build", "⠐ Fix the build"))
+        assertTrue(!sameTitle("⠂ Fix the build", "⠂ Run the tests"))
+        assertTrue(!sameTitle("1 file", "2 files"))
+        assertTrue(!sameTitle(null, "a"))
+    }
+
+    @Test fun pipeCarriesEverythingInOrder() {
+        val pipe = dev.rexile.net.Pipe(1_000)
+        val data = ByteArray(300_000) { (it * 7).toByte() }
+        val writer = kotlin.concurrent.thread {
+            var at = 0
+            while (at < data.size) { val n = minOf(777, data.size - at); pipe.output.write(data, at, n); at += n }
+            pipe.output.close()
+        }
+        assertTrue(data.contentEquals(pipe.input.readBytes()))
+        writer.join()
+        // A reader that leaves lets a blocked writer go.
+        val full = dev.rexile.net.Pipe(10)
+        val stuck = kotlin.concurrent.thread { runCatching { full.output.write(ByteArray(100)) } }
+        full.input.close()
+        stuck.join(2_000)
+        assertTrue(!stuck.isAlive)
     }
 
     @Test fun reconnectOnlyReportsNewNotableStatus() {
