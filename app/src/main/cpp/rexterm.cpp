@@ -77,17 +77,29 @@ GhosttyColorRgb mix(GhosttyColorRgb a, GhosttyColorRgb b, double t) {
   return {f(a.r, b.r), f(a.g, b.g), f(a.b, b.b)};
 }
 
-// Moves fg toward black or white until it reads against bg.
+// Moves fg toward black or white until it reads against bg, as far as that can be done.
 GhosttyColorRgb ensureContrast(GhosttyColorRgb fg, GhosttyColorRgb bg, double min) {
   if (ghostty_color_contrast(&fg, &bg) >= min) return fg;
   const GhosttyColorRgb white{255, 255, 255}, black{0, 0, 0};
-  const GhosttyColorRgb target =
-      ghostty_color_contrast(&white, &bg) >= ghostty_color_contrast(&black, &bg) ? white : black;
-  for (double t = 0.15; t < 1.0; t += 0.15) {
-    GhosttyColorRgb c = mix(fg, target, t);
-    if (ghostty_color_contrast(&c, &bg) >= min) return c;
+  // Light text on a color in the middle stays light, unless even white can't be read there.
+  const bool lighter = ghostty_color_luminance(&fg) >= ghostty_color_luminance(&bg);
+  const double onWhite = ghostty_color_contrast(&white, &bg), onBlack = ghostty_color_contrast(&black, &bg);
+  const double same = lighter ? onWhite : onBlack, other = lighter ? onBlack : onWhite;
+  const GhosttyColorRgb target = (same >= std::min(min, 3.0) || same >= other) == lighter ? white : black;
+  if (ghostty_color_contrast(&target, &bg) <= min) return target;
+  // No further than it takes, so that the color stays close to the theme's.
+  double lo = 0, hi = 1;
+  for (int i = 0; i < 6; i++) {
+    const double t = (lo + hi) / 2;
+    const GhosttyColorRgb c = mix(fg, target, t);
+    (ghostty_color_contrast(&c, &bg) >= min ? hi : lo) = t;
   }
-  return target;
+  return mix(fg, target, hi);
+}
+
+// Shapes that programs draw with, whose colors have to meet those of the cells beside them.
+bool isShape(uint32_t cp) {
+  return (cp >= 0x2500 && cp <= 0x259F) || (cp >= 0xE0B0 && cp <= 0xE0D7) || (cp >= 0x1FB00 && cp <= 0x1FBFF);
 }
 
 bool jsonInt(const std::string& s, const char* key, long* out) {
@@ -499,7 +511,7 @@ struct Term {
   // What a cell looks like before the selection and search matches are laid over it. Neighbours are mostly alike,
   // so this is worked out once for each run of equal cells, and its colors once for each run of one style.
   struct Look {
-    GhosttyColorRgb fg{}, bg{};
+    GhosttyColorRgb fg{}, bg{}, shape{};  // shape is fg before its contrast was improved
     bool hasBg = false;
     uint32_t flags = 0;
   };
@@ -523,8 +535,9 @@ struct Term {
       std::swap(k.fg, k.bg);
       k.hasBg = true;
     }
+    k.shape = k.fg;
     if (minContrast > 1.0) k.fg = ensureContrast(k.fg, k.bg, minContrast);
-    if (style.flags & GHOSTTY_STYLE_FLAG_FAINT) k.fg = mix(k.fg, k.bg, 0.5);
+    if (style.flags & GHOSTTY_STYLE_FLAG_FAINT) k.fg = mix(k.fg, k.bg, 0.5), k.shape = mix(k.shape, k.bg, 0.5);
     k.flags = style.flags & 0x7FFu;
     return k;
   }
@@ -559,7 +572,7 @@ struct Term {
         cluster = false;
         if (raw == 0) {
           // Nothing was ever written here.
-          base = Look{colors.foreground, colors.background, false, 0};
+          base = Look{colors.foreground, colors.background, colors.foreground, false, 0};
           if (minContrast > 1.0) base.fg = ensureContrast(base.fg, base.bg, minContrast);
         } else {
           GhosttyCellContentTag tag = GHOSTTY_CELL_CONTENT_CODEPOINT;
@@ -582,6 +595,7 @@ struct Term {
           ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide);
           bool link = false;
           ghostty_cell_get(raw, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &link);
+          if (isShape(cp)) base.fg = base.shape;
           if ((base.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) || cp == kImagePlaceholder) cp = 0;
           if (wide == GHOSTTY_CELL_WIDE_WIDE) base.flags |= kWide;
           if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) base.flags |= kSpacer;
@@ -597,7 +611,7 @@ struct Term {
         if (y < h.y0 || y > h.y1 || (y == h.y0 && x < h.x0) || (y == h.y1 && x > h.x1)) continue;
         hasBg = true;
         bg = h.current ? colors.palette[3] : mix(colors.background, colors.palette[3], 0.34);
-        fg = h.current ? colors.background : colors.foreground;
+        fg = ensureContrast(h.current ? colors.background : colors.foreground, bg, 3.0);
         break;
       }
 

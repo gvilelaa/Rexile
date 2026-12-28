@@ -281,6 +281,7 @@ private fun Preview(c: Controller, hub: HostHub, sessionId: String, blockId: Str
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                         t.openLocal(cols, rows)
                         t.setTheme(theme)
+                        c.graph.applyText(t)
                         t.writeLocal(text.trimEnd('\r', '\n').replace(bareNewline, "\r\n").encodeToByteArray())
                     }
                 } catch (e: Throwable) {

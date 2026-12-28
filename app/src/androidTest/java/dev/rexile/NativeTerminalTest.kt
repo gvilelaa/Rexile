@@ -49,6 +49,28 @@ class NativeTerminalTest {
         paused.free()
     }
 
+    @Test fun improvesContrastWithoutChangingSidesOrShapes() {
+        fun colors(theme: dev.rexile.term.TermTheme, text: String): List<Int> {
+            val t = NativeTerminal()
+            assertTrue(t.openLocal(20, 3))
+            t.setTheme(theme)
+            t.setTextOptions(false, false, 4.5)
+            t.writeLocal(text.encodeToByteArray())
+            val f = NativeTerminal.Frame()
+            assertTrue(t.update(f))
+            return (0..3).map { f.cells.get(f.index(it, 0) + 1) }.also { t.free() }
+        }
+        val white = 0xFFFFFFFF.toInt()
+        // Even white falls short on this red, and black would do better. It's still the theme's white.
+        assertEquals(white, colors(Themes.find("Hot Dog Stand")!!, "a")[0])
+        val dark = Themes.builtIn[0].copy(extended = mapOf(200 to 0xFFABCDEF.toInt()))
+        val (letter, box, own, plain) = colors(dark, "\u001b[38;2;20;30;40ma\u2502\u001b[38;5;200mb\u001b[0mc")
+        assertTrue(dev.rexile.term.contrast(letter, dark.background) >= 4.4)
+        assertEquals(0xFF141E28.toInt(), box)
+        assertEquals(0xFFABCDEF.toInt(), own)
+        assertEquals(dark.foreground, plain)
+    }
+
     /** The frame's first buffer is small. A big grid has to grow it, never write past it. */
     @Test fun growsTheFrameForBigGrids() {
         for ((cols, rows) in listOf(80 to 24, 81 to 40, 300 to 120, 500 to 200)) {
