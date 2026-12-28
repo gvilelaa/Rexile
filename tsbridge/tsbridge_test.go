@@ -3,6 +3,7 @@ package tsbridge
 import (
 	"net"
 	"testing"
+	"time"
 )
 
 func TestParseInterfaces(t *testing.T) {
@@ -28,5 +29,42 @@ func TestStoppedStatus(t *testing.T) {
 	}
 	if ProxyAddr() != "" || ProxyPassword() != "" {
 		t.Fatal("a stopped node must not expose a proxy")
+	}
+}
+
+type quiet struct{ asked chan struct{} }
+
+func (q quiet) InterfacesJSON() string {
+	select {
+	case q.asked <- struct{}{}:
+	default:
+	}
+	return `[{"name":"wlan0","index":3,"mtu":1500,"up":true,"addrs":["192.168.1.7/24"]}]`
+}
+func (quiet) OnState(string)   {}
+func (quiet) OnAuthURL(string) {}
+func (quiet) OnLog(string)     {}
+
+// The node has to look at the interfaces again as soon as the app says so.
+func TestNetworkChangedLooksAgain(t *testing.T) {
+	NetworkChanged() // Nothing runs yet, so this does nothing.
+	q := quiet{asked: make(chan struct{}, 1)}
+	if err := Start(t.TempDir(), "test", "http://127.0.0.1:1", false, q, q); err != nil {
+		t.Fatal(err)
+	}
+	defer Stop()
+	// Let the questions that come with starting pass.
+	for settled := false; !settled; {
+		select {
+		case <-q.asked:
+		case <-time.After(3 * time.Second):
+			settled = true
+		}
+	}
+	NetworkChanged()
+	select {
+	case <-q.asked:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the node didn't look at the network again")
 	}
 }

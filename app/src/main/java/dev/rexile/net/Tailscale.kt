@@ -94,6 +94,11 @@ class Tailscale(private val context: Context) {
         mutable.value = TailState()
     }
 
+    /** The node can't see the phone's networks change, and looks for itself only every 10 minutes. */
+    suspend fun networkChanged() {
+        if (mutable.value.running) withContext(Dispatchers.IO) { runCatching { Tsbridge.networkChanged() } }
+    }
+
     suspend fun status(): TailStatus = withContext(Dispatchers.IO) {
         runCatching { RexJson.decodeFromString(TailStatus.serializer(), Tsbridge.statusJSON()) }.getOrDefault(TailStatus())
     }

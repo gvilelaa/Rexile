@@ -177,6 +177,20 @@ func watchOnce(ctx context.Context, srv *tsnet.Server, l Listener) error {
 	}
 }
 
+// NetworkChanged tells the node to look at the device's networks again. Go
+// can't watch them on Android, where it otherwise checks every 10 minutes.
+func NetworkChanged() {
+	mu.Lock()
+	n := cur
+	mu.Unlock()
+	if n == nil {
+		return
+	}
+	if mon, ok := n.srv.Sys().NetMon.GetOK(); ok {
+		mon.InjectEvent()
+	}
+}
+
 // ProxyAddr is the loopback SOCKS5 address, or "" when the node is stopped.
 func ProxyAddr() string {
 	mu.Lock()
