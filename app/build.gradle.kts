@@ -22,7 +22,7 @@ android {
         applicationId = "dev.rexile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
+        versionCode = 40099
         versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
