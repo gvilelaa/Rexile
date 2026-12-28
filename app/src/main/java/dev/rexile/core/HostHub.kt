@@ -284,7 +284,7 @@ class HostHub(
         }
         live.value = l
         mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
-        launch { runCatching { conn.call("server.version") }.getOrNull()?.let { v -> mutable.update { it.copy(serverVersion = v.str("version")) } } }
+        launch { runCatching { conn.call("server.version") }.getOrNull()?.let { v -> mutable.update { it.copy(serverVersion = v.str("rex_version") ?: v.str("version")) } } }
         launch { loadKeymap(conn) }
         val pump = launch { for (e in conn.events) handle(conn, e, this@coroutineScope) }
         val reason = conn.closed.await()
