@@ -574,6 +574,7 @@ fun PaneView(
                     override fun onPinchIn() = c.push(Screen.Overview(hub.host.id, sessionId))
                     override fun onZoom(fontSize: Float, done: Boolean) = calls.onZoom(fontSize, done)
                     override fun onOpenLink(uri: String, shown: String?) = c.openLink(hub, uri, sessionId, blockId, shown)
+                    override fun onPasteFiles(uris: List<android.net.Uri>, done: () -> Unit) { c.sendFiles(hub, sessionId, blockId, uris, done) }
                     override fun onDownload(path: String) { c.downloadFile(hub, sessionId, blockId, path) }
                     override fun onAtEnd(atEnd: Boolean) = calls.onAtEnd(blockId, atEnd)
                 }

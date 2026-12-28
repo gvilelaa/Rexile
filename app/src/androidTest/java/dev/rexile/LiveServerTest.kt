@@ -527,6 +527,30 @@ class LiveServerTest {
         t.close()
     }
 
+    /** A picture from the keyboard goes to the server as a file, and its path is typed into the terminal. */
+    @Test fun pastedPicturesAreUploaded() = runBlocking {
+        val t = open()
+        val file = java.io.File(context.cacheDir, "camera").apply { mkdirs() }.resolve("pasted-picture.png")
+        file.outputStream().use { android.graphics.Bitmap.createBitmap(4, 4, android.graphics.Bitmap.Config.ARGB_8888).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", file)
+        var got = emptyList<android.net.Uri>()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val view = dev.rexile.term.TerminalView(context)
+            view.host = object : dev.rexile.term.TerminalView.Host {
+                override fun onPasteFiles(uris: List<android.net.Uri>, done: () -> Unit) { got = uris; done() }
+            }
+            view.attach(t)
+            val info = android.view.inputmethod.EditorInfo()
+            val input = requireNotNull(view.onCreateInputConnection(info))
+            assertTrue(info.contentMimeTypes!!.contains("image/*"))
+            assertTrue(input.commitContent(android.view.inputmethod.InputContentInfo(uri, android.content.ClipDescription("picture", arrayOf("image/png"))), 0, null))
+        }
+        assertEquals(listOf(uri), got)
+        dev.rexile.ui.uploadAll(context, hub, t.sessionId, t.blockId, got) {}
+        waitFor(t, "pasted-picture")
+        t.close()
+    }
+
     @Test fun aSecondViewLeavesTheFirstOneWatching() = runBlocking {
         val t = open()
         var first = 0

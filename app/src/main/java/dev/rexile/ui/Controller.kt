@@ -463,6 +463,18 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { say("No app on this phone opens that link.") }
     }
 
+    /** Sends files from this phone to a terminal, which gets their paths typed into it. */
+    fun sendFiles(hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, done: () -> Unit = {}) = attempt {
+        val label = if (uris.size == 1) "Sending ${displayName(context, uris[0])}" else "Sending ${uris.size} files"
+        transfer = label to 0f
+        try {
+            uploadAll(context, hub, sessionId, blockId, uris) { transfer = label to it }
+        } finally {
+            transfer = null
+            done()
+        }
+    }
+
     fun downloadFile(hub: HostHub, sessionId: String, blockId: String, path: String) = attempt {
         val name = path.trimEnd('/').substringAfterLast('/')
         transfer = "Downloading $name" to 0f

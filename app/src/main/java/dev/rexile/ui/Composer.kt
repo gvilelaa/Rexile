@@ -72,9 +72,37 @@ private data class Attachment(val uri: Uri, val name: String)
 /** Drafts outlive the composer, so that closing it by accident loses nothing. */
 private val drafts = HashMap<String, String>()
 
-private fun displayName(context: Context, uri: Uri): String =
+internal fun displayName(context: Context, uri: Uri): String =
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         ?: uri.lastPathSegment ?: "file"
+
+/** Sends files to a terminal's host. The server types their paths once all of them are there. */
+internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, progress: (Float) -> Unit) {
+    // The server wants each size exact, and providers may report none or a wrong one. A copy on disk
+    // gives the size without holding a whole video in memory.
+    val copies = mutableListOf<File>()
+    try {
+        val items = withContext(Dispatchers.IO) {
+            uris.map { uri ->
+                val name = uploadName(displayName(context, uri), context.contentResolver.getType(uri))
+                val copy = File.createTempFile("upload-", null, context.cacheDir).also { copies += it }
+                val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn't read $name.")
+                input.use { source -> copy.outputStream().use { source.copyTo(it) } }
+                UploadItem(name, copy.length()) { copy.inputStream() }
+            }
+        }
+        hub.upload(sessionId, blockId, items, progress)
+    } finally {
+        copies.forEach { it.delete() }
+    }
+}
+
+/** Clipboards and keyboards hand over pictures without an extension, which agents go by. */
+private fun uploadName(name: String, type: String?): String {
+    val plain = name.substringAfterLast('/').ifBlank { "file" }
+    if ('.' in plain) return plain
+    return android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type)?.let { "$plain.$it" } ?: plain
+}
 
 /**
  * A card over the foot of the terminal for long prompts and files. It stays open after sending, folded to one
@@ -128,22 +156,7 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
         scope.launch {
             try {
                 if (sending.isNotEmpty()) {
-                    // The server wants each size exact, and providers may report none or a wrong one. A copy on disk
-                    // gives the size without holding a whole video in memory.
-                    val copies = mutableListOf<File>()
-                    try {
-                        val items = withContext(Dispatchers.IO) {
-                            sending.map { f ->
-                                val copy = File.createTempFile("upload-", null, context.cacheDir).also { copies += it }
-                                val input = context.contentResolver.openInputStream(f.uri) ?: throw IOException("Couldn't read ${f.name}.")
-                                input.use { source -> copy.outputStream().use { source.copyTo(it) } }
-                                UploadItem(f.name, copy.length()) { copy.inputStream() }
-                            }
-                        }
-                        hub.upload(sessionId, pane, items) { progress = it }
-                    } finally {
-                        copies.forEach { it.delete() }
-                    }
+                    uploadAll(context, hub, sessionId, pane, sending.map { it.uri }) { progress = it }
                 }
                 val term = c.graph.terminal(hub, sessionId, pane)
                 if (draft.isNotEmpty()) term.paste((if (sending.isNotEmpty()) " " else "") + draft)

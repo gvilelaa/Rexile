@@ -14,7 +14,9 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderNode
 import android.graphics.Shader
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
 import android.view.ActionMode
@@ -30,6 +32,7 @@ import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputContentInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EdgeEffect
 import android.widget.Magnifier
@@ -96,6 +99,8 @@ class TerminalView(context: Context) : View(context) {
         fun onZoom(fontSize: Float, done: Boolean) {}
         /** [shown] is the address that the link's own text names, when that's an address. */
         fun onOpenLink(uri: String, shown: String? = null) {}
+        /** Files to send to the terminal's computer. Call [done] once they've been read. */
+        fun onPasteFiles(uris: List<Uri>, done: () -> Unit) = done()
         fun onDownload(path: String) {}
 
         /** Called when the view leaves or reaches the newest output. */
@@ -758,6 +763,14 @@ class TerminalView(context: Context) : View(context) {
     fun pasteClipboard() {
         commitTyping()
         val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return
+        // A copied picture or file has an address here that means nothing on the server, so the file itself goes there.
+        val files = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it) }.filter { it.text == null }.mapNotNull { it.uri }
+            .filter { it.scheme == "content" && context.contentResolver.getType(it)?.startsWith("text/") != true }
+        if (files.isNotEmpty()) {
+            jumpToEnd()
+            host?.onPasteFiles(files) {}
+            return
+        }
         val s = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }.joinToString("\n")
         if (s.isNotEmpty()) {
             jumpToEnd()
@@ -1299,6 +1312,8 @@ class TerminalView(context: Context) : View(context) {
             else text or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE or
             if (secret || settings.incognito) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
+        // Pictures from the keyboard's clipboard or its own search.
+        out.contentMimeTypes = arrayOf("image/*")
         out.initialSelStart = 0
         out.initialSelEnd = 0
         input?.retire()
@@ -1312,6 +1327,12 @@ class TerminalView(context: Context) : View(context) {
             },
             { a, b, start, end -> inputMethods.updateSelection(this, a, b, start, end) },
         ) {
+            override fun commitContent(content: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
+                if (flags and INPUT_CONTENT_GRANT_READ_URI_PERMISSION != 0 && runCatching { content.requestPermission() }.isFailure) return false
+                host?.onPasteFiles(listOf(content.contentUri)) { content.releasePermission() } ?: return false
+                return true
+            }
+
             override fun performEditorAction(actionCode: Int): Boolean {
                 send(KeyInput("enter"))
                 return true
