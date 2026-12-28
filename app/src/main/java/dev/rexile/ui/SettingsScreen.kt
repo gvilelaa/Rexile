@@ -96,6 +96,7 @@ private class Found(val title: String, val page: String, val words: String = "")
 
 private val index = listOf(
     Found("Label", "general", "device name client"), Found("Remote Control", "general", "automation cli rex do"), Found("App Icon", "general"),
+    Found("Alert setup", "alerts", "onboarding notifications background"),
     Found("Keep Connected", "general", "background service notifications"), Found("Activity Notifications", "general", "alerts agents"),
     Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
     Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
@@ -113,6 +114,7 @@ fun SettingsScreen(c: Controller, page: String) {
     fun set(f: (Settings) -> Settings) = c.graph.store.updateSettings(f)
     fun go(p: String) = c.push(Screen.Settings(p))
     when (page) {
+        "alerts" -> Welcome(c, s, review = true)
         "general" -> Page("General", { c.back() }) { General(c, s, ::set) }
         "interface" -> Page("Interface", { c.back() }) { Interface(s, ::set) }
         "themes" -> ThemesPage(c, s, ::set)
@@ -173,10 +175,20 @@ private fun General(c: Controller, s: Settings, set: ((Settings) -> Settings) ->
     Group(footer = "The label is how this phone appears to Rex servers. A new one applies the next time it connects.") {
         ToggleRow("Remote Control", s.remoteControl, "Let your other Rex clients run actions in this app, as with rex do") { v -> set { it.copy(remoteControl = v) } }
     }
-    Group(footer = "Keep Connected holds a connection while the app is in the background, so notifications can arrive. It shows a permanent notification and uses more battery.") {
-        ToggleRow("Activity Notifications", s.notifyActivity, "When an agent needs you or finishes") { v -> set { it.copy(notifyActivity = v) } }
+    val notifications = rememberNotificationAccess(c)
+    Group(footer = "Keep Connected shows an ongoing notification and uses more battery. Terminal output pauses while you're away.") {
+        ToggleRow("Activity Notifications", s.notifyActivity, "When an agent needs you or finishes") { v ->
+            set { it.copy(notifyActivity = v) }
+            if (v && !notifications.enabled) notifications.request()
+        }
         RowDivider()
-        ToggleRow("Keep Connected", s.keepConnected) { v -> set { it.copy(keepConnected = v) } }
+        ToggleRow("Keep Connected", s.keepConnected, "Stay connected in the background") { v -> set { it.copy(keepConnected = v) } }
+        if (s.notifyActivity && !notifications.enabled) {
+            RowDivider()
+            SettingRow("Allow notifications in Android", "Agent alerts are blocked on this device.", onClick = notifications.openSettings)
+        }
+        RowDivider()
+        SettingRow("Alert setup", onClick = { c.push(Screen.Settings("alerts")) })
     }
     Group("App icon") {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {

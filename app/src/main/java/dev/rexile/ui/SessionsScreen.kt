@@ -169,7 +169,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
 
     Box(modifier.fillMaxSize().background(rx.page).onGloballyPositioned { origin = it.positionInRoot(); tall = it.size.height }) {
         if (hubs.isEmpty()) {
-            Welcome(c)
+            Welcome(c, settings)
             return@Box
         }
         val now = rememberNow()
@@ -267,29 +267,6 @@ private fun ActivityBlock(c: Controller, title: String, rows: List<Agent>, setti
                         val under = listOfNotNull(a.session.label.ifEmpty { "Session" }, a.hub.host.name.takeIf { severalHosts }).joinToString(" · ")
                         SwipeRow({ c.closeTab(a.hub, a.session, a.row.tab) }) { TabRowView(c, a.hub, a.session, a.row, under, now, a.row.tab.panes.any { it.blockId == selected }) }
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun Welcome(c: Controller) = Box(Modifier.fillMaxSize()) {
-    Aurora(rx.isDark, Modifier.fillMaxSize(), moving = animated())
-    Column(Modifier.fillMaxSize().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Mascot(190.dp, lively = true) }
-        Floating(Modifier.fillMaxWidth().widthIn(max = 480.dp), MaterialTheme.shapes.extraLarge, elevation = 18.dp) {
-            Column(Modifier.padding(horizontal = 22.dp, vertical = 24.dp)) {
-                Text("Meet Rexile.", style = MaterialTheme.typography.headlineLarge)
-                Text("Your terminals,\nstill running.", style = MaterialTheme.typography.headlineLarge, color = rx.secondary)
-                Text(
-                    "Connect to a Rex server on your Mac, PC or a machine in the cloud. Sessions live there, so you can leave and come back whenever you like.",
-                    Modifier.padding(top = 14.dp, bottom = 22.dp), style = MaterialTheme.typography.bodyLarge, color = rx.secondary,
-                )
-                BigButton("Scan a QR code", { c.push(Screen.Scanner) }, Modifier.fillMaxWidth(), Glyphs.Scan)
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BigButton("Enter address", { c.push(Screen.HostEditor(null)) }, Modifier.weight(1f), main = false)
-                    BigButton("Tailscale", { c.push(Screen.Settings("tailscale")) }, Modifier.weight(1f), main = false)
                 }
             }
         }

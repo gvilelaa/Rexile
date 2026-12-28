@@ -73,6 +73,7 @@ data class Settings(
     val deviceLabel: String = "",
     val remoteControl: Boolean = false,
     val appIcon: String = "Fern",
+    val onboardingComplete: Boolean = false,
     val keepConnected: Boolean = false,
     val notifyActivity: Boolean = true,
     // Interface

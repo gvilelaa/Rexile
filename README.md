@@ -46,6 +46,22 @@ reporting, and it connects only to the servers you add.
 
 Without Tailscale, add the host as `ssh://you@host`. Rexile finds the Rex socket on its own.
 
+### Background alerts
+
+On the welcome screen, choose **Get started** to set up agent alerts, or **Skip to connection** to pair right away.
+You can revisit the choices in **Settings > General > Alert setup**.
+
+To receive agent alerts while Rexile is off screen, allow Android notifications and enable **Activity Notifications**
+and **Keep Connected**. Keep Connected is off by default. With it off, the app gives you
+20 seconds to switch back before disconnecting.
+
+When you leave, Rexile pauses terminal output and preview requests. Your programs continue on the server. With Keep
+Connected on, the control connection still receives agent events. The ongoing notification lets you disconnect.
+Returning to a paused terminal loads a fresh snapshot, which can take a moment on slow networks.
+
+If the connection drops, Rexile checks the latest agent state for known panes when it reconnects. A brief status that
+changed again while offline may be missed. Alerts depend on the connection and on Android keeping the service alive.
+
 ### Not supported yet
 
 - **Relay pairing codes** (`rex://pair?a=…`), the kind that work without Tailscale or SSH. The link is documented, but
@@ -82,6 +98,11 @@ scripts/test-server.sh &        # a throwaway Rex server on 127.0.0.1:7399, apar
 
 The connected tests run against that real server. `SshTest` is skipped unless you also run `scripts/test-ssh.sh` and
 pass the arguments it prints.
+
+For the notification test, use an empty debug install with notification permission and pass
+`-Pandroid.testInstrumentationRunnerArguments.testAlerts=true` to the connected test command. It opens and closes
+the debug activity, checks a waiting alert, then disconnects the observer and checks that a completion is reported
+on reconnect.
 
 ## Layout
 

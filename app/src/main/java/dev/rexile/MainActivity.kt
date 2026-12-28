@@ -1,8 +1,6 @@
 package dev.rexile
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.content.res.Configuration
@@ -209,7 +207,6 @@ private fun Root(c: Controller, opening: Boolean) {
     LaunchedEffect(Unit) { graph.performs.collect { (hub, p) -> c.perform(hub, p) } }
     ShakeToUndo(c)
     RecentShortcuts(c)
-    AskForNotifications(c)
 
     RexileTheme(theme, dark, settings.tintWithTheme) {
         BackHandler(c.stack.size > 1) { c.back() }
@@ -371,17 +368,4 @@ private fun RecentShortcuts(c: Controller) {
 
 private fun ShortcutManager.pushCompat(s: ShortcutInfo) {
     if (Build.VERSION.SDK_INT >= 30) pushDynamicShortcut(s) else addDynamicShortcuts(listOf(s))
-}
-
-@Composable
-private fun AskForNotifications(c: Controller) {
-    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
-    val hosts by c.graph.store.hosts.flow.collectAsStateWithLifecycle()
-    // Wait until there's a host, when it's clear what the notifications would be about.
-    LaunchedEffect(hosts.isNotEmpty()) {
-        if (hosts.isNotEmpty() && Build.VERSION.SDK_INT >= 33 && c.context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            delay(4_000)
-            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
 }
