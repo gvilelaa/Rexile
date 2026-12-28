@@ -30,7 +30,7 @@ data class Arg(val name: String, val type: Type, val required: Boolean = false, 
     fun problem(v: JsonPrimitive): String? = when {
         type == Type.Text && !v.isString -> "$name has to be text."
         type == Type.Whole && (v.isString || v.intOrNull == null) -> "$name has to be a whole number."
-        type == Type.Number && (v.isString || v.doubleOrNull == null) -> "$name has to be a number."
+        type == Type.Number && (v.isString || v.doubleOrNull?.isFinite() != true) -> "$name has to be a number."
         type == Type.Flag && (v.isString || v.booleanOrNull == null) -> "$name has to be true or false."
         choices.isNotEmpty() && v.content !in choices -> "$name has to be one of ${choices.joinToString(", ")}."
         else -> null
@@ -164,6 +164,7 @@ internal class SettingActions(private val get: () -> Settings, private val set: 
         toggle("terminal.cursor.force", "Force Cursor Style", "shape override", { it.cursorForce }) { s, v -> s.copy(cursorForce = v) }
         toggle("terminal.cursor.shaders", "Cursor Shaders", "trail effect", { it.cursorTrail != CursorTrail.Off }) { s, v -> s.withTrail(if (v) s.lastTrail else CursorTrail.Off) }
         choice("terminal.cursor.shader", "Cursor Shader", "trail warp comet blaze rainbow", named<CursorTrail>().filter { it.second != CursorTrail.Off }, { if (it.cursorTrail == CursorTrail.Off) it.lastTrail else it.cursorTrail }) { s, v -> s.withTrail(v) }
+        toggle("terminal.resizing.smooth", "Smooth Terminal Resizing", "resize reflow preview", { it.smoothResize }) { s, v -> s.copy(smoothResize = v) }
         toggle("terminal.scrolling.smooth", "Smooth Scrolling", "pixel history", { it.smoothScroll }) { s, v -> s.copy(smoothScroll = v) }
         toggle("terminal.titles.prefer_generated", "Prefer Generated Titles", "tab names program", { it.generatedTitles }) { s, v -> s.copy(generatedTitles = v) }
         toggle("developer.mode.enabled", "Developer Mode", "debug", { it.developerMode }) { s, v -> s.copy(developerMode = v) }

@@ -4,6 +4,8 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 
 const val TERMINAL = "com.superlogical.terminal"
+const val BROWSER_FLAVOR = "com.superlogical.fs.browser"
+const val VIEWER_FLAVOR = "com.superlogical.viewer.file"
 const val SHELL_FLAVOR = "com.superlogical.terminal.shell"
 const val TUNNEL_DIAL = "com.superlogical.tunnel.dial"
 
@@ -26,8 +28,16 @@ data class Pane(
     val layerId: String,
     val floating: Boolean,
     val minimized: Boolean,
+    val flavor: String? = null,
+    val hostId: String? = null,
+    val isTerminal: Boolean = creator == TERMINAL,
+    val unavailable: String? = null,
 ) {
-    val isTerminal get() = creator == TERMINAL
+    val displayName: String? get() = when (flavor) {
+        BROWSER_FLAVOR -> "Files"
+        VIEWER_FLAVOR -> "Viewer"
+        else -> if (creator == TERMINAL) null else plainText(label.ifBlank { creator.substringAfterLast('.') })
+    }
 }
 
 data class Tab(
@@ -40,7 +50,7 @@ data class Tab(
     val layout: LayoutNode? = null,
 ) {
     /** The pane to open first: the focused one, else the first terminal. */
-    val primary: Pane? get() = panes.firstOrNull { it.blockId == focusedBlock } ?: panes.firstOrNull { it.isTerminal } ?: panes.firstOrNull()
+    val primary: Pane? get() = panes.firstOrNull { it.isTerminal && it.blockId == focusedBlock } ?: panes.firstOrNull { it.isTerminal } ?: panes.firstOrNull()
 }
 
 data class SessionView(
@@ -73,6 +83,11 @@ private fun parseTab(w: JsonObject): Tab {
                 label = b.str("label").orEmpty(),
                 creator = b.str("creator_name").orEmpty(),
                 owner = b.str("owner"),
+                hostId = b.str("host_id"),
+                flavor = b.str("flavor"),
+                isTerminal = if ("ui" in b) b.arr("ui").any { it == kotlinx.serialization.json.JsonPrimitive("terminal") }
+                    else b.str("creator_name") == TERMINAL,
+                unavailable = b.obj("availability")?.let { a -> plainText(a.str("message") ?: a.str("reason") ?: "Block unavailable") },
                 rect = Rect4(bounds.x + r.x * bounds.w, bounds.y + r.y * bounds.h, r.w * bounds.w, r.h * bounds.h),
                 layerId = layer.str("layer_id").orEmpty(),
                 floating = floating,
@@ -242,3 +257,8 @@ fun shortenHome(path: String, home: String?): String = when {
     path.startsWith("$home/") -> "~" + path.removePrefix(home)
     else -> path
 }
+
+/** Offer each TCP listener once, even if the process binds both IPv4 and IPv6. */
+internal fun JsonObject.listeningPorts(): List<Int> = arr("ports").objects().mapNotNull { socket ->
+    if (socket.str("protocol") != "tcp") null else socket.int("port")?.takeIf { it in 1..65535 }
+}.distinct().sorted()

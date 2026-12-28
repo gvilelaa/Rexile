@@ -27,6 +27,8 @@ object Shortcuts {
         bind("client.sidebar.activity.toggle", "ctrl+shift+.", "cmd+.")
         bind("client.sidebar.toggle", "ctrl+shift+/", "cmd+/")
         bind("client.settings", "ctrl+,", "cmd+,")
+        bind("client.window.new", "ctrl+alt+n", "cmd+shift+n")
+        bind("client.window.close", "ctrl+alt+shift+w", "cmd+shift+w")
         bind("session.new", "ctrl+shift+n", "cmd+n")
         bind("client.tab.new", "ctrl+shift+t", "cmd+t")
         bind("session.undo_close", "ctrl+alt+t", "cmd+shift+t")

@@ -142,6 +142,7 @@ data class Settings(
     val cursorTrail: CursorTrail = CursorTrail.Off,
     /** The trail to go back to when trails are turned on again. */
     val lastTrail: CursorTrail = CursorTrail.Warp,
+    val smoothResize: Boolean = false,
     val smoothScroll: Boolean = true,
     val pinch: PinchPref = PinchPref.TextSize,
     val resizeOnOpen: Boolean = true,

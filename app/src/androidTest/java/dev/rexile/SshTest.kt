@@ -94,22 +94,30 @@ class SshTest {
         hub.stop(clean = true)
     }
 
-    @Test fun signsWithTheHardwareKey() = runBlocking {
+    @Test fun signsWithTheHardwareKey() = signWith(DeviceKey.Curve.P256)
+
+    @Test fun signsWithP384() = signWith(DeviceKey.Curve.P384)
+
+    private fun signWith(curve: DeviceKey.Curve) = runBlocking {
         // Borrows the imported key once, to authorize the phone's own on the throwaway server.
         val file = args.getString("sshAuthorized")
         assumeTrue(file != null)
-        if (!DeviceKey.exists()) DeviceKey.create()
-        store.setSecret("ssh-key", key)
-        val first = connect()
-        val (session, block) = first.newSession("key")
-        first.terminal(session, block, "write") { put("data", kotlinx.serialization.json.JsonPrimitive("echo '${DeviceKey.publicLine()}' >> $file\n")) }
-        kotlinx.coroutines.delay(1_500)
-        first.closeSession(session)
-        first.stop(clean = true)
-        store.setSecret("ssh-key", null)
-        val hub = connect()
-        assertEquals(hub.state.value.error, LinkState.Online, hub.state.value.link)
-        hub.stop(clean = true)
-        DeviceKey.delete()
+        assumeTrue(!DeviceKey.exists())
+        DeviceKey.create(curve)
+        try {
+            store.setSecret("ssh-key", key)
+            val first = connect()
+            val (session, block) = first.newSession("key")
+            first.terminal(session, block, "write") { put("data", kotlinx.serialization.json.JsonPrimitive("echo '${DeviceKey.publicLine()}' >> $file\n")) }
+            kotlinx.coroutines.delay(1_500)
+            first.closeSession(session)
+            first.stop(clean = true)
+            store.setSecret("ssh-key", null)
+            val hub = connect()
+            assertEquals(hub.state.value.error, LinkState.Online, hub.state.value.link)
+            hub.stop(clean = true)
+        } finally {
+            DeviceKey.delete()
+        }
     }
 }

@@ -87,6 +87,7 @@ fun Dialogs(c: Controller) {
             dismissButton = { TextButton({ c.relayNotice = null }) { Text("Close") } },
         )
     }
+    c.details?.let { PaneDetails(c, it) }
     c.handoff?.let { HandoffSheet(c, it) }
     c.confirm?.let { q ->
         AlertDialog(
@@ -97,6 +98,8 @@ fun Dialogs(c: Controller) {
     }
     c.ask?.let { q -> TextDialog(q.title, q.value, q.hint, q.button, { c.ask = null }, number = q.number, onDone = q.onDone) }
     Picker(c)
+    val active by c.graph.activeWindow.collectAsStateWithLifecycle()
+    if (active !== c) return
     SshQuestions(c)
 
     val prompts by c.graph.prompts.collectAsStateWithLifecycle()
@@ -175,9 +178,9 @@ private fun HandoffSheet(c: Controller, at: Screen.Terminal) {
                         c.attempt {
                             hub.focusBlock(at.sessionId, at.blockId)
                             c.home()
-                            c.graph.closeTerminal(at.blockId)
+                            c.graph.closeTerminal(at.hostId, at.blockId)
                             // Focus alone doesn't bring the session up there. The other app does that itself, if it lets this one ask.
-                            val asked = runCatching { hub.handoff(p.id, at.sessionId, at.blockId, "session.select", buildJsonObject { put("session_id", at.sessionId) }) }
+                            val asked = runCatching { hub.handoff(p.id, at.sessionId, at.blockId, "session.select", buildJsonObject { put("session_id", at.sessionId); put("block_id", at.blockId) }) }
                             c.snackbar.showSnackbar(
                                 if (asked.isSuccess) "${p.name} is showing it now"
                                 else "Focused there. To bring it up too, turn on Remote Control in ${p.name}.",

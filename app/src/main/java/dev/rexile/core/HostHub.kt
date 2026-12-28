@@ -72,12 +72,15 @@ data class HostState(
     val route: String? = null,
     val serverVersion: String? = null,
     val serverHostId: String? = null,
+    val apiRevision: Int? = null,
+    val hostsRevision: Long = 0,
     val order: List<String> = emptyList(),
     val views: Map<String, SessionView> = emptyMap(),
     val blocks: Map<String, BlockInfo> = emptyMap(),
     val connectedAt: Long = 0,
     val drops: Int = 0,
 ) {
+    fun canOpenItems(pane: Pane) = (apiRevision ?: 0) >= 69 && (pane.hostId == null || pane.hostId == serverHostId)
     val sessions: List<SessionView> get() = order.mapNotNull(views::get)
     fun findBlock(blockId: String): Triple<SessionView, Tab, Pane>? {
         for (s in views.values) for (t in s.tabs) for (p in t.panes) if (p.blockId == blockId) return Triple(s, t, p)
@@ -478,6 +481,7 @@ class HostHub(
         }
         mutable.update { s ->
             s.copy(
+                apiRevision = conn.info.apiRevision,
                 serverHostId = status?.str("host_id"), route = l.route.description, order = sessions,
                 views = s.views.filterKeys { it in sessions } + mine.associateBy { it.id },
             )
@@ -537,7 +541,7 @@ class HostHub(
         val views = rest.map { id -> async { readView(conn, id) } }.awaitAll().filterNotNull()
         mutable.update { s ->
             // A layout that an event brought in the meantime may be newer.
-            val next = s.views + views.filter { v -> (s.views[v.id]?.revision ?: -1) <= v.revision }.associateBy { it.id }
+            val next = s.views + views.filter { v -> v.id in s.order && (s.views[v.id]?.revision ?: -1) <= v.revision }.associateBy { it.id }
             val present = next.values.flatMap { it.tabs }.flatMap { it.panes }.mapTo(HashSet()) { it.blockId }
             s.copy(views = next, blocks = s.blocks.filterKeys { it in present })
         }
@@ -554,9 +558,10 @@ class HostHub(
         if (quiet) stale = true
         val before = mutable.value.blocks
         val on = visibleBlocks.value
-        val panes = mutable.value.sessions.flatMap { v -> v.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { v.id to it.blockId } }.sortedByDescending { it.second in on }
-        for ((sid, id) in panes) launch {
-            val got = readBlock(conn, sid, id, statusOnly = quiet)
+        val panes = mutable.value.sessions.flatMap { v -> v.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { v.id to it } }.sortedByDescending { it.second.blockId in on }
+        for ((sid, pane) in panes) launch {
+            val id = pane.blockId
+            val got = readBlock(conn, sid, id, statusOnly = quiet, creator = pane.creator)
             editBlock(id, soon = !quiet) { it.with(id, got) }
             // The connection may have missed the change while the network was down.
             val old = before[id] ?: return@launch
@@ -568,10 +573,14 @@ class HostHub(
         }
     }
 
-    private suspend fun readBlock(conn: ControlConnection, sessionId: String, id: String, statusOnly: Boolean = false): Loaded = coroutineScope {
+    /** Blocks that present a terminal share the renderer methods under their own creator name. */
+    internal fun renderer(id: String): String =
+        mutable.value.findBlock(id)?.third?.takeIf { it.isTerminal }?.creator?.takeIf { it.isNotBlank() } ?: TERMINAL
+
+    private suspend fun readBlock(conn: ControlConnection, sessionId: String, id: String, statusOnly: Boolean = false, creator: String = renderer(id)): Loaded = coroutineScope {
         val args = blockArgs(sessionId, id)
         fun get(method: String) = async {
-            blockReads.withPermit { runCatching { conn.call("$TERMINAL.$method", args, 30_000) }.getOrNull() }
+            blockReads.withPermit { runCatching { conn.call("$creator.$method", args, 30_000) }.getOrNull() }
         }
         val status = get("program_status")
         val process = if (statusOnly) null else get("process")
@@ -655,18 +664,31 @@ class HostHub(
         if (mutable.value.blocks[blockId]?.unread == false) editBlock(blockId) { it.copy(unread = true) }
     }
 
+    /** Only subscribed detail sheets need to read fresh resume metadata. */
+    private val resumeUpdates = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val resumeChanges: SharedFlow<String> = resumeUpdates
+
     private suspend fun handle(conn: ControlConnection, e: RexEvent, scope: CoroutineScope) {
         val p = e.payload
-        when (e.type) {
+        // An oversized event is replaced in the sequence by event_dropped. Request new state,
+        // never replay actions or infer a close from the absence of a payload.
+        val dropped = e.type == "event_dropped"
+        val type = if (dropped) p.str("event_type") else e.type
+        when (type) {
+            "hosts_changed" -> mutable.update { it.copy(hostsRevision = it.hostsRevision + 1) }
             "keymap_changed" -> scope.launch { loadKeymap(conn) }
             "session_created", "session_destroyed", "session_moved" -> if (background) stale = true else scope.launch { refreshSessions(conn) }
             "session_event" -> {
+                if (dropped) {
+                    p.str("session_id")?.let { refreshView(conn, it, scope) }
+                    return
+                }
                 val sid = p.str("session_id") ?: return
                 val ev = p.obj("event") ?: return
                 val body = ev.obj("payload") ?: JsonObject(emptyMap())
                 when (ev.str("type")) {
                     "session_view_changed" -> if ((body.long("revision") ?: Long.MAX_VALUE) > (mutable.value.views[sid]?.revision ?: -1)) refreshView(conn, sid, scope)
-                    "session_label_changed", "window_label_changed", "block_owner_changed" -> refreshView(conn, sid, scope)
+                    "session_label_changed", "window_label_changed", "block_owner_changed", "block_availability_changed" -> refreshView(conn, sid, scope)
                     "block_closed" -> body.str("block_id")?.let { id ->
                         synchronized(later) { later.remove(id) }
                         mutable.update { it.copy(blocks = it.blocks - id) }
@@ -674,7 +696,7 @@ class HostHub(
                     "block_event" -> blockEvent(sid, body)
                 }
             }
-            "client_perform_requested" -> signalFlow.emit(
+            "client_perform_requested" -> if (!dropped) signalFlow.emit(
                 HubSignal.Perform(
                     p.str("call_id") ?: return, p.str("action").orEmpty(), p.obj("args"), p.str("session_id"), p.str("block_id"),
                     p.obj("requester")?.let { r -> r.obj("info")?.str("label") ?: r.obj("principal")?.str("display") } ?: "Another client",
@@ -682,14 +704,56 @@ class HostHub(
             )
             "client_prompt_requested" -> signalFlow.emit(HubSignal.Prompt(p.str("call_id") ?: return, p.obj("prompt") ?: return, p.long("timeout_ms") ?: 60_000, p.str("action")))
             "client_prompt_ended" -> signalFlow.emit(HubSignal.PromptEnded(p.str("call_id") ?: return))
+            else -> if (dropped) {
+                val sid = p.str("session_id") ?: return
+                val id = p.str("block_id")
+                if (type == "block_event" && id != null && p.str("creator_name") == renderer(id)) {
+                    val name = p.str("block_event_name")
+                    scope.launch { recoverBlock(conn, sid, id, name) }
+                } else refreshView(conn, sid, scope)
+            }
+        }
+    }
+
+    private suspend fun recoverBlock(conn: ControlConnection, sid: String, id: String, name: String?) {
+        if (name == "ports_changed") {
+            if (!background) runCatching { refreshPorts(sid, id) }
+            return
+        }
+        if (background && name?.startsWith("program_status") != true) {
+            stale = true
+            return
+        }
+        // Drop the old event markers just before the request. Newer events still win the race.
+        synchronized(touched) { touched.removeAll { it.startsWith("$id/") } }
+        val got = readBlock(conn, sid, id, statusOnly = background)
+        if (live.value?.conn !== conn || mutable.value.findBlock(id) == null) return
+        val old = mutable.value.blocks[id]?.main
+        editBlock(id) { it.with(id, got) }
+        val now = mutable.value.blocks[id]?.main ?: return
+        if (!touched(id, "status") && now.needsAlertAfter(old) && id !in visibleBlocks.value) {
+            markUnread(id)
+            signalFlow.emit(HubSignal.Status(sid, id, now))
+        }
+    }
+
+    /** Look up ports on demand. A host may already have listeners before this client connects. */
+    suspend fun refreshPorts(sid: String, id: String) {
+        val conn = awaitLive().conn
+        synchronized(touched) { touched -= "$id/ports" }
+        val r = conn.call("$TERMINAL.ports", blockArgs(sid, id))
+        val ports = r.listeningPorts()
+        if (live.value?.conn === conn && mutable.value.findBlock(id) != null) {
+            editBlock(id) { if (touched(id, "ports")) it else it.copy(ports = ports) }
         }
     }
 
     private suspend fun blockEvent(sessionId: String, e: JsonObject) {
-        if (e.str("creator_name") != TERMINAL) return
         val id = e.str("block_id") ?: return
+        if (e.str("creator_name") != TERMINAL && e.str("creator_name") != renderer(id)) return
         val p = e.obj("payload") ?: JsonObject(emptyMap())
         when (e.str("name")) {
+            "program_resume_changed" -> resumeUpdates.tryEmit(id)
             "title_changed" -> {
                 touch(id, "title")
                 val title = p.str("title")?.let(::plainText)
@@ -705,7 +769,11 @@ class HostHub(
                 touch(id, "exited")
                 editBlock(id) { it.copy(exited = true, report = null) }
             }
-            "ports_changed" -> p.arr("ports").objects().mapNotNull { it.int("port") }.distinct().let { ports -> editBlock(id, soon = true, kind = "ports") { it.copy(ports = ports) } }
+            "ports_changed" -> {
+                touch(id, "ports")
+                val ports = p.listeningPorts()
+                editBlock(id, soon = true, kind = "ports") { it.copy(ports = ports) }
+            }
             "program_status_changed" -> {
                 val st = parseProgramStatus(p.obj("record") ?: return).copy(id = p.str("id").orEmpty())
                 val notable = st.notable
@@ -730,7 +798,11 @@ class HostHub(
 
     private suspend fun refreshSessions(conn: ControlConnection, all: Boolean = false) {
         val ids = runCatching { conn.call("session.list") }.getOrNull()?.arr("sessions")?.objects()?.mapNotNull { it.str("session_id") } ?: return
-        mutable.update { s -> s.copy(order = ids, views = s.views.filterKeys { it in ids }) }
+        mutable.update { s ->
+            val remaining = s.views.filterKeys { it in ids }
+            val removed = s.views.filterKeys { it !in ids }.values.flatMap { v -> v.tabs.flatMap { t -> t.panes.map { it.blockId } } }
+            s.copy(order = ids, views = remaining, blocks = s.blocks - removed.toSet())
+        }
         coroutineScope { for (id in ids) if (all || id !in mutable.value.views) launch { fetchView(conn, id, blocks = !all) } }
     }
 
@@ -754,13 +826,13 @@ class HostHub(
     private suspend fun fetchView(conn: ControlConnection, id: String, blocks: Boolean = true) {
         val v = readView(conn, id) ?: return
         mutable.update { s ->
-            if ((s.views[id]?.revision ?: -1) > v.revision) s else s.copy(views = s.views + (id to v), order = if (id in s.order) s.order else s.order + id)
+            if (id !in s.order || (s.views[id]?.revision ?: -1) > v.revision) s else s.copy(views = s.views + (id to v))
         }
         if (blocks) coroutineScope {
             for (tab in v.tabs) for (pane in tab.panes) {
                 if (!pane.isTerminal || pane.blockId in mutable.value.blocks) continue
                 launch {
-                    val got = readBlock(conn, v.id, pane.blockId)
+                    val got = readBlock(conn, v.id, pane.blockId, creator = pane.creator)
                     editBlock(pane.blockId, soon = true, kind = "read") { it.with(pane.blockId, got) }
                 }
             }
@@ -798,7 +870,7 @@ class HostHub(
         awaitLive().conn.call(method, timeoutMs, build)
 
     suspend fun terminal(sessionId: String, blockId: String, method: String, timeoutMs: Long = 15_000, args: JsonObjectBuilder.() -> Unit = {}): JsonObject =
-        call("$TERMINAL.$method", timeoutMs) {
+        call("${renderer(blockId)}.$method", timeoutMs) {
             put("session_id", sessionId)
             put("block_id", blockId)
             putJsonObject("args", args)
@@ -904,21 +976,58 @@ class HostHub(
         put("focus", true)
     }.arr("block_ids").firstString().orEmpty()
 
+    /** Opens a client-selected item beside the originating pane. */
+    suspend fun openItem(sid: String, pane: Pane, path: String, file: Boolean): String {
+        check(mutable.value.canOpenItems(pane)) { "This server can’t open a viewer for that pane." }
+        // The browser accepts a working directory at creation. Only the viewer accepts open_items.
+        if (!file) return call("session.new_split") {
+            put("session_id", sid)
+            put("anchor_id", pane.blockId)
+            put("direction", "horizontal")
+            put("side", "after")
+            put("focus", true)
+            putJsonObject("layout") {
+                putJsonObject("block") {
+                    put("flavor", BROWSER_FLAVOR)
+                    putJsonObject("options") { put("working_dir", path) }
+                }
+            }
+        }.arr("block_ids").firstString() ?: error("The server didn’t open this folder.")
+        return call("session.open_items", 30_000) {
+            put("session_id", sid)
+            put("opener", pane.blockId)
+            put("idempotency_key", UUID.randomUUID().toString())
+            put("with", VIEWER_FLAVOR)
+            putJsonArray("items") {
+                addJsonObject {
+                    put("kind", "file")
+                    put("path", path)
+                }
+            }
+        }.str("block_id") ?: error("The server didn’t open this item.")
+    }
+
+    /** Revision 33 replaced the boolean with a lifetime in seconds. */
+    private fun JsonObjectBuilder.undoable() {
+        if ((live.value?.conn?.info?.apiRevision ?: 0) >= 33) put("undoable_for_secs", 60)
+        else put("undoable", true)
+    }
+
     suspend fun closePane(sessionId: String, blockId: String) = call("block.close") {
         put("session_id", sessionId)
         put("block_id", blockId)
-        put("undoable", true)
+        undoable()
     }
 
     suspend fun closeTab(sessionId: String, tabId: String) = call("session.close_window") {
         put("session_id", sessionId)
         put("window_id", tabId)
-        put("undoable", true)
+        undoable()
     }
 
     suspend fun closeSession(sessionId: String) = call("session.destroy") {
         put("session_id", sessionId)
-        put("undoable", true)
+        undoable()
     }
 
     /** Where something came back to. Either ID may be missing, as in a session without tabs. */
@@ -1006,17 +1115,21 @@ class HostHub(
         focusBlock(sessionId, blockId)
     }
 
-    data class DirEntry(val name: String, val file: Boolean)
-    class Listing(val path: String, val home: String, val status: String, val entries: List<DirEntry>)
+    data class DirEntry(val name: String, val file: Boolean, val symlink: Boolean = false)
+    class Listing(val path: String, val home: String, val status: String, val entries: List<DirEntry>, val truncated: Boolean)
 
     /** Folders, and optionally files, as a program in the terminal sees them. */
-    suspend fun listDir(sessionId: String, blockId: String, path: String, files: Boolean): Listing {
+    suspend fun listDir(sessionId: String, blockId: String, path: String, files: Boolean, prefix: String = ""): Listing {
         val r = terminal(sessionId, blockId, "list_dir") {
             put("path", path)
             put("files", files)
+            if (prefix.isNotEmpty()) put("prefix", prefix)
             put("limit", 600)
         }
-        return Listing(r.str("path").orEmpty(), r.str("home").orEmpty(), r.str("status").orEmpty(), r.arr("entries").objects().map { DirEntry(it.str("name").orEmpty(), it.bool("file")) })
+        return Listing(r.str("path").orEmpty(), r.str("home").orEmpty(), r.str("status").orEmpty(), r.arr("entries").objects().mapNotNull {
+            val name = it.str("name") ?: return@mapNotNull null
+            if (name.isEmpty() || name == "." || name == ".." || '/' in name) null else DirEntry(name, it.bool("file"), it.bool("symlink"))
+        }, r.bool("truncated"))
     }
 
     suspend fun moveSession(sessionId: String, before: String?) =

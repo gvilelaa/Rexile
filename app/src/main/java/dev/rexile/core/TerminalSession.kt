@@ -27,6 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.util.concurrent.CopyOnWriteArraySet
@@ -71,6 +72,7 @@ class TerminalSession(
     }
 
     private val watchers = CopyOnWriteArraySet<Watcher>()
+    internal val sharedView get() = watchers.size > 1
     fun watch(w: Watcher) { watchers += w }
 
     fun unwatch(w: Watcher) {
@@ -350,7 +352,7 @@ class TerminalSession(
     }
 
     private fun sendGrid(g: GridSize) {
-        hub.post("$TERMINAL.resize") {
+        hub.post("${hub.renderer(blockId)}.resize") {
             put("session_id", sessionId)
             put("block_id", blockId)
             putJsonObject("args") {
@@ -386,7 +388,7 @@ class TerminalSession(
     fun sendTheme() {
         if (!owning.value) return
         val t = theme()
-        hub.post("$TERMINAL.set_theme") {
+        hub.post("${hub.renderer(blockId)}.set_theme") {
             put("session_id", sessionId)
             put("block_id", blockId)
             putJsonObject("args") {
@@ -466,6 +468,15 @@ class TerminalSession(
         }
     }
 
+    suspend fun submit(text: String, enter: Boolean) {
+        hub.terminal(sessionId, blockId, "input") {
+            putJsonArray("parts") {
+                add(buildJsonObject { put("paste", text) })
+                if (enter) add(buildJsonObject { put("key", "enter") })
+            }
+        }
+    }
+
     fun paste(text: String) {
         hub.type("block.event") {
             put("session_id", sessionId)
@@ -478,7 +489,7 @@ class TerminalSession(
     }
 
     fun write(data: ByteArray) {
-        hub.type("$TERMINAL.write") {
+        hub.type("${hub.renderer(blockId)}.write") {
             put("session_id", sessionId)
             put("block_id", blockId)
             putJsonObject("args") { put("data", data.toString(Charsets.ISO_8859_1)) }

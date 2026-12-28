@@ -39,6 +39,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -64,12 +66,22 @@ import dev.rexile.core.HostHub
 import dev.rexile.core.Program
 import dev.rexile.core.Side
 import dev.rexile.core.activityLabel
+import dev.rexile.core.arr
+import dev.rexile.core.bool
+import dev.rexile.core.obj
+import dev.rexile.core.objects
+import dev.rexile.core.plainText
+import dev.rexile.core.str
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.put
 import dev.rexile.term.TermTheme
 
 /** One line of the palette. With [stay], choosing it leaves the palette open, as when stepping into a folder. */
 private class Entry(
     val title: String, val detail: String = "", val search: String = title, val section: String = "", val program: Program? = null, val icon: ImageVector? = null, val theme: TermTheme? = null,
-    val keys: List<String>? = null, val chosen: Boolean = false, val note: String? = null, val stay: Boolean = false, val run: () -> Unit,
+    val keys: List<String>? = null, val chosen: Boolean = false, val note: String? = null, val stay: Boolean = false,
+    val menu: (@Composable MenuScope.() -> Unit)? = null, val run: () -> Unit,
 )
 
 /** Scores a fuzzy match: 0 for none, more for runs and word starts. */
@@ -105,7 +117,7 @@ private fun iconFor(a: Action): ImageVector = when (a.name) {
     "client.tab.overview" -> Glyphs.Grid
     "client.find.open" -> Glyphs.Search
     "client.composer.open" -> Glyphs.Compose
-    "pane.go_to_directory" -> Glyphs.Folder
+    "client.files.browse", "pane.go_to_directory" -> Glyphs.Folder
     "pane.insert_path" -> Glyphs.File
     "pane.paste" -> Glyphs.Paste
     "pane.copy", "pane.copy_id", "client.version.copy" -> Glyphs.Copy
@@ -143,7 +155,7 @@ private fun iconFor(a: Action): ImageVector = when (a.name) {
     }
 }
 
-private fun quote(path: String) = if (path.all { it.isLetterOrDigit() || it in "/._-~+@%:=," }) path else "'" + path.replace("'", "'\\''") + "'"
+internal fun quote(path: String) = if (path.all { it.isLetterOrDigit() || it in "/._-~+@%:=," }) path else "'" + path.replace("'", "'\\''") + "'"
 
 @Composable
 fun CommandPalette(c: Controller, page: PalettePage) {
@@ -156,7 +168,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
 
     // ---- What each page offers ----
     val settings by c.graph.settings.collectAsStateWithLifecycle()
-    val place = remember { c.place() }
+    val place = remember(c.current) { c.place() }
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
 
     fun tabs(filter: (TabRow) -> Boolean = { true }): List<Entry> = hubs.flatMap { h ->
@@ -228,6 +240,27 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                 }
             }
         }
+        PalettePage.BlockActions -> blockEntries(c, place)
+        PalettePage.Ports -> if (place == null) emptyList() else {
+            val state by place.hub.state.collectAsStateWithLifecycle()
+            val id = place.pane.blockId
+            var message by remember { mutableStateOf("Checking for listening ports…") }
+            LaunchedEffect(place, state.link) {
+                message = try {
+                    place.hub.refreshPorts(place.session.id, id)
+                    "No listening ports found"
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    "Couldn’t check ports"
+                }
+            }
+            state.blocks[id]?.ports.orEmpty().map { port ->
+                Entry("localhost:$port", section = place.hub.host.name, icon = Glyphs.External, menu = {
+                    item("Forward port", Glyphs.Network) { close(); c.forward(place.hub, port) }
+                    item("Open with HTTPS", Glyphs.External) { close(); c.openLink(place.hub, "https://localhost:$port") }
+                }) { c.openLink(place.hub, "http://localhost:$port") }
+            }.ifEmpty { listOf(Entry(message, icon = Glyphs.Network, stay = true) {}) }
+        }
         PalettePage.Forwards -> remember {
             val all = c.graph.forwards()
             val each = all.map { f -> Entry("${f.remote}", "on ${f.host}", "${f.remote} ${f.host} ${f.local}", "Close a port forward", icon = Glyphs.Network, note = "localhost:${f.local} on this phone") { c.graph.closeForward(f.key) } }
@@ -235,7 +268,8 @@ fun CommandPalette(c: Controller, page: PalettePage) {
         }
         is PalettePage.Folder -> folderEntries(c, place, page, query) { field = TextFieldValue(it, TextRange(it.length)); index = 0 }
     }
-    val filter = if (page is PalettePage.Folder) query.substringAfterLast('/') else query
+    // Folder results have already applied the filename filter, leaving navigation and error rows intact.
+    val filter = if (page is PalettePage.Folder) "" else query
     val hits = remember(filter, entries) {
         if (filter.isBlank()) entries
         else entries.map { it to fuzzy(filter, it.search) }.filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
@@ -246,6 +280,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
     }
 
     LaunchedEffect(Unit) { focus.requestFocus() }
+    LaunchedEffect(page, query) { if (page is PalettePage.Folder) list.scrollToItem(0) }
     LaunchedEffect(index) { if (hits.isNotEmpty() && list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.animateScrollToItem(index) }
 
     // ---- The panel ----
@@ -262,10 +297,11 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(
                             when (page) {
+                                PalettePage.BlockActions -> Glyphs.Keyboard
                                 PalettePage.Commands -> Glyphs.Command
                                 PalettePage.Themes -> Glyphs.Palette
                                 PalettePage.Activity -> Glyphs.Activity
-                                PalettePage.Forwards -> Glyphs.Network
+                                PalettePage.Ports, PalettePage.Forwards -> Glyphs.Network
                                 PalettePage.RemoveHost -> Glyphs.Trash
                                 is PalettePage.Folder -> Glyphs.Folder
                                 else -> Glyphs.Search
@@ -287,6 +323,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                             decorationBox = { inner ->
                                 if (query.isEmpty()) Text(
                                     when (page) {
+                                        PalettePage.BlockActions -> "Find a block shortcut"
                                         PalettePage.Commands -> "Run a command or go to a tab"
                                         PalettePage.Anywhere -> "Go to a tab, program or folder"
                                         PalettePage.Activity -> "Filter activity"
@@ -295,7 +332,8 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                                         PalettePage.MoveToTab -> "Move this pane beside…"
                                         PalettePage.RemoveHost -> "Remove a host"
                                         PalettePage.Forwards -> "Close a port forward"
-                                        is PalettePage.Folder -> if (page.insert) "Insert a path" else "Open a folder in a new tab"
+                                        PalettePage.Ports -> "Open a listening port"
+                                        is PalettePage.Folder -> if (page.browse) "Browse files on this host" else if (page.insert) "Insert a path" else "Open a folder in a new tab"
                                     },
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
@@ -305,11 +343,25 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                         IconTap(Glyphs.Close, "Close", ::close, size = 17.dp, reach = 42.dp)
                     }
                     HorizontalDivider(thickness = 0.75.dp, color = rx.strokeSubtle)
-                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), list, contentPadding = androidx.compose.foundation.layout.PaddingValues(6.dp)) {
+                    val background = rx.raised
+                    LazyColumn(
+                        Modifier.fillMaxWidth().heightIn(max = 520.dp).drawWithCache {
+                            val fade = Brush.verticalGradient(
+                                listOf(background.copy(alpha = 0f), background),
+                                startY = (size.height - 20.dp.toPx()).coerceAtLeast(0f), endY = size.height,
+                            )
+                            onDrawWithContent {
+                                drawContent()
+                                if (list.canScrollForward) drawRect(fade)
+                            }
+                        },
+                        list, contentPadding = androidx.compose.foundation.layout.PaddingValues(6.dp),
+                    ) {
                         itemsIndexed(hits) { i, e ->
                             val lead = filter.isBlank() && e.section.isNotEmpty() && (i == 0 || hits[i - 1].section != e.section)
                             Column {
-                                if (lead) Text(e.section, Modifier.padding(start = 12.dp, top = if (i == 0) 6.dp else 14.dp, bottom = 5.dp), style = MaterialTheme.typography.labelMedium, color = rx.tertiary)
+                                if (lead) Text(e.section, Modifier.padding(start = 12.dp, end = 12.dp, top = if (i == 0) 6.dp else 14.dp, bottom = 5.dp),
+                                    style = MaterialTheme.typography.labelMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                                 EntryRow(e, i == index, grouped = filter.isBlank()) { run(e) }
                             }
                         }
@@ -346,27 +398,209 @@ private fun EntryRow(e: Entry, on: Boolean, grouped: Boolean, onClick: () -> Uni
         if (under != null) Text(under, style = MaterialTheme.typography.labelMedium, color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (e.keys != null) Keycaps(e.keys, Modifier.padding(start = 10.dp))
+    if (e.menu != null) Box {
+        var open by remember(e) { mutableStateOf(false) }
+        IconTap(Glyphs.More, "Actions for ${e.title}", { open = true })
+        Menu(open, { open = false }, content = e.menu)
+    }
     if (e.chosen) Icon(Glyphs.Check, "Current", Modifier.padding(start = 10.dp).size(17.dp), tint = rx.accent)
 }
 
 private fun Int.sp() = androidx.compose.ui.unit.TextUnit(toFloat(), androidx.compose.ui.unit.TextUnitType.Sp)
 
-/** Walks the folders on the host. What's typed up to the last slash is the folder, and the rest filters it. */
+/** The active file, view and selection determine which shortcuts the block offers. */
+@Composable
+private fun blockEntries(c: Controller, p: Controller.Place?): List<Entry> {
+    if (p == null) return emptyList()
+    val id = p.pane.blockId
+    var actions by remember(p) { mutableStateOf<List<JsonObject>?>(null) }
+    var retry by remember(p) { mutableIntStateOf(0) }
+    var failure by remember(p) { mutableStateOf<String?>(null) }
+    LaunchedEffect(p, retry) {
+        failure = null
+        try {
+            actions = p.hub.terminal(p.session.id, id, "shortcuts").arr("actions").objects()
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            failure = e.message ?: "Couldn’t read shortcuts"
+        }
+    }
+    val list = actions ?: return listOf(Entry(if (failure == null) "Reading shortcuts…" else "Try again",
+        note = failure, icon = Glyphs.Refresh, stay = true) { if (failure != null) retry++ })
+    return remember(p, list) {
+        list.mapNotNull { a ->
+            val name = shortcutMethod(p.pane.creator, a) ?: return@mapNotNull null
+            val title = a.str("title")?.let(::plainText) ?: return@mapNotNull null
+            val group = plainText(a.str("category") ?: p.pane.displayName.orEmpty())
+            val key = (a.arr("keys").firstOrNull() as? JsonPrimitive)?.content?.takeIf { it.length in 1..30 }
+            fun invoke(text: String? = null) = c.attempt {
+                p.hub.terminal(p.session.id, id, name) {
+                    if (text != null) put("text", text)
+                    if (name == "show_view") a.obj("args")?.str("view")?.let { put("view", it) }
+                }
+            }
+            Entry(title, section = group, search = "$title $group $name", chosen = a.bool("checked"),
+                keys = key?.let { listOf(it) }, icon = if (p.pane.flavor == dev.rexile.core.BROWSER_FLAVOR) Glyphs.Folder else Glyphs.File) {
+                if (name == "filter") c.ask = TextAsk("Filter files", "Part of a name", "Filter") { invoke(it) }
+                else invoke()
+            }
+        }
+    }
+}
+
+/** Only expose navigation and presentation controls, scoped to this block. */
+private val shortcutMethods = setOf(
+    "go_parent", "go_home", "open_entry", "toggle_hidden", "copy_path", "copy_folder_path", "filter", "clear_filter",
+    "select_first", "select_last", "select_next", "select_previous", "reload", "page_down", "page_up", "next_view",
+    "previous_view", "show_view", "toggle_header", "toggle_hex", "toggle_inspector", "toggle_line_numbers", "toggle_navigator",
+    "toggle_wrap", "half_page_down", "half_page_up", "scroll_down", "scroll_left", "scroll_right", "scroll_up",
+    "scroll_to_bottom", "scroll_to_top",
+)
+
+internal fun shortcutMethod(creator: String, action: JsonObject): String? {
+    if (action.str("disabled_reason") != null) return null
+    val name = action.str("method")?.removePrefix("$creator.") ?: return null
+    if (name == "show_view" && action.obj("args")?.str("view").isNullOrBlank()) return null
+    return name.takeIf { it in shortcutMethods }
+}
+
+/** A Windows server also accepts forward slashes, but a backslash on Unix is a legal filename. */
+internal fun browserPath(path: String): String =
+    if (path.getOrNull(1) == ':' || path.startsWith("\\\\")) path.replace('\\', '/') else path
+
+internal fun parentPath(path: String): String? {
+    val clean = path.trimEnd('/')
+    if (clean.isEmpty() || clean.endsWith(':') && clean.length == 2) return null
+    if (clean.startsWith("//") && clean.count { it == '/' } <= 3) return null
+    return clean.substringBeforeLast('/', "") + "/"
+}
+
+// Never type a filename containing a terminal command separator, escape or invisible override.
+internal fun insertable(path: String) = path.isNotEmpty() && dev.rexile.core.plainText(path) == path && path.none { it.isISOControl() }
+
 @Composable
 private fun folderEntries(c: Controller, p: Controller.Place?, page: PalettePage.Folder, query: String, onEnter: (String) -> Unit): List<Entry> {
-    var listing by remember { mutableStateOf<HostHub.Listing?>(null) }
-    val folder = if ('/' in query) query.substringBeforeLast('/') + "/" else if (query.startsWith("~")) "~/" else ""
-    LaunchedEffect(folder) { if (p != null) runCatching { p.hub.listDir(p.session.id, p.pane.blockId, folder, files = page.insert) }.onSuccess { listing = it } }
-    val l = listing ?: return emptyList()
     if (p == null) return emptyList()
-    fun use(path: String) = if (page.insert) c.terminal?.send(quote(path)) ?: Unit else { c.newTab(p.hub, p.session.id, path); Unit }
-    val hidden = query.substringAfterLast('/').startsWith('.')
-    val here = l.path.trimEnd('/').ifEmpty { "/" }
-    val section = if (l.status == "ok") dev.rexile.core.shortenHome(here, l.home) else "Can't read $here"
-    return listOf(Entry(if (page.insert) "Insert this folder" else "Open this folder", section = section, icon = Glyphs.Return) { use(here) }) +
-        l.entries.filter { hidden || !it.name.startsWith('.') }.sortedWith(compareBy({ it.file }, { it.name.lowercase() })).map { e ->
-            val path = here.trimEnd('/') + "/" + e.name
-            // A folder opens in place, so its own line comes first there.
-            if (e.file) Entry(e.name, section = section, icon = Glyphs.File) { use(path) } else Entry(e.name + "/", search = e.name, section = section, icon = Glyphs.Folder, stay = true) { onEnter("$path/") }
+    val input = browserPath(query)
+    val folder = if (input == "~") "~/" else input.substringBeforeLast('/', "").let { if ('/' in input) "$it/" else "" }
+    val filter = if (input == "~") "" else input.substringAfterLast('/')
+    var refresh by remember { mutableIntStateOf(0) }
+    var hidden by remember { mutableStateOf(false) }
+    var base by remember(p, page, folder, refresh) { mutableStateOf<HostHub.Listing?>(null) }
+    var failed by remember(p, page, folder, refresh) { mutableStateOf(false) }
+    LaunchedEffect(p, page, folder, refresh) {
+        try {
+            base = p.hub.listDir(p.session.id, p.pane.blockId, folder, page.insert)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            failed = true
         }
+    }
+    val dir = base
+    val prefix = if (dir?.truncated == true) filter else ""
+    var narrower by remember(dir, prefix) { mutableStateOf<HostHub.Listing?>(null) }
+    var prefixFailed by remember(dir, prefix) { mutableStateOf(false) }
+    LaunchedEffect(dir, prefix) {
+        if (dir != null && prefix.isNotEmpty()) {
+            kotlinx.coroutines.delay(140)
+            try {
+                narrower = p.hub.listDir(p.session.id, p.pane.blockId, dir.path, page.insert, prefix)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                prefixFailed = true
+            }
+        }
+    }
+    val l = if (prefix.isEmpty()) dir else narrower
+    val problem = when {
+        failed || prefixFailed -> "Couldn’t read this folder"
+        l == null -> return listOf(Entry("Reading folder…", icon = Glyphs.Folder, stay = true) {})
+        l.status == "missing" -> "Folder no longer exists"
+        l.status == "denied" -> "Access denied"
+        l.status == "not_dir" -> "This isn’t a folder"
+        l.status != "ok" || l.path.isEmpty() -> "Folder unavailable"
+        else -> null
+    }
+    if (problem != null || l == null) return listOf(
+        Entry(problem.orEmpty(), note = "Tap to retry", icon = Glyphs.Refresh, stay = true) { refresh++ },
+        Entry("Working directory", icon = Glyphs.Terminal, stay = true) { onEnter(""); refresh++ },
+        Entry("Home folder", icon = Glyphs.Folder, stay = true) { onEnter("~/") },
+    )
+    val here = browserPath(l.path)
+    val section = dev.rexile.core.plainText(dev.rexile.core.shortenHome(here, browserPath(l.home)))
+    fun insert(path: String) {
+        if (c.terminal?.target?.blockId != p.pane.blockId || c.place()?.hub !== p.hub) return c.toast("The active pane changed.")
+        if (!insertable(path)) return c.toast("This name contains characters that can’t be typed safely.")
+        c.terminal?.send(quote(path))
+    }
+    fun download(path: String) {
+        c.palette = null
+        c.downloadFile(p.hub, p.session.id, p.pane.blockId, path)
+    }
+    fun actions(path: String, file: Boolean): @Composable MenuScope.() -> Unit = {
+        if (p.hub.state.value.canOpenItems(p.pane)) item(if (file) "View in split" else "Browse in split", Glyphs.SplitRight) {
+            c.palette = null
+            c.openItem(p, path, file)
+        }
+        if (file) {
+            item("Download and open…", Glyphs.External) { download(path) }
+            item("Save to Downloads", Glyphs.ArrowDown) {
+                c.palette = null
+                c.downloadFile(p.hub, p.session.id, p.pane.blockId, path, save = true)
+            }
+        } else item("Open in new tab", Glyphs.NewTab) { c.palette = null; c.newTab(p.hub, p.session.id, path) }
+        if (!file && p.pane.hostId == p.hub.state.value.serverHostId && dev.rexile.core.canArchive(path)) {
+            item("Download folder as .tar…", Glyphs.Folder) {
+                c.palette = null
+                c.confirm = Confirm("Download this folder?", "${plainText(path)} and all its contents, including hidden files, will be saved in one archive in Downloads.", "Download", danger = false) {
+                    c.downloadFile(p.hub, p.session.id, p.pane.blockId, path, archive = true)
+                }
+            }
+        }
+        item("Insert path", Glyphs.Return, enabled = insertable(path)) { c.palette = null; insert(path) }
+        item("Copy path", Glyphs.Copy) { c.copy(path) }
+        if (path == here) {
+            line()
+            item(if (hidden) "Hide dotfiles" else "Show dotfiles", if (hidden) Glyphs.EyeOff else Glyphs.Eye) { hidden = !hidden }
+            item("Refresh", Glyphs.Refresh) { refresh++ }
+            item("Home folder", Glyphs.Folder) { onEnter("~/") }
+            item("Working directory", Glyphs.Terminal) { onEnter("") }
+        }
+    }
+    val matches = remember(l, filter, hidden) {
+        l.entries.filter { hidden || filter.startsWith('.') || !it.name.startsWith('.') }
+            .map { it to fuzzy(filter, it.name) }.filter { it.second > 0 }
+            .sortedWith(compareByDescending<Pair<HostHub.DirEntry, Int>> { it.second }.thenBy { it.first.file }.thenBy { it.first.name.lowercase() })
+            .map { it.first }
+    }
+    return buildList {
+        if (filter.isEmpty()) {
+            add(Entry(if (page.insert && !page.browse) "Insert this folder" else "Open folder in new tab",
+                section = section, icon = if (page.browse) Glyphs.NewTab else Glyphs.Return, menu = actions(here, false)) {
+                if (page.insert && !page.browse) insert(here) else c.newTab(p.hub, p.session.id, here)
+            })
+            parentPath(here)?.let { parent ->
+                add(Entry("Parent folder", section = section, icon = Glyphs.ArrowUp, stay = true) { onEnter(parent) })
+            }
+        }
+        for (e in matches) {
+            val path = here.trimEnd('/') + "/" + e.name
+            val name = dev.rexile.core.plainText(e.name).ifEmpty { "Unnamed" }
+            add(Entry(if (e.file) name else "$name/", section = section, icon = if (e.file) Glyphs.File else Glyphs.Folder,
+                detail = if (e.symlink) "↗" else "", stay = !e.file, menu = actions(path, e.file)) {
+                if (!e.file) onEnter("$path/") else if (page.browse) download(path) else insert(path)
+            })
+        }
+        if (l.truncated || matches.isEmpty()) {
+            val title = when {
+                l.truncated -> "More items · type a longer prefix"
+                filter.isNotEmpty() -> "No matches · clear filter"
+                !hidden && l.entries.isNotEmpty() -> "Show hidden items"
+                else -> "No items · refresh"
+            }
+            add(Entry(title, section = section, icon = Glyphs.Search, stay = true) {
+                if (filter.isNotEmpty()) onEnter(folder) else if (!hidden) hidden = true else refresh++
+            })
+        }
+    }
 }

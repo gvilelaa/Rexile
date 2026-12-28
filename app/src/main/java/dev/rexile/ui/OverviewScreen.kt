@@ -249,7 +249,8 @@ private fun TabCard(c: Controller, hub: HostHub, s: SessionView, r: TabRow, curr
             }
             Menu(menu, { menu = false }) {
                 item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Tab, s.id, r.tab.id, r.tab.label) }
-                hub.state.value.sessions.filter { it.id != s.id }.take(6).forEach { o -> item("Move to ${o.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } } }
+                val live by hub.state.collectAsStateWithLifecycle()
+                live.sessions.filter { it.id != s.id }.take(6).forEach { o -> item("Move to ${o.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } } }
                 line()
                 item("Close tab", Glyphs.Close, danger = true) { c.closeTab(hub, s, r.tab) }
             }

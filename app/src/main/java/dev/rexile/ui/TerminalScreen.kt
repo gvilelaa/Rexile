@@ -144,7 +144,8 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     val theme = LocalTermTheme.current
     val found = st.findBlock(at.blockId)
     var active by remember { mutableStateOf<TerminalView?>(null) }
-    var composer by remember { mutableStateOf<String?>(null) }
+    val shell = found?.third?.creator == dev.rexile.core.TERMINAL
+    var composer by remember(at) { mutableStateOf<String?>(null) }
     val covered = remember { Covered() }
     var finding by remember { mutableStateOf(false) }
     var background by remember { mutableIntStateOf(theme.background) }
@@ -156,6 +157,11 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
 
     StatusBarStyle(c, ink.dark, active = !embedded)
     LaunchedEffect(theme) { background = theme.background }
+    // The block ID survives a transfer to another session, but requests must use its new session.
+    LaunchedEffect(at, found?.first?.id) {
+        val sid = found?.first?.id
+        if (sid != null && sid != at.sessionId && c.current == at) c.switchTo(at.blockId, sid)
+    }
     // Something closed this pane elsewhere, such as "exit" typed in the shell.
     LaunchedEffect(found == null, st.link) {
         if (found == null && st.link == LinkState.Online) {
@@ -163,7 +169,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             if (hub.state.value.findBlock(at.blockId) == null && c.current == at) {
                 val s = hub.state.value.views[at.sessionId]
                 val next = s?.tabs?.firstNotNullOfOrNull { it.primary }
-                c.graph.closeTerminal(at.blockId)
+                c.graph.closeTerminal(at.hostId, at.blockId)
                 if (next != null) c.switchTo(next.blockId) else c.back()
             }
         }
@@ -186,9 +192,11 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         if (active != null && c.keyboardWasUp && settings.keepKeyboardOpen && !settings.manualKeyboard) active?.showKeyboard()
         c.keyboardWasUp = false
     }
-    DisposableEffect(active) {
+    DisposableEffect(active, at) {
         val v = active
-        c.terminal = object : TerminalActions {
+        val actions = object : TerminalActions {
+            override val target get() = v?.session()?.let { Screen.Terminal(it.hub.host.id, it.sessionId, it.blockId) }
+            override val focused get() = v?.isFocused == true && v.hasWindowFocus()
             override fun showKeyboard() { v?.showKeyboard() }
             override fun hideKeyboard() { v?.hideKeyboard() }
             override fun paste() { v?.pasteClipboard() }
@@ -210,9 +218,15 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                 }
             }
         }
-        onDispose { c.terminal = null }
+        c.terminal = actions
+        onDispose { if (c.terminal === actions) c.terminal = null }
     }
-    LaunchedEffect(c.shares, c.sharedText) { if (c.shares.isNotEmpty() || c.sharedText != null) composer = c.sharedText.orEmpty().also { c.sharedText = null } }
+    LaunchedEffect(c.shares, c.sharedText, shell) {
+        if (c.shares.isNotEmpty() || c.sharedText != null) {
+            if (shell) composer = c.sharedText.orEmpty().also { c.sharedText = null }
+            else if (found != null) c.say("Choose a shell for the shared message.")
+        }
+    }
     LaunchedEffect(zoom) { if (zoom != null) { delay(700); zoom = null } }
 
     val session = found?.first
@@ -278,7 +292,9 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         }
         val info = st.blocks[at.blockId]
         KeyBar(
-            active, settings, keyboardUp, ink, Suggestions.of(Programs.find(info), info?.status), info?.status, composing = composer != null,
+            active?.takeIf { it.session()?.blockId == at.blockId }, settings, keyboardUp, ink, Suggestions.of(Programs.find(info), info?.status), info?.status, composing = composer != null,
+            blockActions = !shell,
+            onBlockActions = { c.run("client.block.shortcuts") },
             onComposer = { if (composer == null) composer = "" else { composer = null; active?.showKeyboard() } }, onPalette = { c.palette = PalettePage.Commands },
         )
     }
@@ -368,6 +384,9 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
     val program = Programs.find(info)
     var menu by remember { mutableStateOf(false) }
     var tabMenu by remember { mutableStateOf(false) }
+    LaunchedEffect(menu, at, st.link) {
+        if (menu && st.link == LinkState.Online && pane?.creator == dev.rexile.core.TERMINAL) runCatching { hub.refreshPorts(at.sessionId, at.blockId) }
+    }
     val hosts by c.graph.hubs.collectAsStateWithLifecycle()
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!embedded) RoundButton(Glyphs.ChevronLeft, "Back to sessions", { c.back() }, size = 42.dp, container = ink.chip, tint = ink.text)
@@ -390,7 +409,7 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
                 Column(Modifier.padding(start = 12.dp)) {
                     Text(
                         buildAnnotatedString {
-                            append(program.name.ifEmpty { pane?.label ?: "Terminal" })
+                            append(pane?.displayName ?: program.name.ifEmpty { pane?.label ?: "Terminal" })
                             info?.cwd?.let { withStyle(SpanStyle(color = ink.soft, fontWeight = FontWeight.Medium)) { append(" $it") } }
                         },
                         color = ink.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -413,6 +432,7 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
             if (s != null && tab != null) Menu(tabMenu, { tabMenu = false }) {
                 item("Rename tab…", Glyphs.Pencil) { c.run("client.tab.rename") }
                 item("Rename session…", Glyphs.Pencil) { c.run("session.rename") }
+                item("Move tab to new window", Glyphs.External) { c.run("client.tab.move_to_new_window") }
                 item("Copy tab link", Glyphs.Link) { c.run("session.copy_link") }
                 item("Mark as unread", Glyphs.Eye) { (tab.primary ?: pane)?.let { hub.markUnread(it.blockId) }; c.home() }
                 line()
@@ -431,12 +451,19 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
                 item("Split down", Glyphs.SplitDown) { c.run("pane.split.down") }
                 item("Arrange panes…", Glyphs.Panels) { c.arranging = true }
                 line()
-                item("Compose…", Glyphs.Compose) { c.run("client.composer.open") }
-                item("Insert path…", Glyphs.Folder) { c.run("pane.insert_path") }
+                if (pane?.creator == dev.rexile.core.TERMINAL) {
+                    item("Compose…", Glyphs.Compose) { c.run("client.composer.open") }
+                    item("Browse files…", Glyphs.Folder) { c.run("client.files.browse") }
+                    item("Insert path…", Glyphs.File) { c.run("pane.insert_path") }
+                } else if (pane?.flavor == dev.rexile.core.BROWSER_FLAVOR || pane?.flavor == dev.rexile.core.VIEWER_FLAVOR) {
+                    item("Block shortcuts…", Glyphs.Keyboard) { c.run("client.block.shortcuts") }
+                }
+                item("Pane details…", Glyphs.Terminal) { c.run("client.pane.details") }
                 item("Hand off…", Glyphs.Handoff) { c.run("pane.handoff") }
-                info?.ports?.take(4)?.forEach { p -> item("Open localhost:$p", Glyphs.External) { c.openLink(hub, "http://localhost:$p") } }
+                if (info != null && info.ports.size > 4) item("Listening ports…", Glyphs.Network) { c.palette = PalettePage.Ports }
+                else info?.ports?.forEach { p -> item("Open localhost:$p", Glyphs.External) { c.openLink(hub, "http://localhost:$p") } }
                 line()
-                item("Clear terminal", Glyphs.Eraser) { c.run("com.superlogical.terminal.clear") }
+                if (pane?.creator == dev.rexile.core.TERMINAL) item("Clear terminal", Glyphs.Eraser) { c.run("com.superlogical.terminal.clear") }
                 item("Close pane", Glyphs.Close, danger = true) { c.run("pane.close") }
             }
         }
@@ -529,7 +556,18 @@ fun PaneView(
     val context = LocalContext.current
     val settings by c.graph.settings.collectAsStateWithLifecycle()
     val theme = LocalTermTheme.current
-    val session = remember(blockId, hub) { c.graph.terminal(hub, sessionId, blockId) }
+    val availability by hub.watch(blockId) { state ->
+        state.findBlock(blockId)?.third?.let { pane ->
+            pane.unavailable ?: if (pane.isTerminal) null else "This block has no terminal display."
+        }
+    }
+    if (availability != null) {
+        Box(modifier.fillMaxSize().background(rx.raised), contentAlignment = Alignment.Center) {
+            Text(availability.orEmpty(), Modifier.padding(20.dp), color = rx.secondary)
+        }
+        return
+    }
+    val session = remember(blockId, hub, sessionId) { c.graph.terminal(hub, sessionId, blockId) }
     val stream by session.state.collectAsStateWithLifecycle()
     val native by session.terminal.collectAsStateWithLifecycle()
     val error by session.error.collectAsStateWithLifecycle()
@@ -541,7 +579,7 @@ fun PaneView(
     val view = remember(blockId) { TerminalView(context) }
     val covered = LocalCovered.current
     // Only the server knows that echo is off, so it's asked whenever that may have changed while the keyboard could be learning.
-    val typing = focused && settings.autocorrect && WindowInsets.isImeVisible
+    val typing = focused && session.hub.renderer(blockId) == dev.rexile.core.TERMINAL && settings.autocorrect && WindowInsets.isImeVisible
     VisibleEffect(session, typing, stream) {
         if (typing && stream == StreamState.Live) try {
             session.output.onSubscription { emit(Unit) }.conflate().collect {
@@ -577,7 +615,11 @@ fun PaneView(
         onStopOrDispose { if (mine) session.hold(view, false, 5_000) }
     }
     LaunchedEffect(focused, view) { if (focused) { calls.onView(blockId, view); view.requestFocus() } }
-    LaunchedEffect(session) { session.bell.collect { view.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT) } }
+    LaunchedEffect(session) {
+        val feedback = if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.REJECT
+            else android.view.HapticFeedbackConstants.LONG_PRESS
+        session.bell.collect { view.performHapticFeedback(feedback) }
+    }
     LaunchedEffect(native) { view.invalidate() }
 
     val ime = WindowInsets.ime
@@ -597,6 +639,7 @@ fun PaneView(
                     override fun onDownload(path: String) { c.downloadFile(hub, sessionId, blockId, path) }
                     override fun onAtEnd(atEnd: Boolean) = calls.onAtEnd(blockId, atEnd)
                 }
+                view.acceptFileDrops(c)
                 view.onBackground = { calls.onBackground(blockId, it) }
                 view.setOnFocusChangeListener { _, has -> if (has) focus() }
                 view

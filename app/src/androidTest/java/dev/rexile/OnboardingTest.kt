@@ -10,6 +10,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.data.Settings
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,6 +66,14 @@ class OnboardingTest {
     private fun launch() = instrumentation.startActivitySync(
         Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
     )
+
+    private fun captureWorkspace(name: String) {
+        if (InstrumentationRegistry.getArguments().getString("captureWorkspace") != "true") return
+        SystemClock.sleep(600)
+        val image = checkNotNull(automation.takeScreenshot())
+        File(context.cacheDir, "workspace-$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        image.recycle()
+    }
 
     private fun capture(activity: android.app.Activity, name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureWelcome") != "true") return
@@ -124,6 +135,58 @@ class OnboardingTest {
         }
         val args = android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
         assertTrue(checkNotNull(field) { "No field has the keyboard" }.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+    }
+
+    @Test fun filesAndWindowFollowTheChosenPane() = fresh(Settings(onboardingComplete = true, opening = false, tipsRead = 100, manualKeyboard = true)) {
+        val host = dev.rexile.data.Host(name = "Workspace", addresses = listOf(server))
+        store.putHost(host)
+        open()
+        val graph = context.graph
+        runBlocking {
+            withTimeout(30_000) {
+                val first = graph.activeWindow.first { it != null }!!
+                val hub = graph.hubs.first { it.any { h -> h.host.id == host.id } }.first { it.host.id == host.id }
+                val (sid, bid) = hub.newSession("Window test", cwd = "/usr")
+                try {
+                    hub.state.first { it.findBlock(bid) != null }
+                    instrumentation.runOnMainSync { first.open(hub, sid, bid) }
+                    click("More actions")
+                    click("Pane details…")
+                    find("Copy block ID")
+                    captureWorkspace("details")
+                    click("Close")
+                    click("More actions")
+                    click("Browse files…")
+                    find("bin/")
+                    captureWorkspace("files")
+                    type("/usr/bi")
+                    find("bin/")
+                    click("Actions for bin/")
+                    click("Copy path")
+                    find("bin/")
+                    instrumentation.runOnMainSync {
+                        first.palette = null
+                        first.run("client.tab.move_to_new_window")
+                    }
+                    val second = graph.activeWindow.first { it != null && it !== first }!!
+                    try {
+                        find("More actions")
+                        captureWorkspace("window")
+                        instrumentation.runOnMainSync {
+                            assertEquals(dev.rexile.ui.Screen.Sessions, first.current)
+                            assertEquals(bid, second.place()?.pane?.blockId)
+                            assertTrue((second.context as android.app.Activity).taskId != opened!!.taskId)
+                        }
+                    } finally {
+                        instrumentation.runOnMainSync { second.run("client.window.close") }
+                    }
+                    graph.activeWindow.first { it === first }
+                    assertTrue(hub.state.value.findBlock(bid) != null)
+                } finally {
+                    hub.closeSession(sid)
+                }
+            }
+        }
     }
 
     @Test fun tryItAnswersTheAgent() = fresh {

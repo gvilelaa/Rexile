@@ -73,6 +73,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -97,7 +98,18 @@ import dev.rexile.ui.ThemeEditorScreen
 import kotlinx.coroutines.delay
 import kotlin.math.sqrt
 
-class MainActivity : ComponentActivity() {
+class WorkspaceActivity : MainActivity() {
+    companion object {
+        fun launch(from: android.app.Activity, pane: Screen.Terminal?) {
+            from.startActivity(Intent(from, WorkspaceActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NEW_DOCUMENT or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+                pane?.let { putExtra("pane", arrayOf(it.hostId, it.sessionId, it.blockId)) }
+            })
+        }
+    }
+}
+
+open class MainActivity : ComponentActivity() {
     private lateinit var controller: Controller
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,10 +125,29 @@ class MainActivity : ComponentActivity() {
         val moving = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         val fresh = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN
         val opening = fresh && moving && graph.settings.value.opening
-        if (intent?.action == Intent.ACTION_MAIN) graph.lastPlace?.let { (h, s, b) -> controller.restore(Screen.Terminal(h, s, b)) }
+        val pane = when {
+            savedInstanceState != null -> savedInstanceState.getStringArray("pane")
+            this is WorkspaceActivity -> intent.getStringArrayExtra("pane")
+            else -> null
+        }
+        if (pane != null) controller.restore(Screen.Terminal(pane[0], pane[1], pane[2]))
+        else if (fresh) graph.lastPlace?.let { (h, s, b) -> controller.restore(Screen.Terminal(h, s, b)) }
         controller.welcome()
         setContent { Root(controller, opening = opening) }
         if (savedInstanceState == null) handle(intent)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        val pane = controller.stack.filterIsInstance<Screen.Terminal>().lastOrNull()
+        pane?.let { outState.putStringArray("pane", arrayOf(it.hostId, it.sessionId, it.blockId)) }
+        super.onSaveInstanceState(outState)
+    }
+
+    // Android may resume both halves of a split. Only one should answer a remote action or a prompt.
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (isTopResumedActivity) graph.activeWindow.value = controller
+        else graph.activeWindow.compareAndSet(controller, null)
     }
 
     override fun onStart() {
@@ -125,6 +156,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        graph.activeWindow.compareAndSet(controller, null)
         graph.leaveForeground()
         super.onStop()
     }
@@ -219,8 +251,7 @@ private fun Root(c: Controller, opening: Boolean) {
             },
         )
     }
-    LaunchedEffect(Unit) { graph.performs.collect { (hub, p) -> c.perform(hub, p) } }
-    LaunchedEffect(Unit) {
+    if (c.context !is WorkspaceActivity) LaunchedEffect(Unit) {
         // Settings and other screens over a terminal don't change where to come back to. The list of sessions does.
         androidx.compose.runtime.snapshotFlow { c.stack.lastOrNull { it is Screen.Terminal } as? Screen.Terminal }.collect { t -> graph.lastPlace = t?.let { Triple(it.hostId, it.sessionId, it.blockId) } }
     }
@@ -283,7 +314,10 @@ private fun Root(c: Controller, opening: Boolean) {
                 c.transfer?.let { (label, f) ->
                     Floating(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, elevation = 14.dp) {
                         Column(Modifier.padding(16.dp)) {
-                            Text(label, style = MaterialTheme.typography.titleSmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                                dev.rexile.ui.IconTap(dev.rexile.ui.Glyphs.Close, "Cancel transfer", c::cancelTransfer)
+                            }
                             LinearProgressIndicator({ f }, Modifier.padding(top = 10.dp).fillMaxWidth())
                         }
                     }

@@ -121,7 +121,7 @@ private val index = listOf(
     Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Active Pane Edges", "interface", "border highlight color focus tablet"), Found("Autobalance Splits", "interface", "panes even"), Found("Animation Style", "interface", "motion panes"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
     Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Match Rex on Your Computer", "themes", "sync follow mac theme"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
     Found("Improve Text Contrast", "terminal"), Found("Force Theme Palette for Text", "terminal"), Found("Bold Text Uses Bright Colors", "terminal"), Found("Cursor Style", "terminal", "block bar underline"),
-    Found("Blink Speed", "terminal", "cursor"), Found("Cursor Shader", "terminal", "trail effect warp comet blaze rainbow"), Found("Smooth Scrolling", "terminal"), Found("Pinch", "terminal", "zoom gesture two fingers"), Found("Fit Terminals to This Screen", "terminal", "resize size"),
+    Found("Blink Speed", "terminal", "cursor"), Found("Cursor Shader", "terminal", "trail effect warp comet blaze rainbow"), Found("Smooth Scrolling", "terminal"), Found("Smooth Terminal Resizing", "terminal", "reflow preview"), Found("Pinch", "terminal", "zoom gesture two fingers"), Found("Fit Terminals to This Screen", "terminal", "resize size"),
     Found("Prefer Generated Titles", "terminal"), Found("Autocorrect", "keyboard"), Found("Incognito Keyboard", "keyboard", "private learning gboard"), Found("Keyboard Shortcuts", "shortcuts", "bindings keys hardware init.lua"), Found("Suggested Keys", "keyboard", "context smart program"), Found("Open Keyboard Manually", "keyboard"), Found("Key Repeat", "keyboard", "hardware bluetooth"), Found("Repeat Held Letters", "keyboard", "hardware hold accents"),
     Found("Key Bar Layout", "keybar", "keys esc ctrl"), Found("Shortcut Groups", "groups", "function control agents"), Found("Characters", "keyboard", "symbols"), Found("Joystick", "keyboard", "arrows repeat"),
     Found("Haptic Feedback", "keyboard", "vibration"), Found("Remote Hosts", "hosts", "servers"), Found("SSH Key", "ssh", "public private known hosts trust"), Found("Tailscale", "tailscale", "vpn tailnet headscale"),
@@ -570,6 +570,7 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
         RowDivider()
         SegmentRow("Pinch", listOf(PinchPref.TextSize to "Text size", PinchPref.Overview to "Tab overview"), s.pinch) { v -> set { it.copy(pinch = v) } }
         RowDivider()
+        ToggleRow("Smooth Terminal Resizing", s.smoothResize, "Preview wrapped text while the server catches up") { v -> set { it.copy(smoothResize = v) } }
         ToggleRow("Fit Terminals to This Screen", s.resizeOnOpen, "Off keeps the desktop's size and scales it down") { v -> set { it.copy(resizeOnOpen = v) } }
         RowDivider()
         ToggleRow("Prefer Generated Titles", s.generatedTitles, "Show the program and its folder instead of shell titles") { v -> set { it.copy(generatedTitles = v) } }
@@ -757,9 +758,11 @@ private fun GroupsPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
 @Composable
 private fun HostsPage(c: Controller, go: (String) -> Unit) {
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
+    val states = hubs.associateWith { it.state.collectAsStateWithLifecycle().value }
+    val ids = states.values.mapNotNull { it.serverHostId }.toSet()
     if (hubs.isNotEmpty()) Group {
         hubs.forEachIndexed { i, h ->
-            val st by h.state.collectAsStateWithLifecycle()
+            val st = states.getValue(h)
             if (i > 0) RowDivider(54.dp)
             SettingRow(
                 h.host.name, if (st.link == LinkState.Online) listOfNotNull(st.route, st.serverVersion?.let { "Rex $it" }).joinToString(" · ") else st.error ?: h.host.addresses.firstOrNull(),
@@ -768,19 +771,17 @@ private fun HostsPage(c: Controller, go: (String) -> Unit) {
         }
     }
     Group { SettingRow("Connect to a host…", chevron = false, onClick = { c.pairing = true }) }
-    hubs.forEach { h -> androidx.compose.runtime.key(h.host.id) { ListedHosts(c, h, hubs) } }
+    hubs.forEach { h -> androidx.compose.runtime.key(h.host.id) { ListedHosts(c, h, hubs, states.getValue(h), ids) } }
     Group { SettingRow("SSH Key", "The key for ssh:// hosts, and the servers you trust", icon = { Icon(Glyphs.Lock, null, Modifier.size(22.dp), tint = rx.secondary) }, onClick = { go("ssh") }) }
 }
 
 /** The servers that a connected one knows about and this phone doesn't, such as those its init.lua declares. */
 @Composable
-private fun ListedHosts(c: Controller, hub: HostHub, all: List<HostHub>) {
-    val st by hub.state.collectAsStateWithLifecycle()
+private fun ListedHosts(c: Controller, hub: HostHub, all: List<HostHub>, st: dev.rexile.core.HostState, ids: Set<String>) {
     var listed by remember { mutableStateOf<List<HostHub.ListedHost>>(emptyList()) }
-    LaunchedEffect(st.link) { if (st.link == LinkState.Online) listed = runCatching { hub.listedHosts() }.getOrDefault(emptyList()) }
+    LaunchedEffect(st.link, st.hostsRevision) { if (st.link == LinkState.Online) listed = runCatching { hub.listedHosts() }.getOrDefault(emptyList()) }
     fun plain(a: String) = a.trim().trimEnd('/').substringAfter("://").substringBefore(':').lowercase()
     val mine = all.flatMap { it.host.addresses }.map(::plain).toSet()
-    val ids = all.mapNotNull { it.state.value.serverHostId }.toSet()
     val new = listed.mapNotNull { l ->
         // A socket's path only means something on the computer that has it.
         val usable = l.endpoints.filter { a -> !a.startsWith("unix:") && runCatching { Address.candidates(a) }.isSuccess }
@@ -803,15 +804,41 @@ private fun SshPage(c: Controller) {
     var pem by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    Group("This device's key", "An ECDSA P-256 key that this phone's secure hardware keeps. It can't be copied off the phone.") {
+    var curve by remember { mutableStateOf(DeviceKey.Curve.P256) }
+    var creating by remember { mutableStateOf(false) }
+    var copied by remember(version) { mutableStateOf(false) }
+    LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(2_000); copied = false } }
+    Group("This device's key", "Android Keystore holds the private key. P-384 is available on devices that support it.") {
         if (device) {
             val line = remember(version) { DeviceKey.publicLine() }
             Text(line, Modifier.padding(16.dp), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
             RowDivider()
-            SettingRow("Copy public key", "Add it to ~/.ssh/authorized_keys on the server", chevron = false, onClick = { c.copy(line) })
+            SettingRow(if (copied) "Copied" else "Copy public key", "Add it to ~/.ssh/authorized_keys on the server", chevron = false, onClick = { c.copy(line); copied = true })
             RowDivider()
-            SettingRow("Delete key", chevron = false, danger = true, onClick = { DeviceKey.delete(); version++ })
-        } else SettingRow("Create a key", chevron = false, onClick = { c.attempt { withContext(Dispatchers.IO) { DeviceKey.create() }; version++ } })
+            SettingRow("Delete key", chevron = false, danger = true, onClick = {
+                c.confirm = Confirm("Delete this SSH key?", "You’ll need another way to sign in to computers that use this key.", "Delete") {
+                    DeviceKey.delete()
+                    version++
+                }
+            })
+        } else {
+            MenuRow("Key type", DeviceKey.Curve.entries.map { it to "ECDSA P-${it.bits}" }, curve) { curve = it }
+            RowDivider()
+            SettingRow(if (creating) "Creating key…" else "Create a key", chevron = false, onClick = {
+                if (!creating) {
+                    creating = true
+                    val chosen = curve
+                    c.attempt {
+                        try {
+                            withContext(Dispatchers.IO) { DeviceKey.create(chosen) }
+                            version++
+                        } finally {
+                            creating = false
+                        }
+                    }
+                }
+            })
+        }
     }
     val imported = remember(version) { store.secret("ssh-key") }
     if (imported != null) Group("Imported key", "Encrypted on this phone.") {
@@ -820,7 +847,13 @@ private fun SshPage(c: Controller) {
             Text(line, Modifier.padding(16.dp), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
             RowDivider()
         }
-        SettingRow("Remove imported key", chevron = false, danger = true, onClick = { store.setSecret("ssh-key", null); store.setSecret("ssh-passphrase", null); version++ })
+        SettingRow("Remove imported key", chevron = false, danger = true, onClick = {
+            c.confirm = Confirm("Remove the imported key?", "Make sure you have a copy before removing it from this phone.", "Remove") {
+                store.setSecret("ssh-key", null)
+                store.setSecret("ssh-passphrase", null)
+                version++
+            }
+        })
     } else {
         Text("Import a private key", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
         Field("Private key", pem, { pem = it; error = null }, "-----BEGIN OPENSSH PRIVATE KEY-----", lines = 4, error = error)
@@ -959,7 +992,7 @@ private fun DiagnosticsPage(c: Controller) {
         Group(h.host.name) {
             SettingRow("Connection", st.route ?: st.error, value = if (h.host.enabled) st.link.name else "Turned off")
             RowDivider()
-            SettingRow("Server", value = st.serverVersion?.let { "Rex $it" } ?: "Unknown")
+            SettingRow("Server", st.apiRevision?.let { "API revision $it" }, value = st.serverVersion?.let { "Rex $it" } ?: "Unknown")
             RowDivider()
             SettingRow("Holding", value = "${st.order.size} sessions, ${st.blocks.size} terminals")
             RowDivider()

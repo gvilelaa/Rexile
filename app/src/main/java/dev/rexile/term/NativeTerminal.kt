@@ -23,6 +23,14 @@ class NativeTerminal {
     private inline fun <R> alive(default: R, f: (Long) -> R): R = life.read { if (h == 0L) default else f(h) }
 
     fun openLocal(cols: Int, rows: Int) = alive(false) { nOpenLocal(it, cols, rows) }
+    /** A disposable, independently reflowed screen. The caller owns it. */
+    fun reflow(cols: Int, rows: Int): NativeTerminal? {
+        val copy = NativeTerminal()
+        if (alive(false) { nReflow(it, copy.h, cols, rows) }) return copy
+        copy.free()
+        return null
+    }
+
     fun writeLocal(data: ByteArray) = alive(Unit) { nWriteLocal(it, data) }
     fun setNonce(nonce: ULong) = alive(Unit) { nSetNonce(it, nonce.toString()) }
     fun feed(data: ByteArray) = alive(Unit) { nFeed(it, data) }
@@ -200,6 +208,7 @@ class NativeTerminal {
     private external fun nImagePixels(h: Long, id: Long, generation: Long, bitmap: Bitmap): Boolean
     private external fun nCreate(): Long
     private external fun nOpenLocal(h: Long, cols: Int, rows: Int): Boolean
+    private external fun nReflow(h: Long, dest: Long, cols: Int, rows: Int): Boolean
     private external fun nWriteLocal(h: Long, data: ByteArray)
     private external fun nFree(h: Long)
     private external fun nSetNonce(h: Long, nonce: String)

@@ -1,7 +1,27 @@
 # Protocol notes
 
 Every Rex server documents its API at `/llms.txt` and `/api/help`. Read those first. These notes cover what Rexile
-relies on that they leave out, found by testing against a Rex 1.0.1 server (API revision 31). They may change.
+relies on, tested against Rex 1.0.1 (API revision 31) and 1.1.0-preview.4 (revision 69). They may change.
+See the [compatibility table](parity.md) for the client features that use them.
+
+## Negotiation and blocks
+
+- Advertise `api_revision` 69 on the control connection. Read the revision in the reply on every connection.
+  Rex 1.0.1 answers with 31. An absent revision takes the conservative path.
+- For undo, send `undoable` on revisions below 33, then `undoable_for_secs` with the value 60 from 33 on.
+  Keep the undo stack local to the window that closed the panes.
+- In a session view, `ui` containing `terminal` means that a block provides a terminal interface, including
+  resize and size calls under its own creator namespace. If the field is absent, fall back to the terminal
+  creator. Use `availability` to explain why a block can't take calls. Refresh the view after availability changes.
+- In the preview, create a browser with `session.new_split`, flavor `com.superlogical.fs.browser` and the folder
+  in `options.working_dir`. For a file use `session.open_items` with `with` set to `com.superlogical.viewer.file`,
+  the opener block and an idempotency key. A block on another machine can resolve the same path differently.
+  Check the block's `host_id` before offering these commands.
+- Ask the active browser or viewer for `shortcuts` when the user opens that palette. A disabled action may
+  become available after a file loads. Pass only recognized methods and arguments to the original block.
+- Revision 69 supports `com.superlogical.terminal.input`. A paste followed by a key part for Enter writes the
+  whole message in order. On older servers send the paste event, then give the program time to handle it
+  before sending the key.
 
 ## `rex.data.bytes.v1`
 
@@ -13,7 +33,15 @@ WELCOME. After that:
 - The server closes with status 1000 once everything is in place. Any other status means the transfer failed.
 
 For `upload_begin` in the terminal, the client sends the file's bytes and then an empty message. For `download_begin`,
-it sends an empty message at once and reads until the close.
+it sends an empty message at once and reads until the close. Small downloads can already have closed by the time
+the empty message is queued. Check the final status and the byte count where a size was given. Delete the
+partial local file on failure or cancellation.
+
+For a directory, create a detached `com.superlogical.fs.fs` block in the session. Send one absolute path
+and `recursive` to its `download_begin`. Wildcards have meaning to the server, so disable archive download
+for paths containing them. Require a single root and a clean stream close. The advertised size counts file
+contents only, so allow archive headers and padding and check the tar trailer. Close the detached block after
+the transfer, including on cancellation. The phone shares or saves the archive without extracting entries.
 
 ## Tunnels
 

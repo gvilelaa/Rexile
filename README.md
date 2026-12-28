@@ -19,7 +19,8 @@ reporting, and it connects only to the servers you add.
 
 - **Real terminal.** The engine is `libghostty-vt`, the core of Ghostty: true color, reflow, graphemes, hyperlinks,
   selection, scrollback, inline images and animations (Kitty graphics), and pixel-smooth scrolling. Text rides on the
-  keyboard as it opens, and reflows once.
+  keyboard as it opens. Enable **Smooth Terminal Resizing** in Terminal settings to preview wrapping while the
+  server resizes an ordinary shell.
 - **Find** in the whole history, jumps between shell prompts, and a scroll bar you can drag.
 - **Sessions from every host** in one list, with search and filters. The eye groups agents by what they're doing:
   waiting on you, working, done. Drag the **+** onto a session to open a tab there.
@@ -34,7 +35,8 @@ reporting, and it connects only to the servers you add.
 - **Input for phones.** A key bar you can rearrange, with an arrow joystick, modifiers that lock on a double tap, second
   keys on a slide up, and a row of keys that suits the program on screen. A composer floats over the terminal for long
   prompts, stays open after sending, and takes recent photos, the camera or files. Paste a picture and it's uploaded, with
-  its path typed for you. Pinch to change the text size.
+  its path typed for you. On a split screen, drag a file from another Android app onto the destination shell.
+  Pinch to change the text size.
 - **Mouse and trackpad:** drag to select, double-click a word, triple-click a line, hold Alt for a rectangle and Shift to
   extend, and right-click for a menu. Programs that use the mouse get it.
 - **Your key bindings.** Rexile's actions have the names Rex uses, so `rex.bind` in the server's `init.lua` works here
@@ -42,8 +44,15 @@ reporting, and it connects only to the servers you add.
   `rex.action`s are in the palette, and `rex.ui` prompts open on the phone.
 - **Tabs, splits and floating panes.** Phones show one pane at a time and swipe between them. **Arrange panes** maps the
   tab, to move, resize, float and zoom its panes with a thumb. Tablets show the desktop's layout.
+- **Android windows.** Use **New Window** in the command palette or **Move tab to new window** in the tab menu.
+  Android decides whether to open it alongside the current task. Closing a window leaves the server sessions running.
+- **Browse files** from the terminal menu. Search a directory, show hidden entries, copy or insert a path, start a
+  tab in a folder, or save a file or a folder archive to Android Downloads. On Rex 1.1 preview 4, open a browser or viewer in a split
+  and use **Block shortcuts** for the controls offered by that view.
+- **Pane details** shows the working directory, grid size, program activity and available resume records.
+  Tap the directory or block ID to copy it.
 - **Ways in:** HTTPS or HTTP, built-in Tailscale (no VPN and no Tailscale app), or SSH with jump hosts, SOCKS5 and
-  HTTP proxies, imported keys, a key held in the phone's secure hardware, and servers that ask for a code or send a link
+  HTTP proxies, imported keys, a P-256 or P-384 key in Android Keystore, and servers that ask for a code or send a link
   to approve the login. Settings suggests the hosts that a connected server's list has and this phone doesn't.
 - **Port forwarding**, including links to `localhost` in a terminal, which open on the phone.
 - **Careful links.** Rexile asks before it opens a link whose text names another site, or one that opens another app. It
@@ -103,10 +112,11 @@ Alerts depend on the connection and on Android keeping the service alive.
 
 - **Relay pairing codes** (`rex://pair?a=…`), the kind that work without Tailscale or SSH. The link is documented, but
   how a device proves itself inside the tunnel isn't. Rexile recognizes these codes and explains the alternatives.
-- **Several windows** (`client.window.new`, `client.window.close` and `client.tab.move_to_new_window`).
-- **Smooth Terminal Resizing.** Text reflows when the server says so, not ahead of it.
 - **Microphone and speaker** passthrough, and custom cursor shader files. There are nine built-in cursor trails.
-- **Blocks other than terminals**, such as the file browser. They count toward a tab's layout, but Rexile doesn't draw them.
+- **Other block interfaces.** Rexile can display a block that advertises a terminal interface. A custom graphical
+  surface needs its own renderer. File and photo uploads currently target shells.
+
+See [Rex compatibility](docs/parity.md) for tested server versions and remaining gaps.
 
 ## Build
 

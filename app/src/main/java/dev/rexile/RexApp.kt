@@ -38,7 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
+import dev.rexile.ui.Controller
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -86,8 +86,9 @@ class Graph(private val app: Application) {
     val hubs: StateFlow<List<HostHub>> = hubList
     val prompts = MutableStateFlow<List<PendingPrompt>>(emptyList())
 
-    /** Requests from other clients and links, for the UI to carry out. */
-    val performs = MutableSharedFlow<Pair<HostHub, HubSignal.Perform>>(extraBufferCapacity = 16)
+    /** The only window allowed to answer requests, even with two visible tasks. */
+    val activeWindow = MutableStateFlow<Controller?>(null)
+    private var clipboardRead: Job? = null
 
     /** What this app offers to key bindings, which the UI fills in. */
     @Volatile var offer: kotlinx.serialization.json.JsonObject? = null
@@ -363,7 +364,10 @@ class Graph(private val app: Application) {
                         if (!foreground.value && settings.value.notifies(s.status.state)) launch { announce(hub, s) }
                     }
                     is HubSignal.Notification -> if (settings.value.notifyTerminal && !(foreground.value && s.blockId in hub.visibleBlocks.value)) notifier.message(hub, s)
-                    is HubSignal.Clipboard -> if (s.blockId in hub.visibleBlocks.value && foreground.value) launch { receiveClipboard(hub, s) }
+                    is HubSignal.Clipboard -> if (canCopy(hub, s)) {
+                        clipboardRead?.cancel()
+                        clipboardRead = launch { receiveClipboard(hub, s) }
+                    }
                     is HubSignal.Prompt -> prompts.update { it + PendingPrompt(hub, s) }
                     is HubSignal.PromptEnded -> prompts.update { l -> l.filterNot { it.hub === hub && it.request.callId == s.callId } }
                     is HubSignal.Perform -> perform(hub, s)
@@ -384,33 +388,44 @@ class Graph(private val app: Application) {
         if (!foreground.value && hub.state.value.blocks[s.blockId]?.main == s.status) notifier.status(hub, s, said)
     }
 
-    private suspend fun perform(hub: HostHub, s: HubSignal.Perform) {
+    private fun perform(hub: HostHub, s: HubSignal.Perform) {
+        val window = activeWindow.value
         if (!settings.value.remoteControl) {
             hub.reply(s.callId, errorCode = "refused", message = "Remote Control is off on this device. Turn it on in Settings > General.")
-        } else if (!foreground.value || performs.subscriptionCount.value == 0) {
+        } else if (!foreground.value || window == null) {
             hub.reply(s.callId, errorCode = "refused", message = "Rexile isn't on screen on this device.")
         } else {
-            performs.emit(hub to s)
+            window.perform(hub, s)
         }
     }
 
+    private fun canCopy(hub: HostHub, s: HubSignal.Clipboard): Boolean {
+        val window = activeWindow.value ?: return false
+        val pane = window.current as? dev.rexile.ui.Screen.Terminal ?: return false
+        return foreground.value && pane.hostId == hub.host.id && pane.sessionId == s.sessionId &&
+            pane.blockId == s.blockId && window.terminal?.target == pane && window.terminal?.focused == true && s.blockId in hub.visibleBlocks.value
+    }
+
     private suspend fun receiveClipboard(hub: HostHub, s: HubSignal.Clipboard) {
-        val text = s.text ?: s.id?.let { id ->
+        // Keep the Android clipboard transaction small. Never publish a partial or superseded copy.
+        val text = s.text ?: runCatching {
+            val id = s.id ?: return
             val sb = StringBuilder()
             var offset = 0L
-            runCatching {
-                while (true) {
-                    val r = hub.terminal(s.sessionId, s.blockId, "clipboard_read") { put("id", id); put("offset", offset) }
-                    val part = r.str("data") ?: break
-                    sb.append(part)
-                    offset += part.encodeToByteArray().size
-                    if (part.isEmpty() || offset >= (r.long("total") ?: offset)) break
-                }
+            while (canCopy(hub, s)) {
+                val r = hub.terminal(s.sessionId, s.blockId, "clipboard_read") { put("id", id); put("offset", offset) }
+                val part = r.str("data") ?: return
+                val total = r.long("total") ?: return
+                if (total > 400_000 || part.isEmpty() || r.long("id") != id) return
+                sb.append(part)
+                offset += part.encodeToByteArray().size
+                if (offset == total) return@runCatching sb.toString()
+                if (offset > total) return
             }
-            sb.toString()
-        }
-        if (!text.isNullOrEmpty()) {
-            app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Rexile", text))
+            null
+        }.getOrNull()
+        if (!text.isNullOrEmpty() && text.length <= 400_000 && canCopy(hub, s)) {
+            runCatching { app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Rexile", text)) }
         }
     }
 
@@ -425,7 +440,12 @@ class Graph(private val app: Application) {
     /** Returns the terminal for a block, and keeps a few recent ones warm for quick switching. */
     fun terminal(hub: HostHub, sessionId: String, blockId: String): TerminalSession {
         val key = hub.host.id to blockId
-        open[key]?.let { return it }
+        open[key]?.let {
+            if (it.sessionId == sessionId) return it
+            // An outgoing animation may still refer to the old session.
+            if (hub.state.value.findBlock(blockId)?.first?.id != sessionId) return it
+            it.close()
+        }
         val t = TerminalSession(hub, sessionId, blockId, ::theme, ::applyText, CoroutineScope(scope.coroutineContext + Dispatchers.Default), initiallyActive = false)
         open[key] = t
         val spare = open.entries.filter { (k, v) -> k != key && v.holders == 0 }.map { it.key }
@@ -442,7 +462,9 @@ class Graph(private val app: Application) {
         }
     }
 
-    fun closeTerminal(blockId: String) = open.keys.filter { it.second == blockId }.forEach { open.remove(it)?.close() }
+    fun closeTerminal(hostId: String, blockId: String) {
+        open.remove(hostId to blockId)?.close()
+    }
     private fun closeTerminals(hub: HostHub) = open.keys.filter { it.first == hub.host.id }.forEach { open.remove(it)?.close() }
 
     fun applyText(t: NativeTerminal) {
