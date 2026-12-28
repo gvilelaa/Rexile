@@ -190,6 +190,46 @@ class NativeTerminalTest {
         t.free()
     }
 
+    @Test fun wrappedHighlightsFollowTheSelectionAndNewOutput() {
+        val t = open(10, 4, "abcdefghNEEDLE\r\nNEEDLE")
+        try {
+            val f = NativeTerminal.Frame()
+            fun find(text: String): Int {
+                t.find(text)
+                val counts = IntArray(2)
+                while (t.findMore(counts)) { /* finish the history */ }
+                assertTrue(t.update(f))
+                return counts[0]
+            }
+            fun bg(x: Int, y: Int) = f.cells.get(f.index(x, y) + 2)
+            assertEquals(2, find("NEEDLE"))
+            val normal = bg(8, 0)
+            assertNotEquals(0, normal)
+            assertEquals(normal, bg(3, 1))
+            assertEquals(0, bg(4, 1))
+            assertTrue(t.findStep(true))
+            t.update(f)
+            val chosen = bg(0, 2)
+            assertNotEquals(normal, chosen)
+            assertNotEquals(0, chosen)
+            assertTrue(t.findStep(true))
+            t.update(f)
+            assertEquals(chosen, bg(8, 0))
+            assertEquals(chosen, bg(3, 1))
+            assertEquals(normal, bg(0, 2))
+            t.writeLocal("\r\nNEEDLE".encodeToByteArray())
+            t.update(f)
+            assertEquals(normal, bg(0, 3))
+            assertEquals(1, find("abc"))
+            assertEquals(0, bg(0, 3))
+            assertNotEquals(0, bg(0, 0))
+            assertEquals(0, find("absent"))
+            assertEquals(0, bg(0, 0))
+        } finally {
+            t.free()
+        }
+    }
+
     @Test fun jumpsBetweenPrompts() {
         fun prompt(i: Int) = "\u001b]133;A\u001b\\$ \u001b]133;B\u001b\\cmd $i\r\n\u001b]133;C\u001b\\" + (1..8).joinToString("") { "out $i.$it\r\n" } + "\u001b]133;D\u001b\\"
         val t = open(30, 5, (1..6).joinToString("", transform = ::prompt))

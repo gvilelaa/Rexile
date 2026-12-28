@@ -60,11 +60,6 @@ uint64_t mixHash(uint64_t h, uint64_t v) {
   return h ^ (h >> 32);
 }
 
-struct Hit {
-  int64_t x0, y0, x1, y1;
-  bool current;
-};
-
 uint32_t argb(GhosttyColorRgb c) {
   return 0xFF000000u | (uint32_t(c.r) << 16) | (uint32_t(c.g) << 8) | c.b;
 }
@@ -144,7 +139,11 @@ struct Term {
   double minContrast = 1.0;
   std::vector<std::string> graphemes;
   GhosttySearch search = nullptr;
-  std::vector<Hit> hits;  // matches near the viewport, in viewport cells
+  // Indexed like the frame, including both overscan rows. 0 = plain, 1 = match, 2 = chosen.
+  std::vector<uint8_t> hits;
+  bool indexed = false;  // covers the whole screen, not just the current viewport
+  size_t hitOffset = 0;
+  struct Highlight { GhosttyColorRgb fg, bg; } highlight[3]{};
 
   // Bytes from the network, handed from the socket thread to pump().
   std::mutex qmu;
@@ -182,6 +181,7 @@ struct Term {
 
   void applyTheme() {
     if (!term || !theme.set) return;
+    indexed = false;
     ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &theme.fg);
     ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &theme.bg);
     ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &theme.cursor);
@@ -292,6 +292,7 @@ struct Term {
   }
 
   void write(const char* p, size_t n) {
+    indexed = false;
     if (n) ghostty_terminal_vt_write(term, reinterpret_cast<const uint8_t*>(p), n);
   }
 
@@ -353,6 +354,7 @@ struct Term {
       if (cols < 1 || rowsN < 1 || cols > 65535 || rowsN > 65535) return 0;
       cellW = uint32_t(std::max(cw, 1L));
       cellH = uint32_t(std::max(ch, 1L));
+      indexed = false;
       ghostty_terminal_resize(term, uint16_t(cols), uint16_t(rowsN), cellW, cellH);
       forceFull = true;
       return kEvResized;
@@ -372,36 +374,63 @@ struct Term {
     return palette[best];
   }
 
-  // Finds where the matches near the viewport are now.
-  void locateHits() {
-    hits.clear();
-    if (!search || restoring) return;
-    ghostty_search_feed(search);
+  // Paint each match once instead of scanning all the matches at every cell.
+  void locateHits(uint16_t cols, uint16_t rowCount, const GhosttyRenderStateColors& colors) {
     GhosttyTerminalScrollbar bar{};
     ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
-    auto locate = [&](const GhosttySelection& s, Hit* h) {
-      GhosttyPointCoordinate a{}, b{};
-      if (ghostty_terminal_point_from_grid_ref(term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS ||
-          ghostty_terminal_point_from_grid_ref(term, &s.end, GHOSTTY_POINT_TAG_SCREEN, &b) != GHOSTTY_SUCCESS)
-        return false;
-      *h = {a.x, int64_t(a.y) - int64_t(bar.offset), b.x, int64_t(b.y) - int64_t(bar.offset), false};
-      return true;
-    };
-    Hit chosen{};
-    GhosttySelection sel{};
-    bool hasChosen = ghostty_search_get(search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &sel) == GHOSTTY_SUCCESS && locate(sel, &chosen);
+    const bool fits = cols && bar.total >= rowCount && bar.offset <= bar.total - rowCount &&
+                      bar.total <= std::min<uint64_t>(8u * rowCount, (1u << 20) / cols);
+    if (indexed && fits && hits.size() == (bar.total + 2) * cols) {
+      hitOffset = bar.offset * cols;
+      return;
+    }
+    indexed = false;
+    hitOffset = 0;
+    hits.clear();
+    ghostty_search_feed(search);
+    // Completed searches can scroll without another feed. Bound both the index
+    // and the temporary selection buffer. Longer histories use viewport pages.
+    GhosttySearchStatus status{};
+    size_t total = 0;
+    const bool whole = fits &&
+        ghostty_search_get(search, GHOSTTY_SEARCH_DATA_STATUS, &status) == GHOSTTY_SUCCESS &&
+        status == GHOSTTY_SEARCH_STATUS_COMPLETE &&
+        ghostty_search_get(search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &total) == GHOSTTY_SUCCESS && total <= 32768;
+    const auto source = whole ? GHOSTTY_SEARCH_DATA_MATCHES : GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES;
     GhosttySelectionBuffer q{};
-    ghostty_search_get(search, GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &q);
+    ghostty_search_get(search, source, &q);
     if (q.len == 0) return;
     std::vector<GhosttySelection> found(q.len);
     q.ptr = found.data();
     q.cap = found.size();
-    if (ghostty_search_get(search, GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &q) != GHOSTTY_SUCCESS) return;
+    if (ghostty_search_get(search, source, &q) != GHOSTTY_SUCCESS) return;
+
+    const auto yellow = colors.palette[3];
+    const auto bg = mix(colors.background, yellow, 0.34);
+    highlight[1] = {ensureContrast(colors.foreground, bg, 3.0), bg};
+    highlight[2] = {ensureContrast(colors.background, yellow, 3.0), yellow};
+    indexed = whole;
+    hitOffset = whole ? bar.offset * cols : 0;
+    hits.resize(size_t(cols) * ((whole ? bar.total : rowCount) + 2));
+    const int64_t top = whole ? 0 : int64_t(bar.offset);
+    auto position = [&](const GhosttyGridRef& ref, int64_t& index) {
+      GhosttyPointCoordinate p{};
+      if (ghostty_terminal_point_from_grid_ref(term, &ref, GHOSTTY_POINT_TAG_SCREEN, &p) != GHOSTTY_SUCCESS) return false;
+      index = (int64_t(p.y) - top + 1) * cols + p.x;
+      return true;
+    };
+    GhosttySelection sel{};
+    int64_t chosen = 0;
+    const bool selected = ghostty_search_get(search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &sel) == GHOSTTY_SUCCESS &&
+                          position(sel.start, chosen);
     for (size_t i = 0; i < q.len; i++) {
-      Hit h{};
-      if (!locate(found[i], &h)) continue;
-      h.current = hasChosen && h.x0 == chosen.x0 && h.y0 == chosen.y0;
-      hits.push_back(h);
+      int64_t start, end;
+      if (!position(found[i].start, start) || !position(found[i].end, end)) continue;
+      // Page boundaries can put either end outside the viewport. First match wins on overlap.
+      const uint8_t mark = selected && start == chosen ? 2 : 1;
+      end = std::min(end, int64_t(hits.size()) - 1);
+      for (int64_t j = std::max<int64_t>(start, 0); j <= end; j++)
+        if (!hits[j]) hits[j] = mark;
     }
   }
 
@@ -409,10 +438,7 @@ struct Term {
   // number of ints that buf needs when it's too small, else 0.
   jint update(int32_t* buf, jlong bufInts, uint8_t* dirtyRows, jlong dirtyCap, uint64_t* hashes, jint* meta) {
     if (!term) return -1;
-    if (search && !restoring) {
-      locateHits();
-      forceFull = true;
-    }
+    if (search && !restoring) forceFull = true;
     jint nextFrame = 0;
     if (!restoring) {
       if (GhosttyKittyGraphics g = storage()) {
@@ -445,6 +471,7 @@ struct Term {
 
     GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
     ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
+    if (search && !restoring) locateHits(cols, rowCount, colors);
     memset(dirtyRows, 0, rowCount + 2);
     if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
       if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL) graphemes.clear();
@@ -460,7 +487,10 @@ struct Term {
         int32_t y = 0;
         ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y);
         if (y < -1 || y > rowCount) continue;
-        hashes[y + 1] = copyRow(buf + size_t(y + 1) * cols * kCellInts, cols, y, colors);
+        const size_t offset = size_t(y + 1) * cols;
+        auto* out = buf + offset * kCellInts;
+        hashes[y + 1] = hits.empty() ? copyRow<false>(out, cols, colors, nullptr)
+                                    : copyRow<true>(out, cols, colors, hits.data() + hitOffset + offset);
         dirtyRows[y + 1] = 1;
       }
       ghostty_render_state_clean(rs);
@@ -542,7 +572,35 @@ struct Term {
     return k;
   }
 
-  uint64_t copyRow(int32_t* out, uint16_t cols, int32_t y, const GhosttyRenderStateColors& colors) {
+  // Packed cells repeat across lines. Only cache fields of the value itself:
+  // the same style ID or grapheme can mean something different on another row.
+  struct Decoded {
+    GhosttyCell raw;
+    uint32_t codepoint, flags;
+    GhosttyStyleId style;
+    GhosttyCellContentTag tag;
+  } decoded[256]{};
+
+  const Decoded& decode(GhosttyCell raw) {
+    auto& d = decoded[(raw * kHashSeed) >> 56];
+    if (d.raw == raw) return d;
+    d.raw = raw;
+    GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+    bool link = false;
+    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CONTENT_TAG, &d.tag);
+    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &d.codepoint);
+    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_STYLE_ID, &d.style);
+    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide);
+    ghostty_cell_get(raw, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &link);
+    d.flags = link ? kLink : 0;
+    if (wide == GHOSTTY_CELL_WIDE_WIDE) d.flags |= kWide;
+    if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) d.flags |= kSpacer;
+    return d;
+  }
+
+  // Keep the normal rendering loop free of search work.
+  template <bool finding>
+  uint64_t copyRow(int32_t* out, uint16_t cols, const GhosttyRenderStateColors& colors, const uint8_t* marks) {
     uint64_t hash = kHashSeed;
     bool blank = true;
     GhosttyRenderStateRowSelection sel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
@@ -575,31 +633,22 @@ struct Term {
           base = Look{colors.foreground, colors.background, colors.foreground, false, 0};
           if (minContrast > 1.0) base.fg = ensureContrast(base.fg, base.bg, minContrast);
         } else {
-          GhosttyCellContentTag tag = GHOSTTY_CELL_CONTENT_CODEPOINT;
-          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CONTENT_TAG, &tag);
-          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
-          cluster = tag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME;
-          const bool text = cluster || tag == GHOSTTY_CELL_CONTENT_CODEPOINT;
-          GhosttyStyleId id = 0;
-          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_STYLE_ID, &id);
+          const auto& d = decode(raw);
+          cp = d.codepoint;
+          cluster = d.tag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME;
+          const bool text = cluster || d.tag == GHOSTTY_CELL_CONTENT_CODEPOINT;
           // A cell without text can carry a background color of its own, outside its style.
-          if (!text || !styleKnown || id != styleId) {
+          if (!text || !styleKnown || d.style != styleId) {
             ghostty_render_state_row_cells_select(cells, x);
             const Look k = styled(colors);
-            if (text) style = k, styleId = id, styleKnown = true;
+            if (text) style = k, styleId = d.style, styleKnown = true;
             base = k;
           } else {
             base = style;
           }
-          GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
-          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide);
-          bool link = false;
-          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &link);
+          base.flags |= d.flags;
           if (isShape(cp)) base.fg = base.shape;
           if ((base.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) || cp == kImagePlaceholder) cp = 0;
-          if (wide == GHOSTTY_CELL_WIDE_WIDE) base.flags |= kWide;
-          if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) base.flags |= kSpacer;
-          if (link) base.flags |= kLink;
         }
       }
 
@@ -607,12 +656,11 @@ struct Term {
       bool hasBg = base.hasBg;
       uint32_t flags = base.flags;
       if (hasSel && x >= sel.start_x && x <= sel.end_x) flags |= kSelected;
-      for (const Hit& h : hits) {
-        if (y < h.y0 || y > h.y1 || (y == h.y0 && x < h.x0) || (y == h.y1 && x > h.x1)) continue;
+      if (finding && marks[x]) {
+        const auto& color = highlight[marks[x]];
         hasBg = true;
-        bg = h.current ? colors.palette[3] : mix(colors.background, colors.palette[3], 0.34);
-        fg = ensureContrast(h.current ? colors.background : colors.foreground, bg, 3.0);
-        break;
+        bg = color.bg;
+        fg = color.fg;
       }
 
       uint32_t shown = cp;
@@ -998,10 +1046,11 @@ JNI(void, nFind)(JNIEnv* env, jobject, jlong h, jbyteArray needle) {
   Hold l(t);
   t->forceFull = true;
   if (!t->term || t->restoring) return;
+  t->indexed = false;
   if (s.empty()) {
     if (t->search) ghostty_search_free(t->search);
     t->search = nullptr;
-    t->hits.clear();
+    std::vector<uint8_t>().swap(t->hits);
     return;
   }
   if (!t->search && ghostty_search_new(nullptr, &t->search, t->term) != GHOSTTY_SUCCESS) return;
@@ -1039,6 +1088,7 @@ JNI(jboolean, nFindStep)(JNIEnv*, jobject, jlong h, jboolean older) {
   Hold l(t);
   if (!t->search || !t->term || t->restoring) return false;
   t->forceFull = true;
+  t->indexed = false;
   return (older ? ghostty_search_select_next(t->search) : ghostty_search_select_prev(t->search)) == GHOSTTY_SUCCESS;
 }
 

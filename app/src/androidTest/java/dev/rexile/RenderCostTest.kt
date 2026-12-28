@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.Themes
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +40,81 @@ class RenderCostTest {
         val times = pass().sorted()
         Log.i("COST", "scroll one line, 110x60: median=${times[300] / 1000}us p95=${times[570] / 1000}us")
         t.free()
+    }
+
+    /** Scroll a large table of zero-filled bytes with Find open. Check the painted cells too. */
+    @Test fun scrollsThroughDenseMatches() {
+        val t = NativeTerminal()
+        try {
+            assertTrue(t.openLocal(200, 80))
+            t.setTheme(Themes.builtIn[0])
+            val table = buildString {
+                repeat(160) { row -> append(" ".repeat(row % 2)).append("00 ".repeat(66)).append("\r\n") }
+            }
+            t.writeLocal(table.encodeToByteArray())
+            val frame = NativeTerminal.Frame()
+            t.update(frame)
+            val start = System.nanoTime()
+            t.find("0")
+            val result = IntArray(2)
+            while (t.findMore(result)) { /* finish the history */ }
+            assertTrue(result[0] == 160 * 132)
+            assertTrue(t.findStep(older = true))
+            val times = List(40) {
+                t.scroll(-1)
+                val at = System.nanoTime()
+                assertTrue(t.update(frame))
+                System.nanoTime() - at
+            }
+            val total = (System.nanoTime() - start) / 1000
+            val warm = times.drop(10).sorted()
+            assertTrue(frame.scrollOffset == 41)
+            for (y in 0 until frame.rows) for (x in 0 until frame.cols) {
+                val highlighted = frame.cells.get(frame.index(x, y) + 2) != 0
+                val column = x - (y + frame.scrollOffset) % 2
+                assertTrue(highlighted == (column in 0..197 && column % 3 < 2))
+            }
+            Log.i("COST", "find 0, 200x80: median=${warm[15] / 1000}us p95=${warm[28] / 1000}us search+40 frames=${total}us")
+        } finally {
+            t.free()
+        }
+    }
+
+    /** Compare the four words of every visible cell across builds, with short and long histories. */
+    @Test fun highlightsStayOnTheSameTextWhileScrolling() {
+        // Reference frames from 7394a8c, with the pinned Ghostty build.
+        for ((count, expected) in listOf(60 to 2311271827L, 4000 to 276826309L)) {
+            val t = NativeTerminal()
+            try {
+                assertTrue(t.openLocal(110, 24))
+                t.setTheme(Themes.builtIn[0])
+                t.writeLocal(lines(count).encodeToByteArray())
+                val f = NativeTerminal.Frame()
+                assertTrue(t.update(f))
+                // Ghostty may evict the oldest lines. The final CRLF leaves one empty row.
+                val retained = f.scrollTotal - 1
+                val checksum = java.util.zip.CRC32()
+                for (query in listOf("bold", "color", "line", "")) {
+                    t.find(query)
+                    val result = IntArray(2)
+                    while (t.findMore(result)) { /* finish the history */ }
+                    if (query.isNotEmpty()) assertEquals(query, retained, result[0])
+                    repeat(32) { step ->
+                        t.scroll(if (step < 16) -1 else 1)
+                        assertTrue(t.update(f))
+                        val bytes = f.cellBytes.duplicate()
+                        bytes.position(f.index(0, 0) * 4)
+                        bytes.limit(f.index(0, f.rows) * 4)
+                        checksum.update(bytes)
+                        val n = (0 until f.cols).count { f.cells.get(f.index(it, 0) + 2) != 0 }
+                        assertTrue(n == query.length)
+                    }
+                }
+                assertEquals("128 frames, $count lines", expected, checksum.value)
+            } finally {
+                t.free()
+            }
+        }
     }
 
     /** How long the screen has to wait for the engine while output pours in. */
