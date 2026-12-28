@@ -1,0 +1,17 @@
+.gradle/
+.cache/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+.cxx/
+captures/
+*.jks
+*.keystore
+keystore.properties
+
+# Built by scripts/bootstrap.sh
+app/libs/*.aar
+app/libs/*.jar
+app/src/main/cpp/ghostty/

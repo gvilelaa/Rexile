@@ -1,0 +1,706 @@
+// JNI bridge between libghostty-vt and the Android renderer.
+//
+// One Term follows one Rex terminal stream: a Ghostty snapshot, then live VT
+// output with Rex's own APC messages mixed in. A dedicated Kotlin thread calls
+// pump(), which blocks for bytes and applies them. The UI thread calls update()
+// to copy the visible cells into a direct buffer.
+
+#include <ghostty/vt.h>
+#include <jni.h>
+
+#include <algorithm>
+#include <condition_variable>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace {
+
+// Bits that pump() returns. Keep in step with NativeTerminal.kt.
+constexpr jint kEvClosed = -1;
+constexpr jint kEvFailed = -2;
+constexpr jint kEvOutput = 1;
+constexpr jint kEvReady = 2;
+constexpr jint kEvResized = 4;
+constexpr jint kEvExited = 8;
+constexpr jint kEvBell = 16;
+
+// Cell flags. The low byte matches GhosttyStyleFlags.
+// Bits 8 to 10 hold the underline style.
+constexpr uint32_t kWide = 1u << 12;
+constexpr uint32_t kSpacer = 1u << 13;
+constexpr uint32_t kSelected = 1u << 14;
+constexpr uint32_t kLink = 1u << 15;
+constexpr uint32_t kGrapheme = 1u << 16;
+
+constexpr int kCellInts = 4;
+constexpr int kMetaInts = 24;
+
+uint32_t argb(GhosttyColorRgb c) {
+  return 0xFF000000u | (uint32_t(c.r) << 16) | (uint32_t(c.g) << 8) | c.b;
+}
+GhosttyColorRgb rgb(jint v) {
+  return {uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v)};
+}
+
+GhosttyColorRgb mix(GhosttyColorRgb a, GhosttyColorRgb b, double t) {
+  auto f = [t](uint8_t x, uint8_t y) { return uint8_t(x + (y - x) * t + 0.5); };
+  return {f(a.r, b.r), f(a.g, b.g), f(a.b, b.b)};
+}
+
+// Moves fg toward black or white until it reads against bg.
+GhosttyColorRgb ensureContrast(GhosttyColorRgb fg, GhosttyColorRgb bg, double min) {
+  if (ghostty_color_contrast(&fg, &bg) >= min) return fg;
+  const GhosttyColorRgb white{255, 255, 255}, black{0, 0, 0};
+  const GhosttyColorRgb target =
+      ghostty_color_contrast(&white, &bg) >= ghostty_color_contrast(&black, &bg) ? white : black;
+  for (double t = 0.15; t < 1.0; t += 0.15) {
+    GhosttyColorRgb c = mix(fg, target, t);
+    if (ghostty_color_contrast(&c, &bg) >= min) return c;
+  }
+  return target;
+}
+
+bool jsonInt(const std::string& s, const char* key, long* out) {
+  std::string k = std::string("\"") + key + "\":";
+  size_t i = s.find(k);
+  if (i == std::string::npos) return false;
+  char* end = nullptr;
+  long v = std::strtol(s.c_str() + i + k.size(), &end, 10);
+  if (end == s.c_str() + i + k.size()) return false;
+  *out = v;
+  return true;
+}
+
+struct Theme {
+  bool set = false;
+  GhosttyColorRgb fg{}, bg{}, cursor{};
+  GhosttyColorRgb palette[256]{};
+};
+
+struct Term {
+  std::mutex mu;  // guards the terminal and the render state
+  GhosttyTerminal term = nullptr;
+  GhosttyRenderState rs = nullptr;
+  GhosttyRenderStateRowIterator rows = nullptr;
+  GhosttyRenderStateRowCells cells = nullptr;
+  bool restoring = false;  // the decoder owns the terminal between READY and FINISH
+  bool forceFull = true;
+  bool bell = false;
+  Theme theme;
+  bool boldBright = false;
+  bool forcePalette = false;
+  double minContrast = 1.0;
+  std::vector<std::string> graphemes;
+
+  // Bytes from the network, handed from the socket thread to pump().
+  std::mutex qmu;
+  std::condition_variable qcv;
+  std::string queue;
+  bool closed = false;
+
+  // Only pump() touches these.
+  GhosttySnapshotDecoder decoder = nullptr;
+  int phase = 0;  // 0 snapshot, 1 history, 2 live
+  std::string served;
+  size_t servedTotal = 0;
+  std::string pending;
+  std::string prefix;
+
+  ~Term() {
+    if (decoder) ghostty_snapshot_decoder_free(decoder);
+    if (cells) ghostty_render_state_row_cells_free(cells);
+    if (rows) ghostty_render_state_row_iterator_free(rows);
+    if (rs) ghostty_render_state_free(rs);
+    if (term) ghostty_terminal_free(term);
+  }
+
+  bool initRender() {
+    if (ghostty_render_state_new(nullptr, &rs) != GHOSTTY_SUCCESS) return false;
+    GhosttyRenderStateOverscan over{1, 1};
+    ghostty_render_state_set(rs, GHOSTTY_RENDER_STATE_OPT_OVERSCAN, &over);
+    return ghostty_render_state_row_iterator_new(nullptr, &rows) == GHOSTTY_SUCCESS &&
+           ghostty_render_state_row_cells_new(nullptr, &cells) == GHOSTTY_SUCCESS;
+  }
+
+  void applyTheme() {
+    if (!term || !theme.set) return;
+    ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_COLOR_FOREGROUND, &theme.fg);
+    ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_COLOR_BACKGROUND, &theme.bg);
+    ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_COLOR_CURSOR, &theme.cursor);
+    ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_COLOR_PALETTE, theme.palette);
+    forceFull = true;
+  }
+
+  void adopt(GhosttyTerminal t) {
+    term = t;
+    ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_USERDATA, this);
+    GhosttyTerminalBellFn onBell = [](GhosttyTerminal, void* ud) { static_cast<Term*>(ud)->bell = true; };
+    ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_BELL, reinterpret_cast<const void*>(onBell));
+    applyTheme();
+  }
+
+  // Blocks until there are bytes. Returns false once the stream is closed.
+  bool take(std::string* out, size_t cap) {
+    std::unique_lock<std::mutex> l(qmu);
+    qcv.wait(l, [this] { return closed || !queue.empty(); });
+    if (queue.empty()) return false;
+    if (queue.size() <= cap) {
+      out->swap(queue);
+      queue.clear();
+    } else {
+      out->assign(queue, 0, cap);
+      queue.erase(0, cap);
+    }
+    return true;
+  }
+
+  static bool readSnapshot(void* ud, uint8_t* buf, size_t cap, size_t* n) {
+    auto* self = static_cast<Term*>(ud);
+    std::string chunk;
+    if (!self->take(&chunk, cap)) return false;
+    memcpy(buf, chunk.data(), chunk.size());
+    *n = chunk.size();
+    self->served += chunk;
+    self->servedTotal += chunk.size();
+    // Keep a tail only, to recover bytes the decoder read past FINISH.
+    if (self->served.size() > (2u << 20)) self->served.erase(0, self->served.size() - (1u << 20));
+    return true;
+  }
+
+  jint pump() {
+    if (phase == 0) return decodeReady();
+    if (phase == 1) return decodeHistory();
+    return live();
+  }
+
+  jint decodeReady() {
+    GhosttyReader reader{&Term::readSnapshot, this};
+    if (ghostty_snapshot_decoder_new(nullptr, &decoder, reader) != GHOSTTY_SUCCESS) return kEvFailed;
+    bool compress = true;
+    ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY, &compress);
+    GhosttyTerminal t = nullptr;
+    if (ghostty_snapshot_decoder_ready(decoder, &t) != GHOSTTY_SUCCESS) return isClosed() ? kEvClosed : kEvFailed;
+    std::lock_guard<std::mutex> l(mu);
+    adopt(t);
+    // Capture one frame now. The UI draws it while history arrives, without
+    // touching the terminal that the decoder is still writing to.
+    ghostty_render_state_update(rs, term);
+    restoring = true;
+    phase = 1;
+    return kEvReady | kEvResized | kEvOutput;
+  }
+
+  jint decodeHistory() {
+    GhosttyResult r;
+    while ((r = ghostty_snapshot_decoder_next(decoder)) == GHOSTTY_SUCCESS) {
+    }
+    if (r != GHOSTTY_NO_VALUE) return isClosed() ? kEvClosed : kEvFailed;
+    size_t offset = servedTotal;
+    ghostty_snapshot_decoder_get(decoder, GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET, &offset);
+    size_t extra = servedTotal > offset ? servedTotal - offset : 0;
+    if (extra > served.size()) return kEvFailed;
+    pending.assign(served, served.size() - extra, extra);
+    served = std::string();
+    std::lock_guard<std::mutex> l(mu);
+    ghostty_snapshot_decoder_free(decoder);
+    decoder = nullptr;
+    restoring = false;
+    forceFull = true;
+    phase = 2;
+    return drain() | kEvOutput;
+  }
+
+  jint live() {
+    std::string chunk;
+    if (!take(&chunk, 256 << 10)) return kEvClosed;
+    pending += chunk;
+    std::lock_guard<std::mutex> l(mu);
+    return drain() | kEvOutput;
+  }
+
+  bool isClosed() {
+    std::lock_guard<std::mutex> l(qmu);
+    return closed;
+  }
+
+  void write(const char* p, size_t n) {
+    if (n) ghostty_terminal_vt_write(term, reinterpret_cast<const uint8_t*>(p), n);
+  }
+
+  // Feeds pending bytes to the terminal, lifting out Rex's own messages.
+  jint drain() {
+    jint ev = 0;
+    size_t pos = 0;
+    while (pos < pending.size()) {
+      size_t at = pending.find(prefix, pos);
+      if (at == std::string::npos) {
+        // Hold back a tail that could be the start of a message.
+        size_t keep = std::min(prefix.size() - 1, pending.size() - pos);
+        while (keep && pending.compare(pending.size() - keep, keep, prefix, 0, keep) != 0) keep--;
+        write(pending.data() + pos, pending.size() - pos - keep);
+        pos = pending.size() - keep;
+        break;
+      }
+      write(pending.data() + pos, at - pos);
+      size_t body = at + prefix.size();
+      size_t end = pending.find("\x1b\\", body);
+      if (end == std::string::npos) {
+        pos = at;
+        break;
+      }
+      ev |= message(pending.substr(body, end - body));
+      pos = end + 2;
+    }
+    pending.erase(0, pos);
+    if (bell) {
+      bell = false;
+      ev |= kEvBell;
+    }
+    return ev;
+  }
+
+  jint message(const std::string& json) {
+    if (json.find("\"type\":\"resize\"") != std::string::npos) {
+      long cols = 0, rowsN = 0, cw = 0, ch = 0;
+      if (!jsonInt(json, "cols", &cols) || !jsonInt(json, "rows", &rowsN)) return 0;
+      jsonInt(json, "cell_width_px", &cw);
+      jsonInt(json, "cell_height_px", &ch);
+      if (cols < 1 || rowsN < 1 || cols > 65535 || rowsN > 65535) return 0;
+      ghostty_terminal_resize(term, uint16_t(cols), uint16_t(rowsN), uint32_t(std::max(cw, 1L)), uint32_t(std::max(ch, 1L)));
+      forceFull = true;
+      return kEvResized;
+    }
+    if (json.find("\"type\":\"child_exited\"") != std::string::npos) return kEvExited;
+    return 0;  // The app draws with its own theme, so it skips "theme".
+  }
+
+  GhosttyColorRgb nearestAnsi(const GhosttyColorRgb* palette, GhosttyColorRgb c) {
+    int best = 0;
+    long bestD = 1L << 30;
+    for (int i = 0; i < 16; i++) {
+      long dr = palette[i].r - c.r, dg = palette[i].g - c.g, db = palette[i].b - c.b;
+      long d = 2 * dr * dr + 4 * dg * dg + 3 * db * db;
+      if (d < bestD) bestD = d, best = i;
+    }
+    return palette[best];
+  }
+
+  // Copies dirty rows into buf and describes the frame in meta. Returns the
+  // number of ints that buf needs when it's too small, else 0.
+  jint update(int32_t* buf, jlong bufInts, uint8_t* dirtyRows, jlong dirtyCap, jint* meta) {
+    if (!term) return -1;
+    if (!restoring) ghostty_render_state_update(rs, term);
+    uint16_t cols = 0, rowCount = 0;
+    ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);
+    ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_ROWS, &rowCount);
+    jint need = jint(cols) * (rowCount + 2) * kCellInts;
+    if (need > bufInts || rowCount + 2 > dirtyCap) {
+      forceFull = true;
+      return need;
+    }
+    GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+    ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_DIRTY, &dirty);
+    if (forceFull) dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+    forceFull = false;
+
+    GhosttyRenderStateColors colors = GHOSTTY_INIT_SIZED(GhosttyRenderStateColors);
+    ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_COLORS, &colors);
+    memset(dirtyRows, 0, rowCount + 2);
+    if (dirty != GHOSTTY_RENDER_STATE_DIRTY_FALSE) {
+      if (dirty == GHOSTTY_RENDER_STATE_DIRTY_FULL) graphemes.clear();
+      if (graphemes.size() > 20000) {
+        graphemes.clear();
+        dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
+      }
+      ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, &rows);
+      while (ghostty_render_state_row_iterator_next(rows)) {
+        bool rowDirty = false;
+        ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY, &rowDirty);
+        if (!rowDirty && dirty != GHOSTTY_RENDER_STATE_DIRTY_FULL) continue;
+        int32_t y = 0;
+        ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y);
+        if (y < -1 || y > rowCount) continue;
+        copyRow(buf + size_t(y + 1) * cols * kCellInts, cols, colors);
+        dirtyRows[y + 1] = 1;
+      }
+      ghostty_render_state_clean(rs);
+    }
+
+    GhosttyRenderStateCursor cur = GHOSTTY_INIT_SIZED(GhosttyRenderStateCursor);
+    ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_CURSOR, &cur);
+    GhosttyRenderStateOverscan over{0, 0};
+    ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_OVERSCAN, &over);
+    meta[0] = cols;
+    meta[1] = rowCount;
+    meta[2] = dirty;
+    meta[3] = over.above;
+    meta[4] = over.below;
+    meta[5] = cur.viewport_has_value ? cur.viewport_x - (cur.wide_tail ? 1 : 0) : -1;
+    meta[6] = cur.viewport_has_value ? cur.viewport_y : -1;
+    meta[7] = cur.visual_style;
+    meta[8] = cur.visible;
+    meta[9] = cur.blinking;
+    meta[10] = jint(argb(colors.cursor_has_value ? colors.cursor : colors.foreground));
+    meta[11] = jint(argb(colors.background));
+    meta[12] = jint(argb(colors.foreground));
+    if (!restoring) {
+      GhosttyTerminalScrollbar bar{};
+      ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+      meta[13] = jint(bar.total);
+      meta[14] = jint(bar.offset);
+      meta[15] = jint(bar.len);
+      GhosttyTerminalScreen screen = GHOSTTY_TERMINAL_SCREEN_PRIMARY;
+      ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &screen);
+      meta[16] = screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
+      bool mouse = false;
+      ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_MOUSE_TRACKING, &mouse);
+      meta[17] = mouse;
+      GhosttyTerminalModeConfig mode{GHOSTTY_MODE_MOUSE_ALTERNATE_SCROLL, false};
+      ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_MODE, &mode);
+      meta[18] = mode.value;
+      GhosttySelection sel{};
+      meta[19] = ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
+    }
+    meta[20] = restoring;
+    meta[21] = cur.password_input;
+    return 0;
+  }
+
+  void copyRow(int32_t* out, uint16_t cols, const GhosttyRenderStateColors& colors) {
+    GhosttyRenderStateRowSelection sel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
+    bool hasSel = ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
+    ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells);
+    for (uint16_t x = 0; x < cols; x++, out += kCellInts) {
+      out[0] = 0, out[1] = 0, out[2] = 0, out[3] = 0;
+      if (!ghostty_render_state_row_cells_next(cells)) continue;
+      GhosttyCell raw = 0;
+      ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw);
+      uint32_t cp = 0;
+      ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+      GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+      ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide);
+      bool link = false;
+      ghostty_cell_get(raw, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &link);
+
+      GhosttyStyle style{};
+      ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style);
+      GhosttyColorRgb fg = colors.foreground, bg = colors.background;
+      bool hasBg = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS;
+      if (!hasBg) bg = colors.background;
+      if (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) != GHOSTTY_SUCCESS)
+        fg = colors.foreground;
+      else if (forcePalette && (style.fg_color.tag == GHOSTTY_STYLE_COLOR_RGB ||
+                                (style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE && style.fg_color.value.palette > 15)))
+        fg = nearestAnsi(colors.palette, fg);
+      if (boldBright && (style.flags & GHOSTTY_STYLE_FLAG_BOLD) && style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE &&
+          style.fg_color.value.palette < 8)
+        fg = colors.palette[style.fg_color.value.palette + 8];
+
+      if (style.flags & GHOSTTY_STYLE_FLAG_INVERSE) {
+        std::swap(fg, bg);
+        hasBg = true;
+      }
+      if (minContrast > 1.0) fg = ensureContrast(fg, bg, minContrast);
+      if (style.flags & GHOSTTY_STYLE_FLAG_FAINT) fg = mix(fg, bg, 0.5);
+      if (style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) cp = 0;
+
+      uint32_t flags = style.flags & 0x7FFu;
+      if (wide == GHOSTTY_CELL_WIDE_WIDE) flags |= kWide;
+      if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) flags |= kSpacer;
+      if (hasSel && x >= sel.start_x && x <= sel.end_x) flags |= kSelected;
+      if (link) flags |= kLink;
+
+      uint32_t len = 0;
+      if (cp) ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &len);
+      if (cp && len > 1) {
+        uint8_t utf8[256];
+        GhosttyBuffer gb{utf8, sizeof(utf8), 0};
+        if (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &gb) == GHOSTTY_SUCCESS) {
+          cp = uint32_t(graphemes.size());
+          graphemes.emplace_back(reinterpret_cast<char*>(utf8), gb.len);
+          flags |= kGrapheme;
+        }
+      }
+      out[0] = int32_t(cp);
+      out[1] = int32_t(argb(fg));
+      out[2] = hasBg ? int32_t(argb(bg)) : 0;
+      out[3] = int32_t(flags);
+    }
+  }
+
+  bool refAt(int x, int y, GhosttyGridRef* ref) {
+    if (!term || restoring) return false;
+    GhosttyPoint p{};
+    p.tag = GHOSTTY_POINT_TAG_VIEWPORT;
+    p.value.coordinate = {uint16_t(std::max(x, 0)), uint32_t(std::max(y, 0))};
+    return ghostty_terminal_grid_ref(term, p, ref) == GHOSTTY_SUCCESS;
+  }
+
+  void select(const GhosttySelection* s) {
+    ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SELECTION, s);
+    forceFull = true;
+  }
+};
+
+Term* T(jlong h) { return reinterpret_cast<Term*>(h); }
+
+jbyteArray bytes(JNIEnv* env, const uint8_t* p, size_t n) {
+  jbyteArray a = env->NewByteArray(jsize(n));
+  if (a) env->SetByteArrayRegion(a, 0, jsize(n), reinterpret_cast<const jbyte*>(p));
+  return a;
+}
+
+}  // namespace
+
+#define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_dev_rexile_term_NativeTerminal_##name
+
+JNI(jlong, nCreate)(JNIEnv*, jobject) {
+  auto* t = new Term();
+  if (!t->initRender()) {
+    delete t;
+    return 0;
+  }
+  return reinterpret_cast<jlong>(t);
+}
+
+// Makes an empty terminal for previews, which has no Rex stream.
+JNI(jboolean, nOpenLocal)(JNIEnv*, jobject, jlong h, jint cols, jint rows) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  GhosttyTerminal term = nullptr;
+  if (t->term || ghostty_terminal_new(nullptr, &term, uint16_t(cols), uint16_t(rows)) != GHOSTTY_SUCCESS) return false;
+  t->adopt(term);
+  t->phase = 2;
+  return true;
+}
+
+JNI(void, nWriteLocal)(JNIEnv* env, jobject, jlong h, jbyteArray data) {
+  auto* t = T(h);
+  jsize n = env->GetArrayLength(data);
+  std::string s(size_t(n), '\0');
+  env->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(s.data()));
+  std::lock_guard<std::mutex> l(t->mu);
+  if (t->term) t->write(s.data(), s.size());
+}
+
+JNI(void, nFree)(JNIEnv*, jobject, jlong h) { delete T(h); }
+
+JNI(void, nSetNonce)(JNIEnv* env, jobject, jlong h, jstring nonce) {
+  const char* c = env->GetStringUTFChars(nonce, nullptr);
+  T(h)->prefix = std::string("\x1b_rex1;") + c + ";";
+  env->ReleaseStringUTFChars(nonce, c);
+}
+
+JNI(void, nFeed)(JNIEnv* env, jobject, jlong h, jbyteArray data) {
+  auto* t = T(h);
+  jsize n = env->GetArrayLength(data);
+  std::lock_guard<std::mutex> l(t->qmu);
+  size_t old = t->queue.size();
+  t->queue.resize(old + size_t(n));
+  env->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(t->queue.data() + old));
+  t->qcv.notify_one();
+}
+
+JNI(void, nCloseInput)(JNIEnv*, jobject, jlong h) {
+  std::lock_guard<std::mutex> l(T(h)->qmu);
+  T(h)->closed = true;
+  T(h)->qcv.notify_all();
+}
+
+JNI(jint, nPump)(JNIEnv*, jobject, jlong h) { return T(h)->pump(); }
+
+JNI(jint, nUpdate)(JNIEnv* env, jobject, jlong h, jobject buf, jobject dirty, jintArray meta) {
+  auto* t = T(h);
+  jint m[kMetaInts] = {};
+  jint r;
+  {
+    std::lock_guard<std::mutex> l(t->mu);
+    r = t->update(static_cast<int32_t*>(env->GetDirectBufferAddress(buf)), env->GetDirectBufferCapacity(buf),
+                  static_cast<uint8_t*>(env->GetDirectBufferAddress(dirty)), env->GetDirectBufferCapacity(dirty), m);
+  }
+  if (r == 0) env->SetIntArrayRegion(meta, 0, kMetaInts, m);
+  return r;
+}
+
+JNI(jbyteArray, nGrapheme)(JNIEnv* env, jobject, jlong h, jint i) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  if (i < 0 || size_t(i) >= t->graphemes.size()) return nullptr;
+  auto& s = t->graphemes[size_t(i)];
+  return bytes(env, reinterpret_cast<const uint8_t*>(s.data()), s.size());
+}
+
+JNI(void, nSetTheme)(JNIEnv* env, jobject, jlong h, jint fg, jint bg, jint cursor, jintArray ansi) {
+  auto* t = T(h);
+  jint a[16];
+  env->GetIntArrayRegion(ansi, 0, 16, a);
+  std::lock_guard<std::mutex> l(t->mu);
+  t->theme.set = true;
+  t->theme.fg = rgb(fg);
+  t->theme.bg = rgb(bg);
+  t->theme.cursor = rgb(cursor);
+  ghostty_color_palette_default(t->theme.palette);
+  for (int i = 0; i < 16; i++) t->theme.palette[i] = rgb(a[i]);
+  if (!t->restoring) t->applyTheme();
+}
+
+JNI(void, nSetTextOptions)(JNIEnv*, jobject, jlong h, jboolean boldBright, jboolean forcePalette, jdouble contrast) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  t->boldBright = boldBright;
+  t->forcePalette = forcePalette;
+  t->minContrast = contrast;
+  t->forceFull = true;
+}
+
+JNI(void, nScroll)(JNIEnv*, jobject, jlong h, jint delta, jboolean toBottom) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  if (!t->term || t->restoring) return;
+  GhosttyTerminalScrollViewport v{};
+  v.tag = toBottom ? GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM : GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
+  v.value.delta = delta;
+  ghostty_terminal_scroll_viewport(t->term, v);
+}
+
+JNI(void, nInvalidate)(JNIEnv*, jobject, jlong h) {
+  std::lock_guard<std::mutex> l(T(h)->mu);
+  T(h)->forceFull = true;
+}
+
+// kind: 0 word at the point, 1 line at the point, 2 everything, 3 clear.
+JNI(jboolean, nSelect)(JNIEnv*, jobject, jlong h, jint kind, jint x, jint y) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  if (!t->term || t->restoring) return false;
+  if (kind == 3) {
+    t->select(nullptr);
+    return true;
+  }
+  GhosttySelection s{};
+  GhosttyResult r = GHOSTTY_NO_VALUE;
+  if (kind == 2) {
+    r = ghostty_terminal_select_all(t->term, &s);
+  } else {
+    GhosttyGridRef ref{};
+    if (!t->refAt(x, y, &ref)) return false;
+    if (kind == 0) {
+      GhosttyTerminalSelectWordOptions o = GHOSTTY_INIT_SIZED(GhosttyTerminalSelectWordOptions);
+      o.ref = ref;
+      r = ghostty_terminal_select_word(t->term, &o, &s);
+    } else {
+      GhosttyTerminalSelectLineOptions o = GHOSTTY_INIT_SIZED(GhosttyTerminalSelectLineOptions);
+      o.ref = ref;
+      r = ghostty_terminal_select_line(t->term, &o, &s);
+    }
+    if (r != GHOSTTY_SUCCESS) {  // A blank cell still starts a selection.
+      s.start = s.end = ref;
+      r = GHOSTTY_SUCCESS;
+    }
+  }
+  if (r != GHOSTTY_SUCCESS) return false;
+  t->select(&s);
+  return true;
+}
+
+// Moves the start (0) or the end (1) of the selection to a viewport cell.
+JNI(void, nSelectDrag)(JNIEnv*, jobject, jlong h, jint which, jint x, jint y) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  GhosttySelection s{}, o{};
+  GhosttyGridRef ref{};
+  if (!t->refAt(x, y, &ref)) return;
+  if (ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) != GHOSTTY_SUCCESS) return;
+  if (ghostty_terminal_selection_ordered(t->term, &s, GHOSTTY_SELECTION_ORDER_FORWARD, &o) != GHOSTTY_SUCCESS) o = s;
+  (which == 0 ? o.start : o.end) = ref;
+  t->select(&o);
+}
+
+// Writes the ordered selection as viewport cells: x0, y0, x1, y1.
+JNI(jboolean, nSelectionBounds)(JNIEnv* env, jobject, jlong h, jintArray out) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  if (!t->term || t->restoring) return false;
+  GhosttySelection s{}, o{};
+  if (ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) != GHOSTTY_SUCCESS) return false;
+  if (ghostty_terminal_selection_ordered(t->term, &s, GHOSTTY_SELECTION_ORDER_FORWARD, &o) != GHOSTTY_SUCCESS) return false;
+  GhosttyTerminalScrollbar bar{};
+  ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+  GhosttyPointCoordinate a{}, b{};
+  if (ghostty_terminal_point_from_grid_ref(t->term, &o.start, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS ||
+      ghostty_terminal_point_from_grid_ref(t->term, &o.end, GHOSTTY_POINT_TAG_SCREEN, &b) != GHOSTTY_SUCCESS)
+    return false;
+  jint v[4] = {a.x, jint(int64_t(a.y) - int64_t(bar.offset)), b.x, jint(int64_t(b.y) - int64_t(bar.offset))};
+  env->SetIntArrayRegion(out, 0, 4, v);
+  return true;
+}
+
+JNI(jbyteArray, nSelectionText)(JNIEnv* env, jobject, jlong h) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  if (!t->term || t->restoring) return nullptr;
+  GhosttySelection s{};
+  if (ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) != GHOSTTY_SUCCESS) return nullptr;
+  GhosttyFormatter f = nullptr;
+  if (ghostty_formatter_terminal_new(nullptr, &f, t->term) != GHOSTTY_SUCCESS) return nullptr;
+  bool yes = true;
+  ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_UNWRAP, &yes);
+  ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_TRIM, &yes);
+  ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_SELECTION, &s);
+  uint8_t* p = nullptr;
+  size_t n = 0;
+  jbyteArray r = nullptr;
+  if (ghostty_formatter_format_alloc(f, nullptr, &p, &n) == GHOSTTY_SUCCESS) {
+    r = bytes(env, p, n);
+    ghostty_free(nullptr, p, n);
+  }
+  ghostty_formatter_free(f);
+  return r;
+}
+
+JNI(jbyteArray, nHyperlink)(JNIEnv* env, jobject, jlong h, jint x, jint y) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  GhosttyGridRef ref{};
+  if (!t->refAt(x, y, &ref)) return nullptr;
+  uint8_t buf[4096];
+  size_t n = 0;
+  if (ghostty_grid_ref_hyperlink_uri(&ref, buf, sizeof(buf), &n) != GHOSTTY_SUCCESS || n == 0) return nullptr;
+  return bytes(env, buf, n);
+}
+
+// action: 0 press, 1 release, 2 motion. button: 1 left, 4 wheel up, 5 wheel down.
+JNI(jbyteArray, nEncodeMouse)(JNIEnv* env, jobject, jlong h, jint action, jint button, jfloat px, jfloat py, jint cellW,
+                              jint cellH, jint screenW, jint screenH) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  if (!t->term || t->restoring) return nullptr;
+  GhosttyMouseEncoder enc = nullptr;
+  GhosttyMouseEvent ev = nullptr;
+  jbyteArray out = nullptr;
+  if (ghostty_mouse_encoder_new(nullptr, &enc) == GHOSTTY_SUCCESS && ghostty_mouse_event_new(nullptr, &ev) == GHOSTTY_SUCCESS) {
+    ghostty_mouse_encoder_set_from_terminal(enc, t->term);
+    GhosttyMouseEncoderSize size = GHOSTTY_INIT_SIZED(GhosttyMouseEncoderSize);
+    size.screen_width = uint32_t(screenW);
+    size.screen_height = uint32_t(screenH);
+    size.cell_width = uint32_t(cellW);
+    size.cell_height = uint32_t(cellH);
+    ghostty_mouse_encoder_set(enc, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
+    ghostty_mouse_event_set_action(ev, action == 0   ? GHOSTTY_MOUSE_ACTION_PRESS
+                                       : action == 1 ? GHOSTTY_MOUSE_ACTION_RELEASE
+                                                     : GHOSTTY_MOUSE_ACTION_MOTION);
+    ghostty_mouse_event_set_button(ev, button == 4   ? GHOSTTY_MOUSE_BUTTON_FOUR
+                                       : button == 5 ? GHOSTTY_MOUSE_BUTTON_FIVE
+                                                     : GHOSTTY_MOUSE_BUTTON_LEFT);
+    ghostty_mouse_event_set_position(ev, GhosttyMousePosition{px, py});
+    uint8_t buf[128];
+    size_t n = 0;
+    if (ghostty_mouse_encoder_encode(enc, ev, buf, sizeof(buf), &n) == GHOSTTY_SUCCESS && n) out = bytes(env, buf, n);
+  }
+  if (ev) ghostty_mouse_event_free(ev);
+  if (enc) ghostty_mouse_encoder_free(enc);
+  return out;
+}
