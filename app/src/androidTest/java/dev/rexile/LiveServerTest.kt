@@ -6,6 +6,9 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.ClientInfo
 import dev.rexile.core.GridSize
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.putJsonArray
 import dev.rexile.core.HostHub
 import dev.rexile.core.KeyInput
 import dev.rexile.core.Keymap
@@ -173,6 +176,31 @@ class LiveServerTest {
         withTimeout(10_000) { t.state.first { it == StreamState.Live } }
         withTimeout(5_000) { while (frame(t).cols != 60) delay(50) }
         return t
+    }
+
+    @Test fun phoneRegainsVisiblePane() = runBlocking {
+        val t = open()
+        hub.visibleBlocks.value = setOf(t.blockId)
+        val desktop = HostHub(hub.host, Router(AppStore(context), Tailscale(context), SshPrompts()),
+            { ClientInfo("Desktop", "test", "test") }, scope)
+        desktop.start()
+        try {
+            desktop.ensureAttached(t.sessionId)
+            desktop.terminal(t.sessionId, t.blockId, "resize") { put("columns", 132); put("rows", 50) }
+            desktop.call("session.own_block") {
+                put("session_id", t.sessionId)
+                putJsonArray("block_ids") { add(t.blockId) }
+                put("mode", "take")
+            }
+            withTimeout(5000) {
+                hub.state.first { it.findBlock(t.blockId)?.third?.owner == desktop.clientId }
+                hub.state.first { it.findBlock(t.blockId)?.third?.owner == hub.clientId }
+                while (frame(t).cols != 60) delay(50)
+            }
+        } finally {
+            desktop.stop(true)
+            t.close()
+        }
     }
 
     private fun frame(t: TerminalSession) = NativeTerminal.Frame().also { t.terminal.value?.update(it) }

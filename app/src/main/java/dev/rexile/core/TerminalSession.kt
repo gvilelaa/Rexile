@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
@@ -58,6 +60,8 @@ class TerminalSession(
     fun onChange(f: (() -> Unit)?) = listener.set(f)
 
     private val grid = MutableStateFlow<GridSize?>(null)
+    private val claiming = Mutex()
+    @Volatile private var claimed = false
     private val owning = MutableStateFlow(false)
     private var release: Job? = null
     @Volatile private var closed = false
@@ -78,6 +82,31 @@ class TerminalSession(
     }
 
     init {
+        // The desktop can take the block without interrupting this data stream.
+        scope.launch {
+            combine(hub.state, hub.visibleBlocks, owning) { state, visible, wanted ->
+                if (wanted && blockId in visible && state.link == LinkState.Online)
+                    state.findBlock(blockId)?.third?.owner?.takeUnless { it == hub.clientId }
+                else null
+            }.distinctUntilChanged().collectLatest { other ->
+                if (other == null) return@collectLatest
+                delay(250)
+                try {
+                    hub.ensureAttached(sessionId)
+                    claiming.withLock {
+                        if (owning.value && blockId in hub.visibleBlocks.value &&
+                            hub.state.value.findBlock(blockId)?.third?.owner == other) {
+                            claim()
+                            claimed = true
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not restore the phone's terminal size", e)
+                }
+            }
+        }
         scope.launch(Dispatchers.IO) {
             streaming.collectLatest { active ->
                 if (active && state.value != StreamState.Ended) {
@@ -253,9 +282,6 @@ class TerminalSession(
         }
     }
 
-    private val claiming = Mutex()
-    @Volatile private var claimed = false
-
     /** Both the stream and the screen ask for ownership, in either order. Only the first one needs to call. */
     private suspend fun claimOnce() = claiming.withLock {
         if (owning.value && !claimed) {
@@ -265,6 +291,7 @@ class TerminalSession(
     }
 
     private suspend fun claim() {
+        if (!owning.value || closed) return
         val g = grid.value
         if (g != null) sendGrid(g)
         sendTheme()
@@ -276,6 +303,7 @@ class TerminalSession(
     }
 
     fun sendTheme() {
+        if (!owning.value) return
         val t = theme()
         hub.post("$TERMINAL.set_theme") {
             put("session_id", sessionId)
