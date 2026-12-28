@@ -48,6 +48,21 @@ sealed interface Address {
             )
         }
 
+        /**
+         * Makes an ssh:// address of how people write a login: you@host, you@host:2222, or a whole ssh command.
+         * Throws with something to tell them when it can't.
+         */
+        fun fromLogin(text: String): String {
+            val words = text.trim().removePrefix("ssh://").split(Regex("\\s+")).filter { it.isNotEmpty() }.let { if (it.firstOrNull() == "ssh") it.drop(1) else it }
+            val flag = words.indexOf("-p")
+            val port = if (flag >= 0) words.getOrNull(flag + 1)?.toIntOrNull() ?: throw IllegalArgumentException("The port after -p isn't a number.") else null
+            val login = words.filterIndexed { i, _ -> flag < 0 || i != flag && i != flag + 1 }.singleOrNull() ?: throw IllegalArgumentException("Enter a login, such as you@studio.")
+            require('@' in login && !login.startsWith("@")) { "Add your user name there, as in you@${login.trimStart('@')}." }
+            val address = "ssh://" + login.trimEnd('/') + if (port != null) ":$port" else ""
+            runCatching { parseSsh(address) }.getOrElse { throw IllegalArgumentException("That doesn't look like a login. It goes like you@studio.") }
+            return address
+        }
+
         fun isTailnet(host: String): Boolean {
             if (host.endsWith(".ts.net")) return true
             val p = host.split('.').map { it.toIntOrNull() ?: return host.startsWith("fd7a:115c:a1e0:") }

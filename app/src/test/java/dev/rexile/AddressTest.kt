@@ -109,4 +109,15 @@ class AddressTest {
         assertTrue(fuzzy("spr", "Split Right") > 0)
         assertEquals(0, fuzzy("xyz", "Split Right"))
     }
+
+    @Test fun loginsBecomeSshAddresses() {
+        for (t in listOf("you@studio", " ssh you@studio ", "ssh://you@studio", "ssh://you@studio/")) assertEquals("ssh://you@studio", Address.fromLogin(t))
+        assertEquals("ssh://you@studio:2222", Address.fromLogin("ssh -p 2222 you@studio"))
+        assertEquals("ssh://you@studio:2222", Address.fromLogin("ssh you@studio -p 2222"))
+        assertEquals("ssh://you@studio:2222", Address.fromLogin("you@studio:2222"))
+        for (t in listOf("", "studio", "@studio", "you@", "you@studio -p", "you@studio -p x", "you@studio uptime")) {
+            val e = runCatching { Address.fromLogin(t) }.exceptionOrNull()
+            org.junit.Assert.assertTrue("$t gave $e", e is IllegalArgumentException && !e.message.isNullOrBlank())
+        }
+    }
 }
