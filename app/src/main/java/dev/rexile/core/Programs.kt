@@ -239,6 +239,15 @@ object Programs {
     internal val catalog get() = byName.values.distinct()
 
     fun find(info: BlockInfo?): Program {
+        // Rex uses the green prompt for shell panes even when the catalog has a shell-specific tile.
+        val program = resolve(info)
+        return when (program.logo) {
+            "zsh", "bash", "fish", "nushell" -> shell
+            else -> program
+        }
+    }
+
+    private fun resolve(info: BlockInfo?): Program {
         info ?: return shell
         val p = info.process
         val foreground = p?.let {

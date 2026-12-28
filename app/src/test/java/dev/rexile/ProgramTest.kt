@@ -17,6 +17,13 @@ class ProgramTest {
         return Programs.find(BlockInfo(process = p, statuses = statuses)).logo
     }
 
+    @Test fun shellPanesUseTheSamePrompt() {
+        for (name in listOf("sh", "-zsh", "/bin/zsh", "bash", "/usr/bin/fish", "nu", "nushell", "pwsh.exe")) {
+            val process = ProcessInfo(name, name, name, null, null)
+            assertEquals(name, Programs.shell, Programs.find(BlockInfo(process = process)))
+        }
+    }
+
     @Test fun resolvesCliLaunchersAndAliases() {
         assertEquals("pi", program("""{"name":"node","script":"/lib/node_modules/@mariozechner/pi-coding-agent/dist/cli.js"}"""))
         assertEquals("pi", program("""{"name":"node","invoked_path":"/usr/local/bin/pi"}"""))

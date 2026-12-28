@@ -40,6 +40,8 @@ class ProgramIconTest {
     @Test fun foregroundTiles() {
         fun tile(name: String, argv0: String = name) =
             Programs.find(BlockInfo(process = ProcessInfo(name, "/usr/bin/$name", argv0, null, null))).tile
+        assertEquals(R.drawable.program_shell, tile("zsh", "-zsh"))
+        assertEquals(R.drawable.program_shell, tile("bash"))
         assertEquals(R.drawable.program_node, tile("node", "npm run dev"))
         assertEquals(R.drawable.program_pnpm, tile("pnpm", "pnpm run dev"))
         assertEquals(R.drawable.program_codex, tile("codex"))
@@ -71,7 +73,8 @@ class ProgramIconTest {
                                 for (program in row) ProgramTile(program, 30.dp, modifier = Modifier.padding(2.dp))
                             }
                             Row {
-                                for (program in programs.take(6)) ProgramTile(program, 44.dp, programs.takeLast(2), dot = true, modifier = Modifier.padding(6.dp))
+                                val zsh = Programs.find(BlockInfo(process = ProcessInfo("zsh", "/bin/zsh", "-zsh", null, null)))
+                                for (program in listOf(zsh) + programs.take(5)) ProgramTile(program, 44.dp, programs.takeLast(2), dot = true, modifier = Modifier.padding(6.dp))
                             }
                             SideEffect { ready.countDown() }
                         }
