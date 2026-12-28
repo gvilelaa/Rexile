@@ -399,7 +399,7 @@ class HostHub(
                 put("code", errorCode)
                 put("message", message.orEmpty())
             } else {
-                put("result", result ?: JsonObject(emptyMap()))
+                put("result", result ?: kotlinx.serialization.json.JsonNull)
             }
         }
     }

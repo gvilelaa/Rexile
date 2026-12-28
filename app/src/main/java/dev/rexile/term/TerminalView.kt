@@ -175,6 +175,8 @@ class TerminalView(context: Context) : View(context) {
     // ---- Drawing ----
 
     override fun onDraw(canvas: Canvas) {
+        // Compose doesn't clip its views, so a fill would paint over the header.
+        canvas.clipRect(0, 0, width, height)
         val t = term
         val m = metrics
         if (t == null || m == null) {
@@ -469,6 +471,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     val hasSelection get() = frame.hasSelection
+    fun session(): TerminalSession? = session
 
     fun copySelection(): Boolean {
         val s = term?.selectionText().orEmpty()

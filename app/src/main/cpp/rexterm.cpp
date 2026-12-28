@@ -518,7 +518,8 @@ JNI(jint, nUpdate)(JNIEnv* env, jobject, jlong h, jobject buf, jobject dirty, ji
   jint r;
   {
     std::lock_guard<std::mutex> l(t->mu);
-    r = t->update(static_cast<int32_t*>(env->GetDirectBufferAddress(buf)), env->GetDirectBufferCapacity(buf),
+    // Both arrive as ByteBuffers, so their capacities are in bytes.
+    r = t->update(static_cast<int32_t*>(env->GetDirectBufferAddress(buf)), env->GetDirectBufferCapacity(buf) / jlong(sizeof(int32_t)),
                   static_cast<uint8_t*>(env->GetDirectBufferAddress(dirty)), env->GetDirectBufferCapacity(dirty), m);
   }
   if (r == 0) env->SetIntArrayRegion(meta, 0, kMetaInts, m);

@@ -1,0 +1,300 @@
+package dev.rexile
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Build
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
+import dev.rexile.core.ClientInfo
+import dev.rexile.core.HostHub
+import dev.rexile.core.HubSignal
+import dev.rexile.core.LinkState
+import dev.rexile.core.PortForwarder
+import dev.rexile.core.TerminalSession
+import dev.rexile.core.str
+import dev.rexile.core.long
+import dev.rexile.data.AppStore
+import dev.rexile.data.BoldBrightPref
+import dev.rexile.data.ColorSchemePref
+import dev.rexile.data.Settings
+import dev.rexile.net.Address
+import dev.rexile.net.Router
+import dev.rexile.net.SshPrompts
+import dev.rexile.net.Tailscale
+import dev.rexile.term.NativeTerminal
+import dev.rexile.term.TermTheme
+import dev.rexile.term.Themes
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.put
+
+class RexApp : Application() {
+    lateinit var graph: Graph
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        graph = Graph(this)
+        graph.begin()
+    }
+}
+
+val Context.graph: Graph get() = (applicationContext as RexApp).graph
+
+data class PendingPrompt(val hub: HostHub, val request: HubSignal.Prompt)
+
+/** The app's long-lived objects, and the rules for when to be connected. */
+class Graph(private val app: Application) {
+    private val errors = CoroutineExceptionHandler { _, e -> android.util.Log.w("Rexile", "Background task failed", e) }
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors)
+    val store = AppStore(app)
+    val sshPrompts = SshPrompts()
+    val tailscale = Tailscale(app)
+    private val router = Router(store, tailscale, sshPrompts)
+    private val notifier = Notifier(app)
+
+    private val hubList = MutableStateFlow<List<HostHub>>(emptyList())
+    val hubs: StateFlow<List<HostHub>> = hubList
+    val prompts = MutableStateFlow<List<PendingPrompt>>(emptyList())
+
+    /** Requests from other clients and links, for the UI to carry out. */
+    val performs = MutableSharedFlow<Pair<HostHub, HubSignal.Perform>>(extraBufferCapacity = 16)
+    val openUrls = MutableSharedFlow<Pair<HostHub, HubSignal.OpenUrl>>(extraBufferCapacity = 8)
+
+    val foreground = MutableStateFlow(false)
+    private var stopper: Job? = null
+    private val watchers = HashMap<String, Job>()
+
+    /** Follows the system's light or dark mode, which the activity reports. */
+    val systemDark = MutableStateFlow(false)
+
+    val settings: StateFlow<Settings> = store.settings.flow
+
+    fun hub(id: String?): HostHub? = hubList.value.firstOrNull { it.host.id == id }
+
+    fun isDark(s: Settings = settings.value): Boolean = when (s.colorScheme) {
+        ColorSchemePref.Auto -> systemDark.value
+        ColorSchemePref.Light -> false
+        ColorSchemePref.Dark -> true
+    }
+
+    fun themes(): List<TermTheme> = Themes.builtIn + store.themes.value
+
+    fun theme(s: Settings = settings.value): TermTheme {
+        val dark = isDark(s)
+        val name = if (dark) s.darkTheme else s.lightTheme
+        return themes().firstOrNull { it.name == name } ?: Themes.builtIn[if (dark) 0 else 1]
+    }
+
+    /** Starts the background work. The constructor can't, because these run at once and need every field. */
+    fun begin() {
+        scope.launch { store.hosts.flow.collect(::syncHosts) }
+        scope.launch {
+            store.settings.flow.map { Triple(it.tailscaleEnabled, it.keepConnected, it.deviceLabel) }.distinctUntilChanged().collect { (ts, _, _) ->
+                if (ts && foreground.value) tailscale.start(settings.value) else if (!ts) tailscale.stop()
+            }
+        }
+        scope.launch {
+            // A tailnet that just came up can make waiting hosts reachable.
+            tailscale.state.map { it.connected }.distinctUntilChanged().collect { if (it) nudge() }
+        }
+        ProcessLifecycleOwner.get().lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) = enterForeground()
+                override fun onStop(owner: LifecycleOwner) = leaveForeground()
+            },
+        )
+        app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
+            object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    scope.launch { nudge() }
+                }
+            },
+        )
+    }
+
+    private fun nudge() = hubList.value.forEach { if (it.state.value.link != LinkState.Online) it.nudge() }
+
+    private fun clientInfo() = ClientInfo(
+        "Rexile", BuildConfig.VERSION_NAME, settings.value.deviceLabel.ifBlank { Build.MODEL ?: "Android" },
+    )
+
+    private fun syncHosts(list: List<dev.rexile.data.Host>) {
+        val old = hubList.value.associateBy { it.host.id }
+        val next = list.map { h ->
+            old[h.id]?.also { it.configure(h) } ?: HostHub(h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job]))).also(::watch)
+        }
+        old.values.filter { o -> list.none { it.id == o.host.id } }.forEach {
+            closeTerminals(it)
+            it.stop(clean = true)
+            watchers.remove(it.host.id)?.cancel()
+        }
+        hubList.value = next
+        val run = foreground.value || ConnectionService.running
+        next.forEach { if (!it.host.enabled) it.stop(clean = true) else if (run) it.start() }
+        syncForwards()
+    }
+
+    private fun enterForeground() {
+        foreground.value = true
+        stopper?.cancel()
+        notifier.clearSeen()
+        scope.launch {
+            if (settings.value.tailscaleEnabled) tailscale.start(settings.value)
+            hubList.value.filter { it.host.enabled }.forEach { it.start() }
+        }
+        ConnectionService.stop(app)
+    }
+
+    private fun leaveForeground() {
+        foreground.value = false
+        if (settings.value.keepConnected && hubList.value.any { it.state.value.link == LinkState.Online }) {
+            if (ConnectionService.start(app)) return
+        }
+        stopper = scope.launch {
+            // A quick trip to another app shouldn't cost a reconnect.
+            delay(20_000)
+            disconnectAll()
+        }
+    }
+
+    fun disconnectAll() {
+        if (foreground.value) return
+        hubList.value.forEach { it.stop(clean = false) }
+        scope.launch { tailscale.stop() }
+    }
+
+    // ---- Signals from servers ----
+
+    private fun watch(hub: HostHub) {
+        watchers[hub.host.id] = scope.launch {
+            hub.signals.collect { s ->
+                when (s) {
+                    is HubSignal.Status -> {
+                        val seen = foreground.value && s.blockId in hub.visibleBlocks.value
+                        if (!seen && settings.value.notifyActivity && !foreground.value) notifier.status(hub, s)
+                    }
+                    is HubSignal.Notification -> if (!(foreground.value && s.blockId in hub.visibleBlocks.value)) notifier.message(hub, s)
+                    is HubSignal.Clipboard -> if (s.blockId in hub.visibleBlocks.value && foreground.value) launch { receiveClipboard(hub, s) }
+                    is HubSignal.OpenUrl -> if (s.blockId in hub.visibleBlocks.value) openUrls.emit(hub to s)
+                    is HubSignal.Prompt -> prompts.update { it + PendingPrompt(hub, s) }
+                    is HubSignal.PromptEnded -> prompts.update { l -> l.filterNot { it.hub === hub && it.request.callId == s.callId } }
+                    is HubSignal.Perform -> perform(hub, s)
+                }
+            }
+        }
+    }
+
+    private suspend fun perform(hub: HostHub, s: HubSignal.Perform) {
+        if (!settings.value.remoteControl) {
+            hub.reply(s.callId, errorCode = "refused", message = "Remote Control is off on this device. Turn it on in Settings > General.")
+        } else if (!foreground.value || performs.subscriptionCount.value == 0) {
+            hub.reply(s.callId, errorCode = "refused", message = "Rexile isn't on screen on this device.")
+        } else {
+            performs.emit(hub to s)
+        }
+    }
+
+    private suspend fun receiveClipboard(hub: HostHub, s: HubSignal.Clipboard) {
+        val text = s.text ?: s.id?.let { id ->
+            val sb = StringBuilder()
+            var offset = 0L
+            runCatching {
+                while (true) {
+                    val r = hub.terminal(s.sessionId, s.blockId, "clipboard_read") { put("id", id); put("offset", offset) }
+                    val part = r.str("data") ?: break
+                    sb.append(part)
+                    offset += part.encodeToByteArray().size
+                    if (part.isEmpty() || offset >= (r.long("total") ?: offset)) break
+                }
+            }
+            sb.toString()
+        }
+        if (!text.isNullOrEmpty()) {
+            app.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Rexile", text))
+        }
+    }
+
+    // ---- Terminals ----
+
+    private val open = object : LinkedHashMap<String, TerminalSession>(8, 0.75f, true) {}
+
+    /** Returns the terminal for a block, and keeps a few recent ones warm for quick switching. */
+    fun terminal(hub: HostHub, sessionId: String, blockId: String, keep: Set<String> = emptySet()): TerminalSession {
+        open[blockId]?.let { return it }
+        val t = TerminalSession(hub, sessionId, blockId, ::theme, ::applyText, hub.let { CoroutineScope(scope.coroutineContext + Dispatchers.Default) })
+        open[blockId] = t
+        val spare = open.keys.filter { it != blockId && it !in keep && hubList.value.none { h -> it in h.visibleBlocks.value } }
+        spare.take((open.size - 4).coerceAtLeast(0)).forEach { open.remove(it)?.close() }
+        return t
+    }
+
+    fun openTerminal(blockId: String): TerminalSession? = open[blockId]
+    fun closeTerminal(blockId: String) = open.remove(blockId)?.close()
+    private fun closeTerminals(hub: HostHub) = open.values.filter { it.hub === hub }.map { it.blockId }.forEach(::closeTerminal)
+
+    fun applyText(t: NativeTerminal) {
+        val s = settings.value
+        val dark = theme(s).isDark
+        val bright = when (s.boldBright) {
+            BoldBrightPref.Off -> false
+            BoldBrightPref.Always -> true
+            BoldBrightPref.LightThemes -> !dark
+            BoldBrightPref.DarkThemes -> dark
+        }
+        t.setTextOptions(bright, s.forcePalette, if (s.improveContrast || s.forcePalette) 4.5 else 1.0)
+    }
+
+    /** Pushes a new look to every open terminal. */
+    fun restyle() = open.values.forEach { t ->
+        t.terminal.value?.let {
+            it.setTheme(theme())
+            applyText(it)
+        }
+        t.sendTheme()
+    }
+
+    // ---- Port forwarding ----
+
+    private val forwards = HashMap<String, PortForwarder>()
+    val activeForwards = MutableStateFlow<Map<String, Int>>(emptyMap())
+
+    private fun syncForwards() {
+        val want = hubList.value.flatMap { h -> h.host.forwards.filter { it.enabled && h.host.enabled }.map { Triple("${h.host.id}/${it.id}/${it.localPort}/${it.remoteHost}/${it.remotePort}", h, it) } }
+        forwards.keys.filter { k -> !k.startsWith("auto/") && want.none { it.first == k } }.forEach { forwards.remove(it)?.close() }
+        for ((key, hub, f) in want) if (key !in forwards) {
+            runCatching { PortForwarder(hub, f.remoteHost, f.remotePort, f.localPort, scope) }.getOrNull()?.let { forwards[key] = it }
+        }
+        activeForwards.value = forwards.mapValues { it.value.localPort }
+    }
+
+    /** Rewrites a link to the server's localhost so that it opens on this phone. */
+    fun localize(hub: HostHub, link: String): String {
+        val u = runCatching { java.net.URI(link) }.getOrNull() ?: return link
+        val host = u.host?.trim('[', ']') ?: return link
+        if (u.scheme !in setOf("http", "https") || host !in setOf("localhost", "127.0.0.1", "0.0.0.0", "::1")) return link
+        val port = if (u.port > 0) u.port else if (u.scheme == "https") 443 else 80
+        val f = forwards.getOrPut("auto/${hub.host.id}/$port") { PortForwarder(hub, "127.0.0.1", port, if (port > 1024) port else 0, scope) }
+        activeForwards.value = forwards.mapValues { it.value.localPort }
+        return "${u.scheme}://localhost:${f.localPort}${u.rawPath.orEmpty()}${u.rawQuery?.let { "?$it" }.orEmpty()}${u.rawFragment?.let { "#$it" }.orEmpty()}"
+    }
+
+    fun needsTailscale(address: String): Boolean =
+        runCatching { Address.candidates(address) }.getOrDefault(emptyList()).any { it is Address.Web && Address.isTailnet(it.host) || it is Address.Ssh && Address.isTailnet(it.host) }
+}

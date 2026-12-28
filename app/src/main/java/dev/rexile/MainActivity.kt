@@ -1,0 +1,292 @@
+package dev.rexile
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ShortcutInfo
+import android.content.pm.ShortcutManager
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import dev.rexile.core.LinkState
+import dev.rexile.core.Programs
+import dev.rexile.net.RexLink
+import dev.rexile.ui.Controller
+import dev.rexile.ui.Dialogs
+import dev.rexile.ui.HostEditorScreen
+import dev.rexile.ui.OverviewScreen
+import dev.rexile.ui.RexileTheme
+import dev.rexile.ui.ScannerScreen
+import dev.rexile.ui.Screen
+import dev.rexile.ui.SessionsScreen
+import dev.rexile.ui.SettingsScreen
+import dev.rexile.ui.TerminalScreen
+import dev.rexile.ui.ThemeEditorScreen
+import kotlinx.coroutines.delay
+import kotlin.math.sqrt
+
+class MainActivity : ComponentActivity() {
+    private lateinit var controller: Controller
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        window.isNavigationBarContrastEnforced = false
+        // The controller lives as long as the activity, whose config changes never recreate it.
+        controller = Controller(graph, this, lifecycleScope)
+        graph.systemDark.value = isNight(resources.configuration)
+        setContent { Root(controller) }
+        if (savedInstanceState == null) handle(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        graph.systemDark.value = isNight(newConfig)
+    }
+
+    private fun isNight(c: Configuration) = c.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+
+    private fun handle(i: Intent?) {
+        when (i?.action) {
+            Intent.ACTION_VIEW -> i.dataString?.let(RexLink::parse)?.let(controller::handle)
+            "dev.rexile.SCAN" -> controller.push(Screen.Scanner)
+            "dev.rexile.NEW" -> controller.whenOnline { controller.newSessionOn = it }
+            "dev.rexile.WAITING" -> controller.whenOnline { controller.nextWaiting() }
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+                val many = i.action == Intent.ACTION_SEND_MULTIPLE
+                @Suppress("DEPRECATION")
+                val uris: List<Uri> = if (many) i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty() else listOfNotNull(i.getParcelableExtra(Intent.EXTRA_STREAM))
+                // Only content that another app handed over. A file:// link could point into this app's own storage.
+                controller.shares = uris.filter { it.scheme == "content" && it.authority != "$packageName.files" }
+                controller.sharedText = i.getStringExtra(Intent.EXTRA_TEXT)
+                if (controller.current !is Screen.Terminal) controller.toast("Open a terminal to attach this")
+            }
+        }
+    }
+
+    private fun Controller.whenOnline(f: (dev.rexile.core.HostHub) -> Unit) = attempt {
+        repeat(80) {
+            graph.hubs.value.firstOrNull { it.state.value.link == LinkState.Online }?.let { return@attempt f(it) }
+            delay(100)
+        }
+        throw IllegalStateException("No host is connected.")
+    }
+}
+
+@Composable
+private fun Root(c: Controller) {
+    val graph = c.graph
+    val settings by graph.settings.collectAsStateWithLifecycle()
+    val customs by graph.store.themes.flow.collectAsStateWithLifecycle()
+    val system by graph.systemDark.collectAsStateWithLifecycle()
+    val dark = remember(settings, system) { graph.isDark(settings) }
+    val theme = remember(settings, system, customs) { graph.theme(settings) }
+
+    LaunchedEffect(theme, settings.boldBright, settings.forcePalette, settings.improveContrast) { graph.restyle() }
+    LaunchedEffect(Unit) { graph.performs.collect { (hub, p) -> c.perform(hub, p) } }
+    LaunchedEffect(Unit) { graph.openUrls.collect { (hub, u) -> c.openLink(hub, u.url) } }
+    ShakeToUndo(c)
+    RecentShortcuts(c)
+    AskForNotifications(c)
+
+    RexileTheme(theme, dark, settings.tintWithTheme) {
+        BackHandler(c.stack.size > 1) { c.back() }
+        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            val wide = maxWidth >= 840.dp
+            val top = c.current
+            if (wide && (top is Screen.Sessions || top is Screen.Terminal)) {
+                Row(Modifier.fillMaxSize()) {
+                    SessionsScreen(c, (top as? Screen.Terminal)?.blockId, Modifier.width(350.dp).fillMaxHeight())
+                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Box(Modifier.weight(1f)) {
+                        if (top is Screen.Terminal) TerminalScreen(c, top, embedded = true)
+                        else Text("Choose a tab to open it here", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else {
+                AnimatedContent(
+                    top,
+                    // Switching panes animates inside the terminal screen, not here.
+                    contentKey = { if (it is Screen.Terminal) "terminal" else it },
+                    transitionSpec = {
+                        if (targetState is Screen.Overview || initialState is Screen.Overview) {
+                            (fadeIn(tween(200)) + scaleIn(tween(220), 0.94f)) togetherWith (fadeOut(tween(150)) + scaleOut(tween(200), 1.04f))
+                        } else {
+                            val d = c.direction
+                            (slideInHorizontally(tween(260)) { it / 4 * d } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(260)) { -it / 4 * d } + fadeOut(tween(160)))
+                        }
+                    },
+                    label = "screen",
+                ) { s ->
+                    when (s) {
+                        Screen.Sessions -> SessionsScreen(c)
+                        is Screen.Terminal -> TerminalScreen(c, (c.current as? Screen.Terminal) ?: s)
+                        is Screen.Overview -> OverviewScreen(c, s)
+                        Screen.Scanner -> ScannerScreen(c)
+                        is Screen.HostEditor -> HostEditorScreen(c, s)
+                        is Screen.Settings -> SettingsScreen(c, s.page)
+                        is Screen.ThemeEditor -> ThemeEditorScreen(c, s)
+                    }
+                }
+            }
+            if (settings.developerMode && settings.networkOverlay) NetworkOverlay(graph, Modifier.align(Alignment.TopCenter))
+            Column(Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 70.dp)) {
+                c.transfer?.let { (label, f) ->
+                    Surface(Modifier.padding(16.dp).fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 6.dp) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                            LinearProgressIndicator({ f }, Modifier.padding(top = 10.dp).fillMaxWidth())
+                        }
+                    }
+                }
+                SnackbarHost(c.snackbar)
+            }
+            Dialogs(c)
+        }
+    }
+}
+
+@Composable
+private fun NetworkOverlay(g: Graph, modifier: Modifier) {
+    val hubs by g.hubs.collectAsStateWithLifecycle()
+    val ts by g.tailscale.state.collectAsStateWithLifecycle()
+    Surface(modifier.statusBarsPadding().padding(top = 54.dp), shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.82f)) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+            for (h in hubs) {
+                val s by h.state.collectAsStateWithLifecycle()
+                Text("${h.host.name}: ${s.link} ×${s.drops} ${s.route ?: s.error.orEmpty()}", color = MaterialTheme.colorScheme.inverseOnSurface, fontSize = 10.sp, fontFamily = FontFamily.Monospace, maxLines = 1)
+            }
+            if (ts.running) Text("tailscale: ${ts.backend}", color = MaterialTheme.colorScheme.inverseOnSurface, fontSize = 10.sp, fontFamily = FontFamily.Monospace)
+        }
+    }
+}
+
+/** Listens for a shake only during the minute when a close can be undone. */
+@Composable
+private fun ShakeToUndo(c: Controller) {
+    val armed = c.undoable
+    DisposableEffect(armed) {
+        val sm = c.context.getSystemService(SensorManager::class.java)
+        val sensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        if (armed == null || sensor == null) return@DisposableEffect onDispose {}
+        var hits = 0
+        var last = 0L
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(e: SensorEvent) {
+                val g = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]) / SensorManager.GRAVITY_EARTH
+                val now = System.currentTimeMillis()
+                if (g < 2.3f || now - last < 120) return
+                hits = if (now - last < 600) hits + 1 else 1
+                last = now
+                if (hits >= 3) {
+                    c.snackbar.currentSnackbarData?.dismiss()
+                    c.undo()
+                }
+            }
+
+            override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+        }
+        sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+        onDispose { sm.unregisterListener(listener) }
+    }
+    LaunchedEffect(armed) {
+        if (armed != null) {
+            delay(60_000)
+            c.undoable = null
+        }
+    }
+}
+
+/** Puts the session on screen among the launcher's shortcuts, where search finds it too. */
+@Composable
+private fun RecentShortcuts(c: Controller) {
+    val at = c.current as? Screen.Terminal ?: return
+    LaunchedEffect(at.sessionId) {
+        delay(3_000)
+        val p = c.place() ?: return@LaunchedEffect
+        val sm = c.context.getSystemService(ShortcutManager::class.java)
+        val program = Programs.find(p.hub.state.value.blocks[p.pane.blockId])
+        val uri = Uri.Builder().scheme("rex").authority("session").appendQueryParameter("host", p.hub.host.id).appendQueryParameter("session", p.session.id).build()
+        val s = ShortcutInfo.Builder(c.context, "session:${p.session.id}")
+            .setShortLabel(p.session.label.ifEmpty { program.name.ifEmpty { "Session" } }).setLongLabel("${p.session.label} on ${p.hub.host.name}")
+            .setIcon(Icon.createWithResource(c.context, R.drawable.ic_stat))
+            .setIntent(Intent(Intent.ACTION_VIEW, uri, c.context, MainActivity::class.java)).build()
+        runCatching {
+            val open = c.graph.hubs.value.flatMap { it.state.value.order }.toSet()
+            sm.removeDynamicShortcuts(sm.dynamicShortcuts.map { it.id }.filter { it.removePrefix("session:") !in open })
+            sm.pushCompat(s)
+        }
+    }
+}
+
+private fun ShortcutManager.pushCompat(s: ShortcutInfo) {
+    if (Build.VERSION.SDK_INT >= 30) pushDynamicShortcut(s) else addDynamicShortcuts(listOf(s))
+}
+
+@Composable
+private fun AskForNotifications(c: Controller) {
+    val ask = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) {}
+    val hosts by c.graph.store.hosts.flow.collectAsStateWithLifecycle()
+    // Wait until there's a host, when it's clear what the notifications would be about.
+    LaunchedEffect(hosts.isNotEmpty()) {
+        if (hosts.isNotEmpty() && Build.VERSION.SDK_INT >= 33 && c.context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            delay(4_000)
+            ask.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
