@@ -37,6 +37,18 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.PendingPrompt
 import dev.rexile.core.HostHub
@@ -83,6 +95,7 @@ fun Dialogs(c: Controller) {
             dismissButton = { TextButton({ c.confirm = null }) { Text("Cancel") } },
         )
     }
+    SshQuestions(c)
 
     val prompts by c.graph.prompts.collectAsStateWithLifecycle()
     prompts.firstOrNull()?.let { ServerPrompt(c, it) }
@@ -229,6 +242,54 @@ private fun ServerPrompt(c: Controller, p: PendingPrompt) {
                 else if (q.bool("allow_other") && search.isNotBlank()) TextButton({ answer { put("text", search) } }) { Text("Use “${search.take(18)}”") }
             },
             dismissButton = { TextButton({ answer { put("cancelled", true) } }) { Text("Cancel") } },
+        )
+    }
+}
+
+private fun linksIn(text: String) = Regex("https://[^\\s<>\"']+").findAll(text).map { dev.rexile.term.Links.trim(it.value) }.distinct().toList()
+
+@Composable
+private fun SshNotice(c: Controller, text: String, everyLink: Boolean) {
+    SelectionContainer { Text(text, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall) }
+    if (everyLink) linksIn(text).forEach { l -> TextButton({ c.visit(l) }) { Text(l, maxLines = 1, overflow = TextOverflow.MiddleEllipsis) } }
+}
+
+/** What a server says or asks while it lets this phone sign in over SSH. */
+@Composable
+private fun SshQuestions(c: Controller) {
+    val said by c.graph.sshPrompts.message.collectAsStateWithLifecycle()
+    val asked by c.graph.sshPrompts.questions.collectAsStateWithLifecycle()
+    asked.firstOrNull()?.let { q ->
+        val answers = remember(q) { mutableStateListOf<String>().apply { repeat(q.fields.size) { add("") } } }
+        val notice = said?.takeIf { it.host == q.host }
+        AlertDialog(
+            { q.answer.complete(null) }, title = { Text("Sign in to ${q.host}") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (notice != null) Column(Modifier.padding(bottom = 10.dp)) { SshNotice(c, notice.text, everyLink = true) }
+                    if (q.text.isNotBlank()) Text(q.text, Modifier.padding(bottom = 10.dp))
+                    q.fields.forEachIndexed { i, (label, echo) -> Field(label.trim().trimEnd(':').ifEmpty { "Answer" }, answers[i], { answers[i] = it }, secret = !echo) }
+                }
+            },
+            confirmButton = { TextButton({ q.answer.complete(answers.toList()) }) { Text("Continue") } }, dismissButton = { TextButton({ q.answer.complete(null) }) { Text("Cancel") } },
+        )
+        return
+    }
+    said?.let { m ->
+        // Many servers greet everyone. That's only worth reading when the login waits for something.
+        var waiting by remember(m.host) { mutableStateOf(false) }
+        LaunchedEffect(m.host) { delay(1_500); waiting = true }
+        if (!waiting) return@let
+        val links = remember(m) { linksIn(m.text) }
+        AlertDialog(
+            { c.graph.sshPrompts.dismiss(m) }, title = { Text("${m.host} says") },
+            text = {
+                Column(Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                    SshNotice(c, m.text, everyLink = links.size > 1)
+                }
+            },
+            confirmButton = { if (links.size == 1) TextButton({ c.visit(links[0]) }) { Text("Open") } else TextButton({ c.graph.sshPrompts.dismiss(m) }) { Text("OK") } },
+            dismissButton = { TextButton({ c.copy(m.text) }) { Text("Copy message") } },
         )
     }
 }

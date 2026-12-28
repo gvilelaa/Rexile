@@ -44,7 +44,34 @@ class HostKeyPrompt(val host: String, val algorithm: String, val fingerprint: St
     val answer = CompletableDeferred<Boolean>()
 }
 
+/** What a server says while someone signs in, such as a link to approve the login. */
+class SshMessage(val host: String, val text: String)
+
+/** Answers that a server asks for while someone signs in, such as a one-time code. Each field says whether to show what's typed. */
+class SshQuestion(val host: String, val text: String, val fields: List<Pair<String, Boolean>>) {
+    val answer = CompletableDeferred<List<String>?>()
+}
+
 class SshPrompts {
+    val message = MutableStateFlow<SshMessage?>(null)
+    val questions = MutableStateFlow<List<SshQuestion>>(emptyList())
+
+    fun dismiss(m: SshMessage?) = message.update { if (it === m) null else it }
+
+    /** Blocks until someone answers. Null if nobody does. */
+    fun ask(q: SshQuestion): List<String>? {
+        questions.update { it + q }
+        try {
+            return runBlocking { withTimeoutOrNull(ANSWER_MS) { q.answer.await() } }
+        } finally {
+            questions.update { it - q }
+        }
+    }
+
+    companion object {
+        const val ANSWER_MS = 180_000L
+    }
+
     private val queue = MutableStateFlow<List<HostKeyPrompt>>(emptyList())
     val pending: StateFlow<List<HostKeyPrompt>> = queue
 
@@ -157,10 +184,17 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
                 s.setConfig("StrictHostKeyChecking", "yes")
                 s.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive")
                 s.setConfig("enable_server_sig_algs", "yes")
-                s.userInfo = Answers(store.secret("ssh-password:${host.id}"))
+                val answers = Answers(hop.host, store.secret("ssh-password:${host.id}"), s)
+                s.userInfo = answers
                 s.serverAliveInterval = 30_000
                 s.serverAliveCountMax = 3
-                s.connect(15_000)
+                try {
+                    s.connect(15_000)
+                } finally {
+                    prompts.dismiss(answers.said)
+                }
+                // Keepalives go by this same clock, so the longer wait for a person ends with the login.
+                s.timeout = s.serverAliveInterval
                 sessions += s
             }
         } catch (e: JSchException) {
@@ -199,6 +233,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
     private fun explain(e: JSchException): String {
         val m = e.message.orEmpty()
         return when {
+            "timeout" in m.lowercase() -> "The server took too long to answer."
             "Auth fail" in m || "Auth cancel" in m -> "The server refused the sign-in. Add this device's public key to authorized_keys there, or set a password."
             "HostKey has been changed" in m || "changed" in m && "host key" in m.lowercase() ->
                 "The server's host key changed. If you expected that, remove the old key in Settings > Remote Hosts > SSH Key."
@@ -250,15 +285,42 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         sessions.clear()
     }
 
-    private class Answers(private val password: String?) : UserInfo, com.jcraft.jsch.UIKeyboardInteractive {
+    /** Answers a server with the saved password, and puts whatever else it says or asks to the person. */
+    private inner class Answers(private val name: String, private val password: String?, private val session: Session) : UserInfo, com.jcraft.jsch.UIKeyboardInteractive {
+        var said: SshMessage? = null
+        private var tried = false
+
+        /** Someone has to read or do something first, which takes longer than a server may. */
+        private fun wait() = runCatching { session.timeout = SshPrompts.ANSWER_MS.toInt() }
+
         override fun getPassphrase(): String? = null
         override fun getPassword(): String? = password
         override fun promptPassword(message: String?) = password != null
         override fun promptPassphrase(message: String?) = false
         override fun promptYesNo(message: String?) = false
-        override fun showMessage(message: String?) {}
-        override fun promptKeyboardInteractive(d: String?, n: String?, i: String?, prompt: Array<String>, echo: BooleanArray): Array<String>? =
-            if (password != null && prompt.size == 1) arrayOf(password) else null
+
+        override fun showMessage(message: String?) {
+            val text = clean(message)
+            if (text.isEmpty()) return
+            wait()
+            said = SshMessage(name, listOfNotNull(said?.text, text).joinToString("\n"))
+            prompts.message.value = said
+        }
+
+        override fun promptKeyboardInteractive(d: String?, n: String?, i: String?, prompt: Array<String>, echo: BooleanArray): Array<String>? {
+            if (prompt.isEmpty()) return emptyArray<String>().also { showMessage(i) }
+            // The saved password goes first, once. A server that asks again wants something else, or refused it.
+            if (password != null && !tried && prompt.size == 1 && !echo[0]) {
+                tried = true
+                return arrayOf(password)
+            }
+            wait()
+            val q = SshQuestion(name, listOf(clean(n), clean(i)).filter { it.isNotEmpty() }.joinToString("\n"), prompt.mapIndexed { k, p -> clean(p) to echo[k] })
+            return prompts.ask(q)?.toTypedArray()
+        }
+
+        /** Keeps line breaks, and nothing else that isn't text. */
+        private fun clean(s: String?) = s.orEmpty().lines().joinToString("\n") { dev.rexile.core.plainText(it) }.trim()
     }
 
     /** Trust on first use, with a person's say-so. */

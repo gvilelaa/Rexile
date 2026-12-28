@@ -80,6 +80,10 @@ class AppStore(context: Context) {
         }
     }
 
+    /** The names under which a host's SSH servers are trusted, jump hosts included. */
+    private fun sshNames(h: Host): List<String> = (h.addresses.filter { it.trim().startsWith("ssh://") } + h.ssh.jumps.filter { it.isNotBlank() }.map { "ssh://" + it.trim().removePrefix("ssh://") })
+        .mapNotNull { runCatching { dev.rexile.net.Address.parseSsh(it.trim()) }.getOrNull() }.map { if (it.port == 22) it.host else "[${it.host}]:${it.port}" }
+
     val fontDir = File(context.filesDir, "fonts").apply { mkdirs() }
 
     fun secret(name: String): String? = sealed.value[name]?.let { runCatching { SecretBox.open(it) }.getOrNull() }
@@ -90,7 +94,11 @@ class AppStore(context: Context) {
     fun updateSettings(f: (Settings) -> Settings) = settings.update(f)
     fun putHost(h: Host) = hosts.update { list -> if (list.any { it.id == h.id }) list.map { if (it.id == h.id) h else it } else list + h }
     fun removeHost(id: String) {
+        val gone = hosts.value.firstOrNull { it.id == id }
         hosts.update { l -> l.filterNot { it.id == id } }
+        // Its trusted SSH keys go too, unless another host leads to the same computer.
+        val kept = hosts.value.flatMap(::sshNames).toSet()
+        gone?.let(::sshNames)?.filter { it !in kept }?.let { names -> if (names.isNotEmpty()) knownHosts.update { it - names.toSet() } }
         setSecret("ssh-password:$id", null)
         setSecret("proxy-password:$id", null)
     }
