@@ -108,11 +108,14 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
 
+/** Not a page of its own, but the setup without the connection. */
+private const val GUIDE = "guide"
+
 private class Found(val title: String, val page: String, val words: String = "")
 
 private val index = listOf(
     Found("Label", "general", "device name client"), Found("Remote Control", "general", "automation cli rex do"), Found("App Icon", "general"),
-    Found("Alert setup", "alerts", "onboarding notifications background"), Found("Notifications", "notifications", "alerts blocked error done sound"), Found("Terminal Notifications", "notifications", "osc 9 777"),
+    Found("Setup Guide", GUIDE, "onboarding welcome tour help start"), Found("Notifications", "notifications", "alerts blocked error done sound"), Found("Terminal Notifications", "notifications", "osc 9 777"),
     Found("Keep Connected", "notifications", "background service notifications"), Found("Activity Notifications", "notifications", "alerts agents"),
     Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Active Pane Edges", "interface", "border highlight color focus tablet"), Found("Autobalance Splits", "interface", "panes even"), Found("Animation Style", "interface", "motion panes"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
     Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Match Rex on Your Computer", "themes", "sync follow mac theme"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
@@ -128,9 +131,8 @@ private val index = listOf(
 fun SettingsScreen(c: Controller, page: String) {
     val s by c.graph.settings.collectAsStateWithLifecycle()
     fun set(f: (Settings) -> Settings) = c.graph.store.updateSettings(f)
-    fun go(p: String) = c.push(Screen.Settings(p))
+    fun go(p: String) { if (p == GUIDE) c.openSetup(SetupStep.Welcome, tour = true) else c.push(Screen.Settings(p)) }
     when (page) {
-        "alerts" -> Welcome(c, s, review = true)
         "general" -> Page("General", { c.back() }) { General(c, s, ::set) }
         "notifications" -> Page("Notifications", { c.back() }) { NotificationsPage(c, s, ::set) }
         "interface" -> Page("Interface", { c.back() }) { Interface(s, ::set) }
@@ -183,6 +185,8 @@ private fun ColumnScope.Home(c: Controller, s: Settings, go: (String) -> Unit) {
     }
     Group {
         SettingRow("Developer", icon = { IconTile(Glyphs.Wrench, 0xFF7F93A6, 0xFF4B5C6D) }, onClick = { go("developer") })
+        RowDivider(58.dp)
+        SettingRow("Setup Guide", icon = { IconTile(Glyphs.Star, 0xFFF2B34C, 0xFFD0782A) }, onClick = { go(GUIDE) })
         RowDivider(58.dp)
         SettingRow("About", icon = { IconTile(Glyphs.Info, 0xFF3FB27F, 0xFF1F7A58) }, value = BuildConfig.VERSION_NAME, onClick = { go("about") })
     }
@@ -242,8 +246,6 @@ private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Se
                     .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, c.context.packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID, Notifier.CONNECTION))
             })
         }
-        RowDivider()
-        SettingRow("Alert setup", onClick = { c.push(Screen.Settings("alerts")) })
     }
 }
 

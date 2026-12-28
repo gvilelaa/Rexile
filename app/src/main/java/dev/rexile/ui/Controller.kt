@@ -55,6 +55,9 @@ sealed interface Screen {
     data class Terminal(val hostId: String, val sessionId: String, val blockId: String) : Screen
     data class Overview(val hostId: String, val sessionId: String) : Screen
     data object Scanner : Screen
+
+    /** The first steps, whose state is in [Controller.setup]. */
+    data object Setup : Screen
     data class HostEditor(val hostId: String?, val address: String = "", val name: String = "") : Screen
     data class Settings(val page: String = "root") : Screen
     data class ThemeEditor(val name: String, val duplicate: Boolean) : Screen
@@ -169,6 +172,42 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     fun home() {
         direction = -1
         while (stack.size > 1) stack.removeAt(stack.lastIndex)
+        setup = null
+    }
+
+    /** The setup, while it's open. Other screens can lie over it, such as the scanner. */
+    var setup by mutableStateOf<Setup?>(null)
+        private set
+
+    /** Opens the setup at [step]. With [tour] it only shows someone around who has a computer already. */
+    fun openSetup(step: SetupStep, tour: Boolean = false): Setup {
+        setup?.let { if (Screen.Setup in stack) return it }
+        return Setup(this, step, tour).also {
+            setup = it
+            push(Screen.Setup)
+        }
+    }
+
+    /** Opens the setup when the app is new, or when Android ended it halfway through. */
+    fun welcome() {
+        val s = graph.settings.value
+        if (s.onboardingComplete) return
+        val hosts = graph.store.hosts.value
+        val step = SetupStep.entries.firstOrNull { it.name == s.setupStep } ?: SetupStep.Welcome
+        openSetup(if (hosts.isEmpty() && step > SetupStep.Connect) SetupStep.Connect else step).hostId = hosts.lastOrNull()?.id
+    }
+
+    /** After a host was edited, or removed when there's no [id]. The setup goes on from there if that's where it was opened. */
+    fun saved(id: String?) {
+        val open = setup?.takeIf { Screen.Setup in stack } ?: return home()
+        while (current !is Screen.Setup) back()
+        if (id != null) open.follow(id) else open.go(SetupStep.Connect)
+    }
+
+    fun closeSetup() {
+        direction = -1
+        stack.removeAll { it is Screen.Setup || it is Screen.Scanner }
+        setup = null
     }
 
     /** Goes back to the terminal that was on screen when the app last ran. */
@@ -583,17 +622,20 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     // ---- Incoming links ----
 
-    fun handle(link: RexLink) {
+    /** Follows a link. One that was [scanned] is from a computer in front of the person, so there's nothing to confirm. */
+    fun handle(link: RexLink, scanned: Boolean = false) {
         when (link) {
             is RexLink.Server -> {
                 pairing = false
                 val known = graph.store.hosts.value.firstOrNull { h -> h.addresses.any { it.trimEnd('/') == link.address.trimEnd('/') } }
-                if (known != null) {
-                    toast("${known.name} is already in your list")
-                    home()
-                } else {
-                    while (current is Screen.Scanner) back()
-                    push(Screen.HostEditor(null, link.address, link.name))
+                while (current is Screen.Scanner) back()
+                val open = setup
+                when {
+                    open != null || known == null -> (open ?: openSetup(SetupStep.Connect)).offer(link.address, link.name, connect = scanned)
+                    else -> {
+                        toast("${known.name} is already in your list")
+                        home()
+                    }
                 }
             }
             is RexLink.RelayPairing -> {

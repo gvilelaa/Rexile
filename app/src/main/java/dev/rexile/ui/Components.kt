@@ -240,12 +240,12 @@ fun IconTap(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Mod
 
 /** A wide button. The main one of a screen is solid ink on paper, and the rest stay quiet. */
 @Composable
-fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, main: Boolean = true, enabled: Boolean = true, danger: Boolean = false, height: Dp = 52.dp) {
+fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, main: Boolean = true, enabled: Boolean = true, danger: Boolean = false, height: Dp = 52.dp, quiet: Color = rx.control) {
     val source = remember { MutableInteractionSource() }
     val back = when {
         danger -> rx.dangerSoft
         main -> rx.content
-        else -> rx.control
+        else -> quiet
     }
     val ink = when {
         danger -> rx.danger
@@ -404,15 +404,15 @@ fun <T> SegmentRow(title: String, options: List<Pair<T, String>>, selected: T, o
 }
 
 @Composable
-fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int = 0, show: (Float) -> String, onChange: (Float) -> Unit) {
-    var live by remember(value) { mutableFloatStateOf(value) }
+fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int = 0, show: (Float) -> String, live: Boolean = false, onChange: (Float) -> Unit) {
+    var at by remember(value) { mutableFloatStateOf(value) }
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
         Row {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(show(live), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = rx.secondary)
+            Text(show(at), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = rx.secondary)
         }
         Slider(
-            live, { live = it }, valueRange = range, steps = steps, onValueChangeFinished = { onChange(live) },
+            at, { v -> at = v; if (live) onChange(v) }, valueRange = range, steps = steps, onValueChangeFinished = { onChange(at) },
             colors = SliderDefaults.colors(thumbColor = rx.accent, activeTrackColor = rx.accent, inactiveTrackColor = rx.pressed, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
         )
     }

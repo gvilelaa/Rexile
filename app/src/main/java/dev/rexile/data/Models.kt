@@ -90,7 +90,12 @@ data class Settings(
     val deviceLabel: String = "",
     val remoteControl: Boolean = false,
     val appIcon: String = "Fern",
+    /** Whether the setup no longer opens by itself, because someone finished or skipped it. */
     val onboardingComplete: Boolean = false,
+    /** Where the setup goes on after Android ended the app halfway. A name from SetupStep. */
+    val setupStep: String = "",
+    /** Whether someone has been through the whole setup, and not only connected. */
+    val setupFinished: Boolean = false,
     val keepConnected: Boolean = false,
     // Notifications
     val notifyActivity: Boolean = true,

@@ -12,7 +12,7 @@ case "$serial" in emulator-*) ;; *) echo "error: $serial isn't an emulator" >&2;
 "$root/gradlew" -p "$root" -q :app:assembleProfiling
 $adb install -r "$root/app/build/outputs/apk/profiling/app-x86_64-profiling.apk" > /dev/null
 $adb shell am start -W -a android.intent.action.VIEW -d "'rex://pair?url=http://10.0.2.2:7399&n=profile'" "$app/dev.rexile.MainActivity" > /dev/null
-if [ -n "${DRIVE:-}" ]; then "$DRIVE" "$serial"; else read -rp "Save the host, then open, scroll and type in a terminal. Press Enter when done. "; fi
+if [ -n "${DRIVE:-}" ]; then "$DRIVE" "$serial"; else read -rp "Connect to the host and finish the setup, then open, scroll and type in a terminal. Press Enter when done. "; fi
 
 # Asks the running app to write down what it has used so far.
 $adb shell am broadcast -a androidx.profileinstaller.action.SAVE_PROFILE "$app/androidx.profileinstaller.ProfileInstallReceiver" > /dev/null

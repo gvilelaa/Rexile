@@ -91,6 +91,7 @@ import dev.rexile.ui.ScannerScreen
 import dev.rexile.ui.Screen
 import dev.rexile.ui.SessionsScreen
 import dev.rexile.ui.SettingsScreen
+import dev.rexile.ui.SetupScreen
 import dev.rexile.ui.TerminalScreen
 import dev.rexile.ui.ThemeEditorScreen
 import kotlinx.coroutines.delay
@@ -113,6 +114,7 @@ class MainActivity : ComponentActivity() {
         val fresh = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN
         val opening = fresh && moving && graph.settings.value.opening
         if (intent?.action == Intent.ACTION_MAIN) graph.lastPlace?.let { (h, s, b) -> controller.restore(Screen.Terminal(h, s, b)) }
+        controller.welcome()
         setContent { Root(controller, opening = opening) }
         if (savedInstanceState == null) handle(intent)
     }
@@ -227,11 +229,13 @@ private fun Root(c: Controller, opening: Boolean) {
 
     RexileTheme(theme, dark, settings.tintWithTheme) {
         SystemBars(c)
-        BackHandler(c.stack.size > 1) { c.back() }
+        // The setup has its own way back, and with a new app there's nothing behind it.
+        BackHandler(c.stack.size > 1 && c.current !is Screen.Setup) { c.back() }
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val wide = maxWidth >= 840.dp
             val top = c.current
-            if (wide && (top is Screen.Sessions || top is Screen.Terminal)) {
+            val hosts by graph.hubs.collectAsStateWithLifecycle()
+            if (wide && hosts.isNotEmpty() && (top is Screen.Sessions || top is Screen.Terminal)) {
                 Row(Modifier.fillMaxSize()) {
                     AnimatedVisibility(settings.sidebar || top !is Screen.Terminal, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
                         Row(Modifier.width(350.dp)) {
@@ -267,6 +271,7 @@ private fun Root(c: Controller, opening: Boolean) {
                         is Screen.Terminal -> TerminalScreen(c, (c.current as? Screen.Terminal) ?: s)
                         is Screen.Overview -> OverviewScreen(c, s)
                         Screen.Scanner -> ScannerScreen(c)
+                        Screen.Setup -> SetupScreen(c, intro = opening)
                         is Screen.HostEditor -> HostEditorScreen(c, s)
                         is Screen.Settings -> SettingsScreen(c, s.page)
                         is Screen.ThemeEditor -> ThemeEditorScreen(c, s)
@@ -287,7 +292,8 @@ private fun Root(c: Controller, opening: Boolean) {
             }
             Dialogs(c)
             var opened by remember { mutableStateOf(!opening) }
-            if (!opened) Opening(dark) { opened = true }
+            // The setup starts with an opening of its own, which stays.
+            if (!opened) if (c.current is Screen.Setup) opened = true else Opening(dark) { opened = true }
         }
     }
 }

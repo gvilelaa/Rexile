@@ -83,7 +83,7 @@ fun Dialogs(c: Controller) {
                         "You can still connect: turn on Tailscale for the server with\nrex server tailscale on\nand scan the code from\nrex server tailscale pair\n\nOr add the machine with its ssh:// address.",
                 )
             },
-            confirmButton = { TextButton({ c.relayNotice = null; c.push(Screen.HostEditor(null, "ssh://", name)) }) { Text("Use SSH") } },
+            confirmButton = { TextButton({ c.relayNotice = null; c.openSetup(SetupStep.Connect).offer("ssh://", name, connect = false) }) { Text("Use SSH") } },
             dismissButton = { TextButton({ c.relayNotice = null }) { Text("Close") } },
         )
     }

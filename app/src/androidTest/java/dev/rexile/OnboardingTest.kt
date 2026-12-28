@@ -9,6 +9,8 @@ import android.view.PixelCopy
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.rexile.data.Settings
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -26,12 +28,13 @@ class OnboardingTest {
 
     private val labels = mutableSetOf<String>()
 
-    private fun match(node: AccessibilityNodeInfo, text: String): AccessibilityNodeInfo? {
-        node.text?.let { labels.add("$it ${node.isVisibleToUser}") }
-        if (node.text?.contains(text) == true && node.isVisibleToUser) return node
+    private fun match(node: AccessibilityNodeInfo, text: String, exact: Boolean): AccessibilityNodeInfo? {
+        val said = node.text ?: node.contentDescription
+        said?.let { labels.add("$it ${node.isVisibleToUser}") }
+        if ((if (exact) said?.toString() == text else said?.contains(text) == true) && node.isVisibleToUser) return node
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            match(child, text)?.let { return it }
+            match(child, text, exact)?.let { return it }
         }
         return null
     }
@@ -43,7 +46,7 @@ class OnboardingTest {
             if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
             val root = automation.rootInActiveWindow
             if (root?.packageName == context.packageName) {
-                match(root, text)?.let { return it }
+                (match(root, text, exact = true) ?: match(root, text, exact = false))?.let { return it }
             }
             SystemClock.sleep(100)
         }
@@ -77,69 +80,136 @@ class OnboardingTest {
         image.recycle()
     }
 
-    /** Run on an empty debug install. Dismiss only the Android permission request we just opened. */
-    @Test fun dismissPermissionAndContinue() {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("testPermission") == "true")
-        assumeTrue(android.os.Build.VERSION.SDK_INT >= 33)
-        val store = context.graph.store
+    private val store = context.graph.store
+    private val server = InstrumentationRegistry.getArguments().getString("rexServer") ?: "http://10.0.2.2:7399"
+
+    /** Runs [test] in an app that looks new, and puts everything back after it. Never on an app with hosts of its own. */
+    private fun fresh(settings: Settings = Settings(defaults = 3), test: () -> Unit) {
+        assumeTrue(store.hosts.value.isEmpty())
         val original = store.settings.value
-        assumeTrue(store.hosts.value.isEmpty() && !original.onboardingComplete && original.notifyActivity)
-        assumeTrue(!context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
-        val activity = launch()
+        store.updateSettings { settings }
         try {
-            click("Get started")
-            click("Keep Connected")
-            click("Allow notifications")
-            SystemClock.sleep(900)
-            val controller = automation.rootInActiveWindow?.packageName?.toString()
-            assertTrue(controller == "com.android.permissioncontroller" || controller == "com.google.android.permissioncontroller")
-            assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
-            find("Open Android settings")
-            click("Continue")
-            find("Scan a QR code")
-            assertTrue(store.settings.value.keepConnected)
-            assertTrue(store.settings.value.onboardingComplete)
+            test()
         } finally {
-            instrumentation.runOnMainSync { activity.finish() }
+            opened?.let { a -> instrumentation.runOnMainSync { a.finish() } }
+            store.hosts.value.forEach { store.removeHost(it.id) }
             store.updateSettings { original }
-            SystemClock.sleep(350)
+            SystemClock.sleep(400)
         }
     }
 
-    @Test fun skipReviewAndReturn() {
-        val store = context.graph.store
-        val original = store.settings.value
-        assumeTrue(store.hosts.value.isEmpty() && !original.onboardingComplete)
-        assumeTrue(!original.keepConnected && original.notifyActivity)
-        var activity = launch()
-        try {
-            capture(activity, "intro")
-            find("Get started")
+    private var opened: android.app.Activity? = null
+
+    private fun open() {
+        opened = launch()
+    }
+
+    private fun reopen() {
+        instrumentation.runOnMainSync { opened?.finish() }
+        SystemClock.sleep(600)
+        open()
+    }
+
+    /** The field with the keyboard. The system's own search for it doesn't see into Compose. */
+    private fun typing(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+        if (node.isEditable && node.isFocused) node else (0 until node.childCount).firstNotNullOfOrNull { i -> node.getChild(i)?.let(::typing) }
+
+    private fun type(text: String) {
+        val until = SystemClock.uptimeMillis() + 4_000
+        var field: AccessibilityNodeInfo? = null
+        while (field == null && SystemClock.uptimeMillis() < until) {
+            SystemClock.sleep(150)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            field = automation.rootInActiveWindow?.let(::typing)
+        }
+        val args = android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
+        assertTrue(checkNotNull(field) { "No field has the keyboard" }.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
+    }
+
+    @Test fun tryItAnswersTheAgent() = fresh {
+        open()
+        capture(opened!!, "welcome")
+        click("Get started")
+        click("Claude Code needs you")
+        click("1, yes")
+        find("Nicely done")
+        click("Play it again")
+        click("Claude Code needs you")
+        click("3, no")
+        find("You have the last word")
+        click("Connect your computer")
+        find("Scan the code")
+    }
+
+    @Test fun laterLeavesAWayBack() = fresh {
+        open()
+        click("Skip the tour")
+        click("Not now")
+        find("No computers yet")
+        assertTrue(store.settings.value.onboardingComplete)
+        assertFalse(store.settings.value.setupFinished)
+        reopen()
+        click("Connect a computer")
+        find("Scan the code")
+        click("Back")
+        find("No computers yet")
+    }
+
+    /** Needs scripts/test-server.sh. */
+    @Test fun connectsAndGoesOnAfterARestart() = fresh {
+        open()
+        click("Skip the tour")
+        click("Address")
+        type("http://10.0.2.2:1")
+        click("Connect")
+        find("What went wrong")
+        click("Change the address")
+        // The failed one doesn't stay behind.
+        assertTrue(store.hosts.value.isEmpty())
+        type(server)
+        click("Connect")
+        find("You're connected")
+        assertEquals(1, store.hosts.value.size)
+        click("Continue")
+        find("Wherever I am")
+        reopen()
+        click("Only while Rexile is open")
+        click("Continue")
+        find("Make it yours")
+        assertFalse(store.settings.value.keepConnected)
+        click("Dark")
+        click("Tokyo Night")
+        SystemClock.sleep(300)
+        assertEquals("TokyoNight", store.settings.value.darkTheme)
+        assertFalse(store.settings.value.followRex)
+        click(if (context.graph.hubs.value.first().state.value.sessions.isEmpty()) "Start a terminal" else "See my sessions")
+        SystemClock.sleep(600)
+        assertTrue(store.settings.value.setupFinished)
+        assertEquals("", store.settings.value.setupStep)
+    }
+
+    /** Needs an app without permission for notifications. Dismisses only the request that it opened. */
+    @Test fun refusedNotificationsKeepNothingRunning() {
+        assumeTrue(android.os.Build.VERSION.SDK_INT >= 33)
+        assumeTrue(!context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
+        fresh(Settings(defaults = 3, onboardingComplete = true, setupFinished = true)) {
+            open()
+            click("Settings")
+            click("Setup Guide")
             click("Get started")
-            capture(activity, "alerts")
-            find("Keep Connected")
-            click("Keep Connected")
-            click("Skip setup")
-            find("Scan a QR code")
-            capture(activity, "connect")
-            assertTrue(store.settings.value.onboardingComplete)
+            click("Continue")
+            click("Wherever I am")
+            click("Continue")
+            SystemClock.sleep(900)
+            val asking = automation.rootInActiveWindow?.packageName?.toString().orEmpty()
+            assumeTrue("Android no longer asks", asking.endsWith("permissioncontroller"))
+            assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+            find("Open Android's settings")
+            click("Continue")
+            find("Make it yours")
             assertFalse(store.settings.value.keepConnected)
-            assertTrue(store.settings.value.notifyActivity)
-            click("Alert setup")
-            click("Keep Connected")
-            click("Activity Notifications")
-            click("Save")
-            find("Scan a QR code")
-            assertTrue(store.settings.value.keepConnected)
-            assertFalse(store.settings.value.notifyActivity)
-            instrumentation.runOnMainSync { activity.finish() }
-            SystemClock.sleep(600)
-            activity = launch()
-            find("Scan a QR code")
-        } finally {
-            instrumentation.runOnMainSync { activity.finish() }
-            store.updateSettings { original }
-            SystemClock.sleep(350)
+            click("Done")
+            find("Setup Guide")
         }
     }
 }

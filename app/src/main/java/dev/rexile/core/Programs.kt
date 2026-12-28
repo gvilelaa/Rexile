@@ -237,6 +237,7 @@ object Programs {
     }
 
     internal val catalog get() = byName.values.distinct()
+    internal fun named(name: String): Program = byName.values.first { it.name == name }
 
     fun find(info: BlockInfo?): Program = info?.program ?: shell
 

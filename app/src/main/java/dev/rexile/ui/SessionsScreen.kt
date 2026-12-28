@@ -36,12 +36,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -172,7 +176,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
 
     Box(modifier.fillMaxSize().background(rx.page).onGloballyPositioned { origin = it.positionInRoot(); tall = it.size.height }) {
         if (hubs.isEmpty()) {
-            Welcome(c, settings)
+            NoHosts(c)
             return@Box
         }
         val now = rememberNow()
@@ -305,6 +309,18 @@ private fun HostHeader(c: Controller, hub: HostHub, st: HostState, modifier: Mod
             }
         }
     }
+}
+
+/** What's left when the setup was put off, or the last host removed. */
+@Composable
+private fun NoHosts(c: Controller) = Box(Modifier.fillMaxSize().safeDrawingPadding()) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 72.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Mascot(132.dp, lively = true)
+        Text("No computers yet", Modifier.padding(top = 22.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Text("Connect one that runs Rex, and its sessions show up here.", Modifier.padding(top = 6.dp).widthIn(max = 320.dp), color = rx.secondary, textAlign = TextAlign.Center)
+        BigButton("Connect a computer", { c.openSetup(SetupStep.Connect) }, Modifier.padding(top = 24.dp))
+    }
+    RoundButton(Glyphs.Settings, "Settings", { c.push(Screen.Settings()) }, Modifier.align(Alignment.BottomStart).padding(16.dp), size = 50.dp, elevation = 6.dp)
 }
 
 @Composable

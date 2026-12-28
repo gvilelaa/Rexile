@@ -87,7 +87,9 @@ class AppStore(context: Context) {
                     darkTheme = Themes.renamed[n.darkTheme] ?: n.darkTheme, lightTheme = Themes.renamed[n.lightTheme] ?: n.lightTheme,
                 )
             }
-            n.copy(defaults = 2)
+            // Whoever was here before the setup asked about more than alerts knows their way around.
+            if (n.defaults < 3 && (n.onboardingComplete || hosts.value.isNotEmpty())) n = n.copy(onboardingComplete = true, setupFinished = true)
+            n.copy(defaults = 3)
         }
     }
 

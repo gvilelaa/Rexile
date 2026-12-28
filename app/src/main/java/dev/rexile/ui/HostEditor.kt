@@ -68,7 +68,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
         store.setSecret("ssh-password:$id", password.takeIf { ssh })
         store.setSecret("proxy-password:$id", proxyPassword.takeIf { ssh && host.ssh.proxy != ProxyKind.None })
         store.putHost(host.copy(name = host.name.trim().ifEmpty { RexLink.nameOf(list.first()) }, addresses = list, forwards = host.forwards.filter { it.localPort in 1..65535 && it.remotePort in 1..65535 }))
-        c.home()
+        c.saved(id)
     }
 
     Page(if (old == null) "New host" else host.name, { c.back() }, actions = { RoundButton(Glyphs.Check, "Save", ::save, size = 44.dp, container = rx.accent, tint = rx.onAccent) }) {
@@ -80,7 +80,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
                 Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary,
             )
             if (list.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) Group(footer = "Skip this if the Tailscale app already connects this phone.") {
-                SettingRow("This address is on a tailnet", "Set up Rexile's built-in Tailscale", onClick = { save(); if (error == null) c.push(Screen.Settings("tailscale")) })
+                SettingRow("This address is on a tailnet", "Set up Rexile's built-in Tailscale", onClick = { save(); if (error == null && c.current !is Screen.Setup) c.push(Screen.Settings("tailscale")) })
             }
             Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HostIcon.entries.forEach { i -> RoundButton(i.vector(), i.name, { host = host.copy(icon = i) }, size = 46.dp, container = if (host.icon == i) rx.content else rx.control, tint = if (host.icon == i) rx.page else rx.content) }
@@ -120,7 +120,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
     }
     if (deleting) AlertDialog(
         { deleting = false }, title = { Text("Remove ${host.name}?") }, text = { Text("Its sessions keep running on the server. Only this phone forgets it.") },
-        confirmButton = { TextButton({ deleting = false; store.removeHost(host.id); c.home() }) { Text("Remove", color = rx.danger) } },
+        confirmButton = { TextButton({ deleting = false; store.removeHost(host.id); c.saved(null) }) { Text("Remove", color = rx.danger) } },
         dismissButton = { TextButton({ deleting = false }) { Text("Keep") } },
     )
 }
