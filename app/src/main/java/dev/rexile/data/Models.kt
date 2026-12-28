@@ -96,6 +96,8 @@ data class Settings(
     val setupStep: String = "",
     /** Whether someone has been through the whole setup, and not only connected. */
     val setupFinished: Boolean = false,
+    /** How many of the tips for a first terminal have been read. */
+    val tipsRead: Int = 0,
     val keepConnected: Boolean = false,
     // Notifications
     val notifyActivity: Boolean = true,

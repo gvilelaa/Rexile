@@ -259,6 +259,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             }
             if (!wide) PaneMap(tab, at.blockId, ink, Modifier.align(Alignment.TopEnd).padding(10.dp))
             ScrollDown(!atEnd && !finding, ink, Modifier.align(Alignment.BottomEnd).padding(14.dp)) { active?.jumpToEnd() }
+            Tips(c, settings, active != null && composer == null && !finding && c.keyHint == null, zoom != null, Modifier.align(Alignment.BottomCenter))
             Hud(zoom?.let { "%.1f pt".format(it) }, Modifier.align(Alignment.Center))
             c.keyHint?.let { (mode, keys) -> KeyHint(mode, keys, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)) { c.leaveMode() } }
         }

@@ -88,7 +88,7 @@ class AppStore(context: Context) {
                 )
             }
             // Whoever was here before the setup asked about more than alerts knows their way around.
-            if (n.defaults < 3 && (n.onboardingComplete || hosts.value.isNotEmpty())) n = n.copy(onboardingComplete = true, setupFinished = true)
+            if (n.defaults < 3 && (n.onboardingComplete || hosts.value.isNotEmpty())) n = n.copy(onboardingComplete = true, setupFinished = true, tipsRead = Int.MAX_VALUE)
             n.copy(defaults = 3)
         }
     }
