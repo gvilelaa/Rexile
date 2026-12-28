@@ -363,7 +363,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     }
 
     fun closeTab(hub: HostHub, s: SessionView, tab: Tab) = attempt {
-        val next = s.tabs.filter { it.id != tab.id }.firstNotNullOfOrNull { it.primary }?.blockId
+        val i = s.tabs.indexOfFirst { it.id == tab.id }
+        // The tab after it takes its place, or the one before at the end of the row.
+        val next = (s.tabs.drop(i + 1) + s.tabs.take(i).reversed()).firstNotNullOfOrNull { it.primary }?.blockId
         if (s.tabs.size > 1 || graph.settings.value.closeLastTab == CloseLastTab.KeepSession) hub.closeTab(s.id, tab.id) else hub.closeSession(s.id)
         tab.panes.forEach { leave(it.blockId, next) }
         offerUndo(hub, "Tab")
