@@ -52,6 +52,72 @@ class LiveServerTest {
     private lateinit var hub: HostHub
     private var made: String? = null
 
+    /** Carries TCP to the server, and can cut every connection at once, as a lost network does. */
+    private class FlakyProxy(private val host: String, private val port: Int) {
+        private val listener = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        private val sockets = java.util.Collections.synchronizedSet(HashSet<java.net.Socket>())
+        @Volatile var up = true
+        val url = "http://127.0.0.1:${listener.localPort}"
+
+        init {
+            kotlin.concurrent.thread(isDaemon = true) {
+                runCatching {
+                    while (true) {
+                        val a = listener.accept()
+                        if (!up) {
+                            a.close()
+                            continue
+                        }
+                        val b = java.net.Socket(host, port)
+                        sockets += a
+                        sockets += b
+                        for ((x, y) in listOf(a to b, b to a)) kotlin.concurrent.thread(isDaemon = true) {
+                            runCatching { x.getInputStream().copyTo(y.getOutputStream(), 4096) }
+                            runCatching { x.close() }
+                            runCatching { y.close() }
+                        }
+                    }
+                }
+            }
+        }
+
+        fun cut() {
+            up = false
+            synchronized(sockets) { sockets.toList() }.forEach { s -> runCatching { s.setSoLinger(true, 0) }; runCatching { s.close() } }
+            sockets.clear()
+        }
+
+        fun close() {
+            cut()
+            listener.close()
+        }
+    }
+
+    @Test fun resumesWithoutLosingOutput() = runBlocking {
+        val u = java.net.URI(server)
+        val proxy = FlakyProxy(u.host, u.port)
+        hub.configure(hub.host.copy(addresses = listOf(proxy.url)))
+        withTimeout(10_000) { hub.state.first { it.link == LinkState.Online && it.route?.contains("127.0.0.1") == true } }
+        val t = open()
+        val before = t.terminal.value
+        t.type("clear; for i in \$(seq 1 400); do echo \"line-\$i ends\"; sleep 0.01; done; echo all-done\n")
+        waitFor(t, "line-60 ends")
+        repeat(2) {
+            proxy.cut()
+            delay(900)
+            proxy.up = true
+            withTimeout(15_000) { t.state.first { it == StreamState.Live } }
+            delay(300)
+        }
+        waitFor(t, "\nall-done")
+        assertTrue("The stream should resume, not start over", t.terminal.value === before)
+        before!!.selectAll()
+        val lines = before.selectionText().lines().map { it.trim() }.filter { it.matches(Regex("line-\\d+ ends")) }
+        assertEquals((1..400).map { "line-$it ends" }, lines)
+        t.close()
+        proxy.close()
+    }
+
     @Before fun connect() = runBlocking {
         val store = AppStore(context)
         hub = HostHub(Host(name = "test", addresses = listOf(server)), Router(store, Tailscale(context), SshPrompts()), { ClientInfo("Rexile", "test", "test") }, scope)
