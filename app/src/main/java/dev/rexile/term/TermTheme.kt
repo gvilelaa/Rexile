@@ -67,7 +67,7 @@ object Themes {
     )
 
     /** The best known ones, which lists show first. */
-    val popular = listOf(
+    val popular = setOf(
         "Claude Dark", "Claude Light", "Catppuccin Mocha", "Catppuccin Macchiato", "Catppuccin Frappe", "Catppuccin Latte", "TokyoNight", "TokyoNight Storm", "TokyoNight Moon", "TokyoNight Day",
         "Gruvbox Dark", "Gruvbox Light", "Gruvbox Material Dark", "Gruvbox Material Light", "Nord", "Nord Light", "Dracula", "Rose Pine", "Rose Pine Moon", "Rose Pine Dawn",
         "iTerm2 Solarized Dark", "iTerm2 Solarized Light", "Everforest Dark Med", "Everforest Light Med", "Atom One Dark", "Atom One Light", "GitHub Dark Default", "GitHub Light Default",
@@ -80,29 +80,36 @@ object Themes {
         "Everforest Dark" to "Everforest Dark Med", "One Light" to "Atom One Light",
     )
 
-    private val lines: Map<String, String> by lazy {
+    private val collection by lazy {
         val file = Themes::class.java.getResourceAsStream("/dev/rexile/term/themes.tsv") ?: return@lazy emptyMap()
-        file.bufferedReader().useLines { l -> l.filter { '\t' in it }.associate { it.substringBefore('\t') to it.substringAfter('\t') } }
-    }
-
-    private fun parse(name: String, line: String): TermTheme {
-        val c = line.split(' ').map { it.toInt(16) or (0xFF shl 24) }
-        return TermTheme(name, c[0], c[1], c[2], c[4], c.subList(6, 22), cursorText = c[3], selectionText = c[5])
+        file.bufferedReader().useLines { lines ->
+            lines.filter { '\t' in it }.associate { line ->
+                val name = line.substringBefore('\t')
+                name to lazy {
+                    val c = line.substringAfter('\t').split(' ').map { it.toInt(16) or (0xFF shl 24) }
+                    TermTheme(name, c[0], c[1], c[2], c[4], c.subList(6, 22), cursorText = c[3], selectionText = c[5])
+                }
+            }
+        }
     }
 
     /** The whole collection, the popular ones first. It takes a moment to read. */
-    val library: List<TermTheme> by lazy { (popular.filter { it in lines } + (lines.keys - popular.toSet())).map { parse(it, lines.getValue(it)) } }
+    val library by lazy { (popular + collection.keys).mapNotNull { collection[it]?.value } }
 
     /** Finds a theme that comes with Rexile, and reads no more than that one. */
-    fun find(name: String): TermTheme? = builtIn.firstOrNull { it.name == name } ?: lines[name]?.let { parse(name, it) }
+    fun find(name: String): TermTheme? = builtIn.firstOrNull { it.name == name } ?: collection[name]?.value
 
     /**
      * Gives colors that a server reported their name and what a server doesn't tell, which is the selection and the
      * text under the cursor. Null when they aren't one of [known].
      */
     fun recognize(t: TermTheme, known: Sequence<TermTheme>): TermTheme? {
-        val alike = known.filter { it.looksLike(t) }.toList()
-        return alike.firstOrNull { it.cursor == t.cursor } ?: alike.firstOrNull()?.let {
+        var first: TermTheme? = null
+        for (theme in known) if (theme.looksLike(t)) {
+            if (theme.cursor == t.cursor) return theme
+            if (first == null) first = theme
+        }
+        return first?.let {
             t.copy(name = "${it.name} · Rex", selection = it.selection, selectionText = it.selectionText, custom = true)
         }
     }
@@ -184,12 +191,14 @@ fun blend(a: Int, b: Int, t: Double): Int {
     return (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
 }
 
+private val linear = DoubleArray(256) { channel ->
+    val x = channel / 255.0
+    if (x <= 0.04045) x / 12.92 else ((x + 0.055) / 1.055).pow(2.4)
+}
+
 /** How well two colors can be told apart, from 1 to 21, as WCAG measures it. */
 fun contrast(a: Int, b: Int): Double {
-    fun light(c: Int): Double {
-        fun ch(s: Int) = (((c shr s) and 255) / 255.0).let { if (it <= 0.04045) it / 12.92 else ((it + 0.055) / 1.055).pow(2.4) }
-        return 0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
-    }
+    fun light(c: Int) = 0.2126 * linear[(c shr 16) and 255] + 0.7152 * linear[(c shr 8) and 255] + 0.0722 * linear[c and 255]
     val x = light(a)
     val y = light(b)
     return (max(x, y) + 0.05) / (min(x, y) + 0.05)

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"os"
@@ -157,7 +158,7 @@ func Start(dir, hostname, controlURL string, shareLogs bool, src InterfaceSource
 		ControlURL: controlURL,
 		Logf:       func(string, ...any) {},
 		UserLogf: func(format string, args ...any) {
-			l.OnLog(strings.TrimSpace(sprintf(format, args...)))
+			l.OnLog(strings.TrimSpace(fmt.Sprintf(format, args...)))
 		},
 	}
 	if err := srv.Start(); err != nil {

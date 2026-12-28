@@ -107,19 +107,13 @@ private enum class Show(val label: String) { All("All"), Waiting("Waiting on you
 /** What one row of the list shows: a tab, summed up by the pane that matters most. */
 @androidx.compose.runtime.Immutable
 class TabRow(val tab: Tab, st: HostState, private val generated: Boolean) {
-    private val infos = tab.panes.map { it to st.blocks[it.blockId] }
-    private val lead = infos.filter { it.second?.status != null }.maxByOrNull { (_, i) ->
-        when (i?.status?.state) {
-            ActivityState.Blocked -> 4
-            ActivityState.Error -> 3
-            ActivityState.Working -> 2
-            else -> 1
-        }
-    } ?: infos.firstOrNull { it.first.blockId == tab.focusedBlock } ?: infos.firstOrNull()
+    internal val infos = tab.panes.map { it to st.blocks[it.blockId] }
+    private val lead = infos.maxByOrNull { it.second?.status?.state?.priority?.coerceAtLeast(1) ?: 0 }
+        ?.takeIf { it.second?.status != null } ?: infos.firstOrNull { it.first.blockId == tab.focusedBlock } ?: infos.firstOrNull()
     val pane = lead?.first
     val info = lead?.second
     val program = Programs.find(info)
-    val others = infos.filter { it.first !== pane }.map { Programs.find(it.second) }
+    val others = infos.mapNotNull { if (it.first !== pane) Programs.find(it.second) else null }
     val status = info?.status
     val unread = infos.any { it.second?.unread == true }
     val state get() = status?.state ?: ActivityState.Idle
@@ -193,7 +187,6 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
         }
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val end = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val waiting = states.any { (_, st) -> st.blocks.values.any { it.status?.state == ActivityState.Blocked || it.unread } }
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = end + 110.dp)) {
             var any = false
             if (settings.activityView) {
@@ -240,7 +233,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
         Fade(top + 10.dp, Modifier.align(Alignment.TopCenter), down = false)
         Fade(end + 96.dp, Modifier.align(Alignment.BottomCenter))
         BottomBar(
-            c, settings, drag, searching, query, show, onlyHost, hubs, waiting,
+            c, settings, drag, searching, query, show, onlyHost, hubs, states,
             onSearch = { searching = it; if (!it) query = "" }, onQuery = { query = it }, onShow = { show = it }, onHost = { onlyHost = it },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
@@ -483,17 +476,16 @@ private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, u
         }
         Menu(menu, { menu = false }) {
             val i = s.tabs.indexOfFirst { it.id == r.tab.id }
-            r.tab.panes.filter { r.tab.panes.size > 1 && it.isTerminal }.forEach { p ->
-                val program = Programs.find(hub.state.value.blocks[p.blockId])
+            if (r.infos.size > 1) r.infos.forEach { (p, info) ->
+                if (!p.isTerminal) return@forEach
+                val program = Programs.find(info)
                 item(program.name.ifEmpty { p.label }, leading = { ProgramTile(program, 20.dp, behind = rx.raised) }) { c.open(hub, s.id, p.blockId) }
             }
             if (r.tab.panes.size > 1) line()
             item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Tab, s.id, r.tab.id, r.tab.label) }
             item("Move up", Glyphs.ArrowUp, enabled = i > 0) { c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs[i - 1].id) } }
             item("Move down", Glyphs.ArrowDown, enabled = i < s.tabs.lastIndex) { c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs.getOrNull(i + 2)?.id) } }
-            hub.state.value.sessions.filter { it.id != s.id }.take(6).forEach { o ->
-                item("Move to ${o.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } }
-            }
+            MoveTargets(c, hub, s, r.tab)
             r.pane?.let { p ->
                 item("Copy tab link", Glyphs.Link) { c.copy(c.tabLink(s.id, p.blockId)) }
                 if (r.unread) item("Mark as read", Glyphs.Check) { r.tab.panes.forEach { hub.markRead(it.blockId) } }
@@ -506,8 +498,16 @@ private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, u
 }
 
 @Composable
+internal fun MenuScope.MoveTargets(c: Controller, hub: HostHub, session: SessionView, tab: Tab) {
+    val sessions by hub.watch { it.sessions }
+    sessions.asSequence().filter { it.id != session.id }.take(6).forEach { target ->
+        item("Move to ${target.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(session.id, tab.id, target.id) } }
+    }
+}
+
+@Composable
 private fun BottomBar(
-    c: Controller, settings: Settings, drag: NewDrag, searching: Boolean, query: String, show: Show, onlyHost: String?, hubs: List<HostHub>, waiting: Boolean,
+    c: Controller, settings: Settings, drag: NewDrag, searching: Boolean, query: String, show: Show, onlyHost: String?, hubs: List<HostHub>, states: List<SessionRows>,
     onSearch: (Boolean) -> Unit, onQuery: (String) -> Unit, onShow: (Show) -> Unit, onHost: (String?) -> Unit, modifier: Modifier,
 ) {
     var filters by rememberSaveable { mutableStateOf(false) }
@@ -545,7 +545,7 @@ private fun BottomBar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // While a tab is being carried, this end takes it for a session of its own.
                 val carrying = drag.at != null
-                val target = hubs.map { it to it.watch { s -> s.link }.value }.filter { it.second == LinkState.Online }.map { it.first }.let { up -> up.singleOrNull { it.host.id == onlyHost } ?: up.firstOrNull() }
+                val target = states.mapNotNull { (hub, st) -> hub.takeIf { st.link == LinkState.Online } }.let { up -> up.singleOrNull { it.host.id == onlyHost } ?: up.firstOrNull() }
                 RoundButton(
                     if (carrying) Glyphs.NewTab else Glyphs.Settings, if (carrying) "New session" else "Settings", { c.push(Screen.Settings()) },
                     Modifier.dropTarget(drag, NewDrag.GEAR) { target?.let { c.newSessionOn = it } }, size = 50.dp, elevation = 6.dp,
@@ -562,13 +562,15 @@ private fun BottomBar(
                 val on = settings.activityView
                 Box {
                     var options by remember { mutableStateOf(false) }
+                    val unread = states.any { it.state.blocks.values.any { block -> block.unread } }
+                    val waiting = unread || states.any { it.state.blocks.values.any { block -> block.status?.state == ActivityState.Blocked } }
                     RoundButton(
                         Glyphs.Eye, if (on) "Show by session. Hold for options" else "Show agent activity. Hold for options", { c.graph.store.updateSettings { it.copy(activityView = !on) } }, size = 50.dp, elevation = 6.dp,
                         container = if (on) rx.accent else rx.raised, tint = if (on) rx.onAccent else rx.content, onLongClick = { options = true }, badge = waiting && !on,
                     )
                     Menu(options, { options = false }) {
                         item("Next waiting agent", Glyphs.Hand) { c.run("client.activity.next") }
-                        item("Mark all as read", Glyphs.Check, enabled = hubs.any { h -> h.state.value.blocks.values.any { it.unread } }) { hubs.forEach { h -> h.state.value.blocks.forEach { (id, b) -> if (b.unread) h.markRead(id) } } }
+                        item("Mark all as read", Glyphs.Check, enabled = unread) { hubs.forEach { it.markAllRead() } }
                     }
                 }
                 Spacer(Modifier.width(10.dp))

@@ -5,8 +5,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.withTimeout
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.buildJsonObject
@@ -246,5 +244,3 @@ class ControlConnection private constructor(
         }
     }
 }
-
-fun jsonOrNull(e: JsonElement?): JsonObject? = if (e == null || e is JsonNull) null else e as? JsonObject

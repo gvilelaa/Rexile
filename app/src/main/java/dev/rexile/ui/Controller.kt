@@ -501,7 +501,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         val p = place() ?: return
         val all = p.hub.state.value.sessions.filter { it.tabs.any { t -> t.primary != null } }
         val s = all.getOrNull(all.indexOfFirst { it.id == p.session.id } + by) ?: return
-        val tab = s.tabs.firstOrNull { it.id == s.activeTab } ?: s.tabs.first()
+        val tab = s.currentTab ?: return
         switchTo(tab.primary!!.blockId, s.id, by)
     }
 
@@ -650,7 +650,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                         for (h in hubs) {
                             val v = h.state.value.views[link.sessionId] ?: continue
                             val block = link.blockId?.takeIf { h.state.value.findBlock(it) != null }
-                                ?: (v.tabs.firstOrNull { it.id == v.activeTab } ?: v.tabs.firstOrNull())?.primary?.blockId ?: continue
+                                ?: v.currentTab?.primary?.blockId ?: continue
                             open(h, v.id, block)
                             return@withTimeoutOrNull true
                         }
@@ -947,7 +947,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         // Only what acts on a pane needs it on screen. A link, a setting or a theme leaves the screen alone.
         if (a.category in placed) {
             val st = hub.state.value
-            val block = p.blockId ?: p.sessionId?.takeIf { it != place()?.session?.id }?.let { id -> st.views[id]?.let { v -> (v.tabs.firstOrNull { it.id == v.activeTab } ?: v.tabs.firstOrNull())?.primary?.blockId } }
+            val block = p.blockId ?: p.sessionId?.takeIf { it != place()?.session?.id }?.let { id -> st.views[id]?.currentTab?.primary?.blockId }
             if (block != null && block != place()?.pane?.blockId) {
                 val found = st.findBlock(block)
                 if (found == null) {

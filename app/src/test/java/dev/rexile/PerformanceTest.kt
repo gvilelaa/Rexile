@@ -1,6 +1,8 @@
 package dev.rexile
 
 import dev.rexile.core.ActivityState
+import dev.rexile.core.BlockEdit
+import dev.rexile.core.HostState
 import dev.rexile.core.BlockInfo
 import dev.rexile.core.ProgramStatus
 import dev.rexile.core.patience
@@ -13,6 +15,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PerformanceTest {
+    @Test fun batchMatchesSequentialEditsWithoutChangingEarlierSnapshots() {
+        val state = HostState(blocks = (0 until 512).associate { "$it" to BlockInfo(title = "p$it", unread = true) })
+        val title: BlockEdit = { it.copy(title = it.title.orEmpty() + "!") }
+        val read: BlockEdit = { it.copy(unread = false, pwd = it.title) }
+        val changes = (1..512).associate { "$it" to listOf(title, read) }
+        val expected = changes.entries.fold(state) { s, (id, edits) ->
+            val next = edits.fold(s.blocks[id] ?: BlockInfo()) { b, f -> f(b) }
+            s.copy(blocks = s.blocks + (id to next))
+        }
+        val actual = state.edited(changes)
+        assertEquals(expected, actual)
+        assertEquals(expected.blocks.keys.toList(), actual.blocks.keys.toList())
+        assertTrue(state.blocks.values.all { it.unread })
+        assertTrue(actual.blocks["0"] === state.blocks["0"])
+        assertTrue(actual === actual.edited(mapOf("1" to listOf(read))))
+        assertTrue(state === state.edited(emptyMap()))
+        assertTrue("512" !in state.edited(changes, existingOnly = true).blocks)
+    }
+
     @Test fun retriesFurtherApartAndNeverWhenRefused() {
         for (background in listOf(true, false)) {
             val waits = (1..20).map { reconnectDelay(it, false, background)!! }
@@ -56,6 +77,16 @@ class PerformanceTest {
         full.input.close()
         stuck.join(2_000)
         assertTrue(!stuck.isAlive)
+    }
+
+    @Test(timeout = 3_000) fun singleBytesArriveImmediatelyAndClosingUnblocksReaders() {
+        val pipe = dev.rexile.net.Pipe(8)
+        pipe.output.write(255)
+        assertEquals(255, pipe.input.read())
+        val read = java.util.concurrent.FutureTask { runCatching { pipe.input.read() }.exceptionOrNull() }
+        kotlin.concurrent.thread { read.run() }
+        pipe.input.close()
+        assertTrue(read.get() is java.io.IOException)
     }
 
     @Test fun reconnectOnlyReportsNewNotableStatus() {

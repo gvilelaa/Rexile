@@ -64,6 +64,8 @@ internal fun patience(rttMs: Long, unansweredBytes: Long, hurry: Boolean): Long 
 
 enum class LinkState { Off, Connecting, Online, Reconnecting, Failed }
 
+internal typealias BlockEdit = (BlockInfo) -> BlockInfo
+
 data class HostState(
     val link: LinkState = LinkState.Off,
     val error: String? = null,
@@ -78,7 +80,22 @@ data class HostState(
     val connectedAt: Long = 0,
     val drops: Int = 0,
 ) {
-    val sessions: List<SessionView> get() = order.mapNotNull(views::get)
+    val sessions: List<SessionView> by lazy { order.mapNotNull(views::get) }
+
+    /** Apply the whole burst to one private copy. Unchanged titles reuse the old map. */
+    internal fun edited(changes: Map<String, Collection<BlockEdit>>, existingOnly: Boolean = false): HostState {
+        var updated: MutableMap<String, BlockInfo>? = null
+        for ((id, edits) in changes) {
+            val old = blocks[id]
+            if (existingOnly && old == null) continue
+            val next = edits.fold(old ?: BlockInfo()) { b, edit -> edit(b) }
+            if (next == old) continue
+            if (updated == null) updated = blocks.toMutableMap()
+            updated[id] = next
+        }
+        return if (updated == null) this else copy(blocks = updated)
+    }
+
     fun findBlock(blockId: String): Triple<SessionView, Tab, Pane>? {
         for (s in views.values) for (t in s.tabs) for (p in t.panes) if (p.blockId == blockId) return Triple(s, t, p)
         return null
@@ -470,8 +487,9 @@ class HostHub(
         }
         val status = boot.obj("server_status")
         val sessions = boot.obj("attach_all")?.arr("sessions")?.objects().orEmpty().mapNotNull { it.str("session_id") }
-        val mine = boot.arr("attached_sessions").objects().mapNotNull { it.obj("view") }.map(::parseSessionView)
-        attachLock.withLock { mine.forEach { attached += it.id } }
+        val mine = boot.arr("attached_sessions").objects().mapNotNull { it.obj("view")?.let(::parseSessionView) }.associateBy { it.id }
+        val sessionIds = sessions.toHashSet()
+        attachLock.withLock { attached += mine.keys }
         boot.arr("data_tickets").objects().forEach { t ->
             val block = t.str("block_id") ?: return@forEach
             if (wanted.containsKey(block)) t.str("ticket")?.let { tickets[block] = it to System.nanoTime() + (t.long("expires_in_ms") ?: 0) * 1_000_000 * 3 / 4 }
@@ -479,11 +497,11 @@ class HostHub(
         mutable.update { s ->
             s.copy(
                 serverHostId = status?.str("host_id"), route = l.route.description, order = sessions,
-                views = s.views.filterKeys { it in sessions } + mine.associateBy { it.id },
+                views = s.views.filterKeys(sessionIds::contains) + mine,
             )
         }
         // Set before the connection is published, because terminals wait for it. It starts below.
-        val layouts = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { loadViews(conn, sessions, mine) }
+        val layouts = launch(start = kotlinx.coroutines.CoroutineStart.LAZY) { loadViews(conn, sessions, mine.keys) }
         viewsRead = layouts
         themeRead = launch {
             try {
@@ -503,7 +521,7 @@ class HostHub(
         }
         fun online() = mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
         // With every session known from before there's something to show already, and the rest catches up.
-        val known = sessions.all { it in views || mine.any { v -> v.id == it } }
+        val known = sessions.all { it in views || it in mine }
         if (known) online()
         hintFlow.tryEmit(Unit)
         val pump = launch { for (e in conn.events) handle(conn, e, this@coroutineScope) }
@@ -532,8 +550,8 @@ class HostHub(
     private fun CoroutineScope.coroutineContextCancelChildren() = coroutineContext[Job]?.children?.forEach { it.cancel() }
 
     /** Reads the layouts that the first request didn't bring. */
-    private suspend fun loadViews(conn: ControlConnection, ids: List<String>, have: List<SessionView>) = coroutineScope {
-        val rest = ids.filter { id -> have.none { it.id == id } }
+    private suspend fun loadViews(conn: ControlConnection, ids: List<String>, have: Set<String>) = coroutineScope {
+        val rest = ids.filterNot(have::contains)
         val views = rest.map { id -> async { readView(conn, id) } }.awaitAll().filterNotNull()
         mutable.update { s ->
             // A layout that an event brought in the meantime may be newer.
@@ -602,27 +620,22 @@ class HostHub(
     }
 
     /** Changes that nobody needs to see at once, such as a title that a program animates. The latest of a kind counts. */
-    private val later = LinkedHashMap<String, LinkedHashMap<String, (BlockInfo) -> BlockInfo>>()
+    private val later = LinkedHashMap<String, LinkedHashMap<String, BlockEdit>>()
     private var flushing = false
 
     /**
      * Changes what's known about a block. Every change redraws the screens that show it, so those that can wait go
      * together a few times a second, and in the background only once someone looks.
      */
-    private fun editBlock(id: String, soon: Boolean = false, kind: String = "", f: (BlockInfo) -> BlockInfo) {
+    private fun editBlock(id: String, soon: Boolean = false, kind: String = "", f: BlockEdit) {
         if (soon) {
             synchronized(later) { later.getOrPut(id) { LinkedHashMap() }[kind] = f }
             if (!background) flushSoon()
             return
         }
-        val first = synchronized(later) { later.remove(id)?.values?.toList() }.orEmpty()
-        mutable.update { state -> state.edit(id) { old -> f(first.fold(old) { b, g -> g(b) }) } }
-    }
-
-    private fun HostState.edit(id: String, f: (BlockInfo) -> BlockInfo): HostState {
-        val old = blocks[id]
-        val next = f(old ?: BlockInfo())
-        return if (next == old) this else copy(blocks = blocks + (id to next))
+        val pending = synchronized(later) { later.remove(id)?.values.orEmpty() }
+        val changes = mapOf(id to (pending + f))
+        mutable.update { it.edited(changes) }
     }
 
     private fun flushSoon() {
@@ -631,9 +644,9 @@ class HostHub(
             delay(200)
             val all = synchronized(later) {
                 flushing = false
-                later.mapValues { it.value.values.toList() }.also { later.clear() }
+                later.mapValues { it.value.values }.also { later.clear() }
             }
-            mutable.update { state -> all.entries.fold(state) { st, (id, edits) -> st.edit(id) { b -> edits.fold(b) { x, g -> g(x) } } } }
+            mutable.update { it.edited(all) }
         }
     }
 
@@ -645,6 +658,14 @@ class HostHub(
         stale = false
         refreshSessions(conn, all = true)
         loadBlocks(conn)
+    }
+
+    fun markAllRead() {
+        val read: BlockEdit = { it.copy(unread = false) }
+        val changes = synchronized(later) {
+            mutable.value.blocks.filterValues { it.unread }.keys.associateWith { later.remove(it)?.values.orEmpty() + read }
+        }
+        mutable.update { it.edited(changes, existingOnly = true) }
     }
 
     fun markRead(blockId: String) {
@@ -730,7 +751,8 @@ class HostHub(
 
     private suspend fun refreshSessions(conn: ControlConnection, all: Boolean = false) {
         val ids = runCatching { conn.call("session.list") }.getOrNull()?.arr("sessions")?.objects()?.mapNotNull { it.str("session_id") } ?: return
-        mutable.update { s -> s.copy(order = ids, views = s.views.filterKeys { it in ids }) }
+        val present = ids.toHashSet()
+        mutable.update { s -> s.copy(order = ids, views = s.views.filterKeys(present::contains)) }
         coroutineScope { for (id in ids) if (all || id !in mutable.value.views) launch { fetchView(conn, id, blocks = !all) } }
     }
 

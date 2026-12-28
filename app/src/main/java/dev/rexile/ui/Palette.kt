@@ -159,14 +159,16 @@ fun CommandPalette(c: Controller, page: PalettePage) {
     val place = remember { c.place() }
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
 
-    fun tabs(filter: (TabRow) -> Boolean = { true }): List<Entry> = hubs.flatMap { h ->
+    fun tabs(activity: Boolean = false): List<Entry> = hubs.flatMap { h ->
         val st = h.state.value
         st.sessions.flatMap { s ->
-            s.tabs.map { TabRow(it, st, settings.generatedTitles) }.filter(filter).mapNotNull { r ->
+            val where = listOfNotNull(s.label, h.host.name.takeIf { hubs.size > 1 }).joinToString(" · ")
+            s.tabs.mapNotNull { tab ->
+                val r = TabRow(tab, st, settings.generatedTitles)
                 val pane = r.pane ?: return@mapNotNull null
-                val where = listOfNotNull(s.label, h.host.name.takeIf { hubs.size > 1 }).joinToString(" · ")
+                if (activity && r.state == ActivityState.Idle) return@mapNotNull null
                 Entry(
-                    r.title, r.detail, "${r.title} ${r.detail} $where", where, r.program, chosen = pane.blockId == place?.pane?.blockId,
+                    r.title, r.detail, "${r.title} ${r.detail} $where", if (activity) activityLabel(r.state) else where, r.program, chosen = !activity && pane.blockId == place?.pane?.blockId,
                     note = r.status?.takeIf { it.state != ActivityState.Idle }?.let { it.message ?: activityLabel(it.state, it.kind) },
                 ) { c.open(h, s.id, pane.blockId) }
             }
@@ -191,13 +193,14 @@ fun CommandPalette(c: Controller, page: PalettePage) {
         }
         PalettePage.Anywhere -> remember(hubs) { tabs() }
         PalettePage.Activity -> remember(hubs) {
-            val rank = listOf(ActivityState.Blocked, ActivityState.Error, ActivityState.Done, ActivityState.Working)
-            rank.flatMap { state -> tabs { it.state == state }.map { Entry(it.title, it.detail, it.search, activityLabel(state), it.program, note = it.note, run = it.run) } }
+            val activityOrder = listOf(ActivityState.Blocked, ActivityState.Error, ActivityState.Done, ActivityState.Working)
+            val groups = tabs(activity = true).groupBy { it.section }
+            activityOrder.flatMap { groups[activityLabel(it)].orEmpty() }
         }
         PalettePage.Sessions -> remember(hubs) {
             hubs.flatMap { h ->
                 h.state.value.sessions.map { s ->
-                    val tab = s.tabs.firstOrNull { it.id == s.activeTab } ?: s.tabs.firstOrNull()
+                    val tab = s.currentTab
                     Entry(s.label.ifEmpty { "Session" }, if (s.tabs.size == 1) "1 tab" else "${s.tabs.size} tabs", "${s.label} ${h.host.name}", h.host.name, icon = Glyphs.Terminal, chosen = s.id == place?.session?.id) {
                         tab?.primary?.let { c.open(h, s.id, it.blockId) }
                     }

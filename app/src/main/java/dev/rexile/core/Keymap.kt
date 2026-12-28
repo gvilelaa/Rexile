@@ -88,6 +88,11 @@ data class Keymap(
     /** Where the server keeps the configuration file, whether or not there is one. */
     val path: String? = null,
 ) {
+    /** Most keystrokes go straight to the terminal. Rule out non-shortcuts in constant time. */
+    internal val shortcuts by lazy {
+        bindings.filter { it.mode == null }.mapTo(HashSet()) { it.keys.first() }
+    }
+
     /**
      * The key to show next to each action's name. One that a person chose comes first, and then one without
      * Command, which few Android keyboards have.
@@ -161,7 +166,7 @@ class KeyEngine(private val available: (Binding) -> Boolean, private val onChang
 
     fun press(k: KeyInput): Outcome {
         val now = KeySpec.of(k)
-        if (idle && map.bindings.none { it.mode == null && it.keys.first() in now }) return Outcome.Pass
+        if (idle && now.none { it in map.shortcuts }) return Outcome.Pass
         val typed = pending + listOf(now)
         val escape = "escape" in now
         for ((name, once) in stack.asReversed().toList()) {
@@ -213,7 +218,7 @@ class KeyEngine(private val available: (Binding) -> Boolean, private val onChang
     }
 
     private fun match(typed: List<List<String>>, mode: String?): Binding? =
-        map.bindings.firstOrNull { it.mode == mode && it.keys.size >= typed.size && fits(it.keys, typed) && (it.action.startsWith("client.mode.") || it.action == Keymap.FORWARD || available(it)) }
+        map.bindings.firstOrNull { it.mode == mode && fits(it.keys, typed) && (it.action.startsWith("client.mode.") || it.action == Keymap.FORWARD || available(it)) }
 
     private fun fits(keys: List<String>, typed: List<List<String>>) = keys.size >= typed.size && typed.indices.all { keys[it] in typed[it] }
 

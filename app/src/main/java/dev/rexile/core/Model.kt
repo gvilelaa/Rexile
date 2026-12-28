@@ -49,7 +49,9 @@ data class SessionView(
     val revision: Long,
     val activeTab: String?,
     val tabs: List<Tab>,
-)
+) {
+    val currentTab get() = tabs.firstOrNull { it.id == activeTab } ?: tabs.firstOrNull()
+}
 
 fun parseSessionView(o: JsonObject): SessionView = SessionView(
     id = o.str("session_id").orEmpty(),
@@ -104,7 +106,7 @@ private fun collectRects(node: JsonObject, out: MutableMap<String, Rect4>) {
     }
 }
 
-enum class ActivityState { Idle, Working, Done, Blocked, Error }
+enum class ActivityState(val priority: Int) { Idle(0), Working(2), Done(1), Blocked(4), Error(3) }
 
 data class ProgramStatus(
     val id: String,
@@ -211,7 +213,7 @@ data class BlockInfo(
     val status: ProgramStatus? = statuses.values.fold<ProgramStatus, ProgramStatus?>(null) { best, next ->
         when {
             next.state == ActivityState.Idle -> best
-            best == null || rank(next.state) > rank(best.state) -> next
+            best == null || next.state.priority > best.state.priority -> next
             next.state == best.state && next.updatedAt > best.updatedAt -> next
             else -> best
         }
@@ -224,14 +226,6 @@ data class BlockInfo(
     val program: Program by lazy(LazyThreadSafetyMode.PUBLICATION) { Programs.match(this) }
 
     val cwd: String? get() = (process?.cwd ?: pwd)?.let { shortenHome(it, home) }
-
-    private fun rank(s: ActivityState) = when (s) {
-        ActivityState.Blocked -> 4
-        ActivityState.Error -> 3
-        ActivityState.Working -> 2
-        ActivityState.Done -> 1
-        ActivityState.Idle -> 0
-    }
 }
 
 private val homePrefix = Regex("^(/home/|/Users/)[^/]+")

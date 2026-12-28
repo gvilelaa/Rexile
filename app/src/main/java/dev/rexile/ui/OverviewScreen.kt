@@ -97,7 +97,7 @@ private fun Overview(c: Controller, at: Screen.Overview, term: TermTheme) {
     var more by remember { mutableStateOf(false) }
     val page = sessions.getOrNull(pager.currentPage)
     // The tab that was on screen, or the session's own choice on the pages to the side.
-    val tab = page?.tabs?.firstOrNull { t -> t.panes.any { it.blockId == currentBlock } } ?: page?.tabs?.firstOrNull { it.id == page.activeTab } ?: page?.tabs?.firstOrNull()
+    val tab = page?.tabs?.firstOrNull { t -> t.panes.any { it.blockId == currentBlock } } ?: page?.currentTab
     val row = tab?.let { TabRow(it, st, true) }
 
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -157,12 +157,15 @@ private fun TabGrid(c: Controller, hub: HostHub, st: HostState, s: SessionView, 
     val scope = rememberCoroutineScope()
     val haptics = LocalView.current
     // The order under the finger, until the server's catches up with it.
-    var order by remember(s.tabs.map { it.id }) { mutableStateOf(s.tabs.map { it.id }) }
+    val ids = remember(s.tabs) { s.tabs.map { it.id } }
+    var order by remember(ids) { mutableStateOf(ids) }
     var held by remember { mutableStateOf<String?>(null) }
     var finger by remember { mutableStateOf(Offset.Zero) }
     var grip by remember { mutableStateOf(Offset.Zero) }
     val latest by rememberUpdatedState(s)
-    val tabs = order.mapNotNull { id -> s.tabs.firstOrNull { it.id == id } }
+    val tabs = remember(s.tabs, order) {
+        if (order == ids) s.tabs else order.mapNotNull(s.tabs.associateBy { it.id }::get)
+    }
     // A tab on its own sits in the middle, not in the first column.
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     if (tabs.isEmpty()) Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -249,7 +252,7 @@ private fun TabCard(c: Controller, hub: HostHub, s: SessionView, r: TabRow, curr
             }
             Menu(menu, { menu = false }) {
                 item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Tab, s.id, r.tab.id, r.tab.label) }
-                hub.state.value.sessions.filter { it.id != s.id }.take(6).forEach { o -> item("Move to ${o.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } } }
+                MoveTargets(c, hub, s, r.tab)
                 line()
                 item("Close tab", Glyphs.Close, danger = true) { c.closeTab(hub, s, r.tab) }
             }

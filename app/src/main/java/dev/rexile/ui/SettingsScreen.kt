@@ -334,13 +334,13 @@ private fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
         }
     }) {
         val all by produceState<List<TermTheme>?>(null, customs) { value = withContext(Dispatchers.Default) { c.graph.themes() } }
-        val words = query.trim().lowercase()
+        val words = remember(query) { query.trim().lowercase().split(' ').filter(String::isNotEmpty) }
         val chosen = if (dark) s.darkTheme else s.lightTheme
         val list = remember(all, dark, words) {
-            all.orEmpty().filter { it.isDark == dark && (words.isEmpty() || words.split(' ').all { w -> w in it.name.lowercase() }) }
+            all.orEmpty().filter { it.isDark == dark && (words.isEmpty() || it.name.lowercase().let { name -> words.all { it in name } }) }
         }
-        val own = list.filter { it.custom }
-        val (known, rest) = list.filter { !it.custom }.partition { t -> t.name in Themes.popular || Themes.builtIn.any { it.name == t.name } }
+        val (own, bundled) = remember(list) { list.partition { it.custom } }
+        val (known, rest) = remember(bundled) { bundled.partition { t -> t.name in Themes.popular || Themes.builtIn.any { it.name == t.name } } }
         LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp)) {
             item {
                 Group(footer = "Uses the theme that Rex has on your Mac or PC, each time Rexile connects. Choosing one below turns this off.") {
@@ -757,9 +757,10 @@ private fun GroupsPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
 @Composable
 private fun HostsPage(c: Controller, go: (String) -> Unit) {
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
+    val states = hubs.map { it.state.collectAsStateWithLifecycle().value }
     if (hubs.isNotEmpty()) Group {
         hubs.forEachIndexed { i, h ->
-            val st by h.state.collectAsStateWithLifecycle()
+            val st = states[i]
             if (i > 0) RowDivider(54.dp)
             SettingRow(
                 h.host.name, if (st.link == LinkState.Online) listOfNotNull(st.route, st.serverVersion?.let { "Rex $it" }).joinToString(" · ") else st.error ?: h.host.addresses.firstOrNull(),
@@ -768,23 +769,23 @@ private fun HostsPage(c: Controller, go: (String) -> Unit) {
         }
     }
     Group { SettingRow("Connect to a host…", chevron = false, onClick = { c.pairing = true }) }
-    hubs.forEach { h -> androidx.compose.runtime.key(h.host.id) { ListedHosts(c, h, hubs) } }
+    val ids = states.mapNotNull { it.serverHostId }.toSet()
+    val mine = hubs.flatMap { it.host.addresses }.map(::plainHost).toSet()
+    hubs.forEachIndexed { i, h -> key(h.host.id) { ListedHosts(c, h, states[i].link, ids, mine) } }
     Group { SettingRow("SSH Key", "The key for ssh:// hosts, and the servers you trust", icon = { Icon(Glyphs.Lock, null, Modifier.size(22.dp), tint = rx.secondary) }, onClick = { go("ssh") }) }
 }
 
+private fun plainHost(a: String) = a.trim().trimEnd('/').substringAfter("://").substringBefore(':').lowercase()
+
 /** The servers that a connected one knows about and this phone doesn't, such as those its init.lua declares. */
 @Composable
-private fun ListedHosts(c: Controller, hub: HostHub, all: List<HostHub>) {
-    val st by hub.state.collectAsStateWithLifecycle()
+private fun ListedHosts(c: Controller, hub: HostHub, link: LinkState, ids: Set<String>, mine: Set<String>) {
     var listed by remember { mutableStateOf<List<HostHub.ListedHost>>(emptyList()) }
-    LaunchedEffect(st.link) { if (st.link == LinkState.Online) listed = runCatching { hub.listedHosts() }.getOrDefault(emptyList()) }
-    fun plain(a: String) = a.trim().trimEnd('/').substringAfter("://").substringBefore(':').lowercase()
-    val mine = all.flatMap { it.host.addresses }.map(::plain).toSet()
-    val ids = all.mapNotNull { it.state.value.serverHostId }.toSet()
+    LaunchedEffect(link) { if (link == LinkState.Online) listed = runCatching { hub.listedHosts() }.getOrDefault(emptyList()) }
     val new = listed.mapNotNull { l ->
         // A socket's path only means something on the computer that has it.
         val usable = l.endpoints.filter { a -> !a.startsWith("unix:") && runCatching { Address.candidates(a) }.isSuccess }
-        if (usable.isEmpty() || l.hostId in ids || usable.any { plain(it) in mine }) null else l.label to usable
+        if (usable.isEmpty() || l.hostId in ids || usable.any { plainHost(it) in mine }) null else l.label to usable
     }
     if (new.isNotEmpty()) Group("Also known to ${hub.host.name}", "Tap one to add it here.") {
         new.forEachIndexed { i, (label, addresses) ->
