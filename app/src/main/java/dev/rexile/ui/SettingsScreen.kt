@@ -105,11 +105,11 @@ private val index = listOf(
     Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Active Pane Edges", "interface", "border highlight color focus tablet"), Found("Autobalance Splits", "interface", "panes even"), Found("Animation Style", "interface", "motion panes"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
     Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
     Found("Improve Text Contrast", "terminal"), Found("Force Theme Palette for Text", "terminal"), Found("Bold Text Uses Bright Colors", "terminal"), Found("Cursor Style", "terminal", "block bar underline"),
-    Found("Blink Speed", "terminal", "cursor"), Found("Cursor Trail", "terminal", "shader effect"), Found("Smooth Scrolling", "terminal"), Found("Pinch", "terminal", "zoom gesture two fingers"), Found("Fit Terminals to This Screen", "terminal", "resize size"),
-    Found("Prefer Generated Titles", "terminal"), Found("Autocorrect", "keyboard"), Found("Incognito Keyboard", "keyboard", "private learning gboard"), Found("Keyboard Shortcuts", "shortcuts", "bindings keys hardware init.lua"), Found("Suggested Keys", "keyboard", "context smart program"), Found("Open Keyboard Manually", "keyboard"), Found("Key Repeat", "keyboard", "hardware bluetooth"),
+    Found("Blink Speed", "terminal", "cursor"), Found("Cursor Shader", "terminal", "trail effect warp comet blaze rainbow"), Found("Smooth Scrolling", "terminal"), Found("Pinch", "terminal", "zoom gesture two fingers"), Found("Fit Terminals to This Screen", "terminal", "resize size"),
+    Found("Prefer Generated Titles", "terminal"), Found("Autocorrect", "keyboard"), Found("Incognito Keyboard", "keyboard", "private learning gboard"), Found("Keyboard Shortcuts", "shortcuts", "bindings keys hardware init.lua"), Found("Suggested Keys", "keyboard", "context smart program"), Found("Open Keyboard Manually", "keyboard"), Found("Key Repeat", "keyboard", "hardware bluetooth"), Found("Repeat Held Letters", "keyboard", "hardware hold accents"),
     Found("Key Bar Layout", "keybar", "keys esc ctrl"), Found("Shortcut Groups", "groups", "function control agents"), Found("Characters", "keyboard", "symbols"), Found("Joystick", "keyboard", "arrows repeat"),
     Found("Haptic Feedback", "keyboard", "vibration"), Found("Remote Hosts", "hosts", "servers"), Found("SSH Key", "ssh", "public private known hosts trust"), Found("Tailscale", "tailscale", "vpn tailnet headscale"),
-    Found("Developer Mode", "developer", "network diagnostics"), Found("About", "about", "version license"),
+    Found("Developer Mode", "developer", "network diagnostics"), Found("Diagnostics", "diagnostics", "debug log connection copy report"), Found("Suggest Recent Screenshots", "developer", "composer attach experimental"), Found("About", "about", "version license"),
 )
 
 @Composable
@@ -131,6 +131,7 @@ fun SettingsScreen(c: Controller, page: String) {
         "ssh" -> Page("SSH Key", { c.back() }) { SshPage(c) }
         "tailscale" -> Page("Tailscale", { c.back() }) { TailscalePage(c, s, ::set) }
         "developer" -> Page("Developer", { c.back() }) { DeveloperPage(c, s, ::set) }
+        "diagnostics" -> Page("Diagnostics", { c.back() }) { DiagnosticsPage(c) }
         "about" -> Page("About", { c.back() }) { AboutPage(c) }
         else -> Page("Settings", { c.back() }) { Home(c, s, ::go) }
     }
@@ -519,6 +520,8 @@ private fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go:
         SliderRow("Delay Until Repeat", s.keyRepeatDelay.toFloat(), 150f..1000f, 16, { "${it.toInt()} ms" }) { v -> set { it.copy(keyRepeatDelay = v.toInt()) } }
         RowDivider()
         SliderRow("Key Repeat Interval", s.keyRepeatInterval.toFloat(), 15f..200f, 36, { "${it.toInt()} ms" }) { v -> set { it.copy(keyRepeatInterval = v.toInt()) } }
+        RowDivider()
+        ToggleRow("Repeat Held Letters", s.repeatLetters, "Off repeats only keys such as arrows and delete") { v -> set { it.copy(repeatLetters = v) } }
     }
 }
 
@@ -779,9 +782,12 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
 
 @Composable
 private fun DeveloperPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
-    val ts by c.graph.tailscale.state.collectAsStateWithLifecycle()
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
-    Group { ToggleRow("Developer Mode", s.developerMode) { v -> set { it.copy(developerMode = v) } } }
+    Group {
+        SettingRow("Diagnostics", "Connections, and a report to copy", onClick = { c.push(Screen.Settings("diagnostics")) })
+        RowDivider()
+        ToggleRow("Developer Mode", s.developerMode) { v -> set { it.copy(developerMode = v) } }
+    }
     if (!s.developerMode) return
     Group("Network diagnostics") {
         ToggleRow("Show Over the Screen", s.networkOverlay) { v -> set { it.copy(networkOverlay = v) } }
@@ -790,6 +796,45 @@ private fun DeveloperPage(c: Controller, s: Settings, set: ((Settings) -> Settin
             RowDivider()
             SettingRow(h.host.name, listOfNotNull(st.link.name, st.route, st.error, "${st.drops} drops", h.clientId).joinToString("\n"))
         }
+    }
+}
+
+@Composable
+private fun DiagnosticsPage(c: Controller) {
+    val hubs by c.graph.hubs.collectAsStateWithLifecycle()
+    val ts by c.graph.tailscale.state.collectAsStateWithLifecycle()
+    val network by c.graph.network.collectAsStateWithLifecycle()
+    val forwards by c.graph.activeForwards.collectAsStateWithLifecycle()
+    Group(footer = "The report has versions, addresses and connection errors. It has no passwords, keys or terminal text.") {
+        SettingRow("Copy debug info", chevron = false, onClick = { c.copy(c.debugInfo()) })
+    }
+    Group("This phone") {
+        SettingRow("Network", value = if (network) "Available" else "None")
+        RowDivider()
+        SettingRow("Built-in Tailscale", value = if (ts.running) ts.backend else "Off")
+        ts.error?.let { Text(it, Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall, color = rx.danger) }
+    }
+    hubs.forEach { h ->
+        val st by h.state.collectAsStateWithLifecycle()
+        val keys by h.keymap.collectAsStateWithLifecycle()
+        Group(h.host.name) {
+            SettingRow("Connection", st.route ?: st.error, value = if (h.host.enabled) st.link.name else "Turned off")
+            RowDivider()
+            SettingRow("Server", value = st.serverVersion?.let { "Rex $it" } ?: "Unknown")
+            RowDivider()
+            SettingRow("Holding", value = "${st.order.size} sessions, ${st.blocks.size} terminals")
+            RowDivider()
+            SettingRow("Dropped", value = "${st.drops} times")
+            keys?.let { k ->
+                RowDivider()
+                SettingRow("Config file", k.path, value = if (k.problems.isEmpty()) null else "${k.problems.size} problems", onClick = { c.push(Screen.Settings("shortcuts")) })
+            }
+            RowDivider()
+            SettingRow("Reconnect", chevron = false, onClick = { h.restart() })
+        }
+    }
+    if (forwards.isNotEmpty()) Group("Port forwards", "Tap one to close it.") {
+        c.graph.forwards().forEachIndexed { i, f -> if (i > 0) RowDivider(); SettingRow("${f.remote} on ${f.host}", "localhost:${f.local} on this phone", chevron = false, onClick = { c.graph.closeForward(f.key) }) }
     }
     if (ts.log.isNotEmpty()) Group("Tailscale log") {
         Text(ts.log.takeLast(60).joinToString("\n"), Modifier.padding(14.dp), fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 14.sp)

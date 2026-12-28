@@ -194,7 +194,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             override fun selectAll() { v?.selectAll() }
             override fun openComposer(text: String) { composer = text }
             override fun send(text: String) { v?.session()?.type(text) }
-            override fun key(k: KeyInput) { v?.session()?.key(k) }
+            override fun key(k: KeyInput, prefix: List<String>) { v?.session()?.key(k, prefix) }
             override fun find() { finding = true }
             override fun findStep(older: Boolean) { if (finding) v?.findStep(older) else finding = true }
             override fun scroll(to: ScrollTo) {
@@ -573,6 +573,7 @@ fun PaneView(
                     override val inSequence get() = c.keyHint != null
                     override fun onPinchIn() = c.push(Screen.Overview(hub.host.id, sessionId))
                     override fun onZoom(fontSize: Float, done: Boolean) = calls.onZoom(fontSize, done)
+                    override val repeats get() = c.repeats
                     override fun onOpenLink(uri: String, shown: String?) = c.openLink(hub, uri, sessionId, blockId, shown)
                     override fun onPasteFiles(uris: List<android.net.Uri>, done: () -> Unit) { c.sendFiles(hub, sessionId, blockId, uris, done) }
                     override fun onDownload(path: String) { c.downloadFile(hub, sessionId, blockId, path) }

@@ -527,6 +527,32 @@ class LiveServerTest {
         t.close()
     }
 
+    /** The server checks the list of actions that it gets, so this finds a schema it can't read. */
+    @Test fun offersEveryActionWithItsArguments() = runBlocking {
+        val run = InstrumentationRegistry.getInstrumentation()
+        lateinit var offer: kotlinx.serialization.json.JsonObject
+        lateinit var names: Set<String>
+        run.runOnMainSync {
+            val c = Controller(context.graph, context, scope)
+            offer = Shortcuts.offer(c.actions)
+            names = c.actions.map { it.name }.toSet()
+        }
+        hub.call("client.keymap") { offer.forEach { (k, v) -> put(k, v) } }
+        val mine = hub.call("client.inspect") { put("client_id", hub.clientId!!) }["actions"].toString()
+        assertTrue(mine.contains("pane.resize") && mine.contains("\"enum\""))
+        val expectedActions = """
+            client.close client.settings client.palette.toggle client.version.copy client.debug.copy client.diagnostics client.agents.setup client.url.open client.sidebar.toggle client.sidebar.activity.toggle
+            client.config.copy_path client.font.increase client.font.decrease client.font.reset client.theme.change client.appearance.switch_mode client.sidebar.filter.focus client.keyboard.show client.keyboard.hide
+            session.new session.select session.next session.previous session.rename session.close session.undo_close session.refresh session.switch client.host.add client.host.remove client.host.forward_port
+            client.host.close_port_forward client.tab.new client.tab.previous client.tab.next client.tab.goto client.tab.move.backward client.tab.move.forward client.tab.rename client.tab.close client.tab.close_others
+            client.tab.move pane.split.left pane.split.right pane.split.up pane.split.down pane.focus_previous pane.focus_next pane.focus.left pane.focus.right pane.focus.up pane.focus.down pane.move.left pane.move.right
+            pane.move.up pane.move.down pane.zoom pane.move_to_new_tab pane.close pane.split pane.split.auto pane.close_others pane.move_to_tab pane.go_to_directory pane.insert_path pane.copy_id pane.rename pane.balance
+            pane.resize pane.float pane.new_floating pane.minimize_floating pane.minimize_all_floating pane.paste pane.copy pane.select_all pane.send_key client.prompt.previous client.prompt.next client.scroll.page_up
+            client.scroll.page_down client.scroll.lines client.scroll.pages client.scroll.top client.scroll.bottom client.composer.open pane.insert_photo pane.insert_file pane.go_to pane.view_activity
+        """.trim().split(Regex("\\s+"))
+        assertEquals(emptyList<String>(), expectedActions.filter { it !in names })
+    }
+
     @Test fun mouseSelectsAndImagesArrive() = runBlocking {
         val t = open()
         // Four by four pixels of blue, as a program on the server would send them.

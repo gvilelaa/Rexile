@@ -380,11 +380,13 @@ class TerminalSession(
 
     // ---- Input ----
 
-    fun key(e: KeyInput) {
+    /** [prefix] holds the keys before this one, when it ends a sequence that a Lua function is bound to. */
+    fun key(e: KeyInput, prefix: List<String> = emptyList()) {
         hub.post("client.key") {
             put("session_id", sessionId)
             put("block_id", blockId)
             put("key", e.toJson())
+            if (prefix.isNotEmpty()) putJsonArray("prefix") { prefix.forEach { add(it) } }
         }
     }
 

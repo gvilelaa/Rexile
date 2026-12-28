@@ -70,7 +70,7 @@ interface TerminalActions {
     fun selectAll()
     fun openComposer(text: String = "")
     fun send(text: String)
-    fun key(k: KeyInput)
+    fun key(k: KeyInput, prefix: List<String> = emptyList())
     fun find()
 
     /** Goes to the next match toward older or newer output. */
@@ -97,6 +97,12 @@ sealed interface PalettePage {
 
     /** Picks a folder for a new tab, or with [insert] a path to type. */
     data class Folder(val insert: Boolean) : PalettePage
+
+    /** Picks a host to remove. */
+    data object RemoveHost : PalettePage
+
+    /** Picks an open port forward to close. */
+    data object Forwards : PalettePage
 }
 
 /** Something to agree to first. */
@@ -129,6 +135,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var terminal: TerminalActions? = null
     var confirm by mutableStateOf<Confirm?>(null)
     var ask by mutableStateOf<TextAsk?>(null)
+
+    /** Which picker to open for the terminal on screen. */
+    var picking by mutableStateOf<Pick?>(null)
 
     /** Closes that can still be undone, oldest first. [count] is how many of the server's belong to one of ours. */
     data class Closed(val hub: HostHub, val at: Long, val count: Int)
@@ -207,7 +216,13 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         }
     }
 
-    fun toast(s: String) = Toast.makeText(context, s, Toast.LENGTH_SHORT).show()
+    private var shown: Toast? = null
+
+    /** Replaces the last one, so that a burst of them doesn't lag behind what it's about. */
+    fun toast(s: String) {
+        shown?.cancel()
+        shown = Toast.makeText(context, s, Toast.LENGTH_SHORT).also { it.show() }
+    }
 
     /** Runs a server action and reports a failure in words. */
     fun attempt(f: suspend () -> Unit) = scope.launch {
@@ -232,7 +247,10 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         return Place(hub, s, tab, pane)
     }
 
-    private fun anyHub(): HostHub? = place()?.hub ?: (current as? Screen.Overview)?.let { graph.hub(it.hostId) }
+    /** The request from another device that's being carried out, if there is one. */
+    private var acting: Pair<HostHub, HubSignal.Perform>? = null
+
+    private fun anyHub(): HostHub? = acting?.first ?: place()?.hub ?: (current as? Screen.Overview)?.let { graph.hub(it.hostId) }
         ?: graph.hubs.value.firstOrNull { it.state.value.link == LinkState.Online }
 
     // ---- Sessions, tabs and panes ----
@@ -394,6 +412,13 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         offerUndo(hub, "Tab")
     }
 
+    /** Asks before it closes a session, which can hold a lot. */
+    fun confirmClose(hub: HostHub, s: SessionView) {
+        val tabs = if (s.tabs.size == 1) "Its tab closes too." else "Its ${s.tabs.size} tabs close too."
+        if (s.tabs.isEmpty()) closeSession(hub, s)
+        else confirm = Confirm("Close ${s.label.ifEmpty { "this session" }}?", "$tabs You can undo it for a minute.", "Close session") { closeSession(hub, s) }
+    }
+
     fun closeSession(hub: HostHub, s: SessionView) = attempt {
         hub.closeSession(s.id)
         s.tabs.flatMap { it.panes }.forEach { leave(it.blockId, null) }
@@ -487,6 +512,39 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         }
     }
 
+    /** Opens a port of the server's on this phone, and offers to look at it. */
+    fun forward(hub: HostHub, port: Int) = attempt {
+        val local = graph.forward(hub, port)
+        val r = snackbar.showSnackbar("localhost:$local leads to $port on ${hub.host.name}", "Open", duration = SnackbarDuration.Long)
+        if (r == SnackbarResult.ActionPerformed) browse(Uri.parse("http://localhost:$local"))
+    }
+
+    /** Runs a command in a tab of its own, in the session on screen or the host's first. */
+    private fun runInTab(hub: HostHub, command: String) = attempt {
+        val session = place()?.takeIf { it.hub === hub }?.session?.id ?: hub.state.value.order.firstOrNull()
+        val (s, b) = if (session == null) hub.newSession("", command = command) else session to hub.newTab(session, command = command)
+        await(hub, b)
+        open(hub, s, b)
+    }
+
+    /** What's needed to look into a problem. It names no secrets. */
+    fun debugInfo(): String = buildString {
+        appendLine("Rexile ${dev.rexile.BuildConfig.VERSION_NAME} (${dev.rexile.BuildConfig.BUILD_TYPE}, API revision ${dev.rexile.core.API_REVISION})")
+        appendLine("${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
+        appendLine("Network: ${if (graph.network.value) "available" else "none"}. Built-in Tailscale: ${graph.tailscale.state.value.backend}")
+        graph.hubs.value.forEach { h ->
+            val st = h.state.value
+            appendLine()
+            appendLine("${h.host.name}: ${st.link}${if (h.host.enabled) "" else ", turned off"}, ${st.drops} drops")
+            st.route?.let { appendLine("  route: $it") }
+            st.serverVersion?.let { appendLine("  server: Rex $it") }
+            h.clientId?.let { appendLine("  client: $it") }
+            st.error?.let { appendLine("  error: $it") }
+            appendLine("  ${st.order.size} sessions, ${st.views.values.sumOf { it.tabs.size }} tabs, ${st.blocks.size} terminals")
+            h.keymap.value?.let { k -> appendLine("  config: ${k.path ?: "none"}, ${k.bindings.size} bindings, ${k.problems.size} problems") }
+        }
+    }.trimEnd()
+
     fun downloadFile(hub: HostHub, sessionId: String, blockId: String, path: String) = attempt {
         val name = path.trimEnd('/').substringAfterLast('/')
         transfer = "Downloading $name" to 0f
@@ -512,7 +570,8 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         if (android.os.Build.VERSION.SDK_INT < 33) toast("Copied")
     }
 
-    fun sessionLink(p: Place) = "rex://session?session=${p.session.id}&block=${p.pane.blockId}"
+    fun sessionLink(p: Place) = tabLink(p.session.id, p.pane.blockId)
+    fun tabLink(sessionId: String, blockId: String) = "rex://session?session=$sessionId&block=$blockId"
 
     // ---- Incoming links ----
 
@@ -565,6 +624,10 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     fun leaveMode() = engine.reset()
 
+    /** Whether the shortcut that a key just ran should run again while the key is held. */
+    var repeats = false
+        private set
+
     fun keymap(): Keymap = (place()?.hub ?: anyHub())?.keymap?.value ?: Shortcuts.keymap
 
     /** Runs the shortcut that a key belongs to. False when it's just a key. */
@@ -574,10 +637,22 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             keyed = m
             engine.map = m
         }
+        repeats = false
         return when (val o = engine.press(k)) {
             KeyEngine.Outcome.Pass -> false
             KeyEngine.Outcome.Taken -> true
-            is KeyEngine.Outcome.Run -> true.also { run(o.binding.action, o.binding.args, "key") }
+            is KeyEngine.Outcome.Run -> true.also {
+                val b = o.binding
+                if (b.action == Keymap.FORWARD) {
+                    // The server runs the Lua function, or passes the key on if the function doesn't take it.
+                    terminal?.key(k, o.prefix)
+                    repeats = o.prefix.isEmpty()
+                } else {
+                    // Held keys only repeat a shortcut of one key. The others would need their first keys again.
+                    repeats = b.keys.size == 1 && (byName[b.action]?.repeats ?: m.actions.any { it.name == b.action && it.repeats })
+                    run(b.action, b.args, "key")
+                }
+            }
         }
     }
 
@@ -589,7 +664,13 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     fun run(name: String, args: JsonObject? = null, origin: String = "palette") {
         val own = byName[name]
         if (own != null) {
-            if (own.enabled()) own.run(args)
+            if (!own.enabled()) return
+            val problem = own.problem(args)
+            if (problem != null) say(problem) else try {
+                own.run(args)
+            } catch (e: Refusal) {
+                say(e.message.orEmpty())
+            }
             return
         }
         attempt {
@@ -612,14 +693,6 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     // ---- Actions ----
 
-    class Action(
-        val name: String, val title: String, val category: String, val keywords: String = "",
-        val enabled: () -> Boolean = { true },
-        /** Hidden from the palette, because it needs arguments or repeats another action. */
-        val hidden: Boolean = false,
-        val run: (JsonObject?) -> Unit,
-    )
-
     private val byName by lazy { actions.associateBy { it.name } }
     fun action(name: String): Action? = byName[name]
 
@@ -631,9 +704,11 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         fun set(f: (Settings) -> Settings) = graph.store.updateSettings(f)
         fun fontBy(d: Float) = set { it.copy(fontSize = (it.fontSize + d).coerceIn(6f, 28f)) }
         fun at(f: (Place) -> Unit): (JsonObject?) -> Unit = { place()?.let(f) }
+        val words = Arg.Type.Text
+        val sides = Side.entries.map { it.name.lowercase() }
         buildList {
-            fun add(name: String, title: String, category: String, keywords: String = "", enabled: () -> Boolean = { true }, hidden: Boolean = false, run: (JsonObject?) -> Unit) =
-                add(Action(name, title, category, keywords, enabled, hidden, run))
+            fun add(name: String, title: String, category: String, keywords: String = "", enabled: () -> Boolean = { true }, hidden: Boolean = false, args: List<Arg> = emptyList(), repeats: Boolean = false, run: (JsonObject?) -> Unit) =
+                add(Action(name, title, category, keywords, enabled, hidden, args, repeats, run = run))
 
             add("client.palette.toggle", "Command Palette…", "App", "search commands", hidden = true) { palette = if (palette == null) PalettePage.Commands else null }
             add("pane.go_to", "Go to Anything…", "Go to", "jump switch find tab pane session agent") { palette = PalettePage.Anywhere }
@@ -648,7 +723,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.tab.overview", "Tab Overview", "Tab", "grid thumbnails", inTerminal, run = at { push(Screen.Overview(it.hub.host.id, it.session.id)) })
             add("client.tab.next", "Show Next Tab", "Tab", "cycle forward", { inTerminal() && manyTabs() }) { stepTab(1) }
             add("client.tab.previous", "Show Previous Tab", "Tab", "cycle back", { inTerminal() && manyTabs() }) { stepTab(-1) }
-            add("client.tab.goto", "Go to Tab", "Tab", "number index", inTerminal, hidden = true) { a ->
+            add("client.tab.goto", "Go to Tab", "Tab", "number index", inTerminal, hidden = true, args = listOf(Arg("index", Arg.Type.Whole, required = true, about = "The tab to show. Tabs count from 1, and -1 means the last tab."))) { a ->
                 val p = place() ?: return@add
                 val i = a?.int("index") ?: return@add
                 showTab(p, p.session.tabs.getOrNull(if (i < 0) p.session.tabs.size + i else i - 1), if (i > p.session.tabs.indexOfFirst { it.id == p.tab.id }) 1 else -1)
@@ -656,7 +731,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.tab.rename", "Rename Tab…", "Tab", "label title", inTerminal, run = at { rename = RenameRequest(it.hub, LabelKind.Tab, it.session.id, it.tab.id, it.tab.label) })
             add("client.tab.move.backward", "Move Tab Backward", "Tab", "reorder left earlier", { inTerminal() && manyTabs() }) { moveTab(-1) }
             add("client.tab.move.forward", "Move Tab Forward", "Tab", "reorder right later", { inTerminal() && manyTabs() }) { moveTab(1) }
-            add("client.tab.move", "Move Tab", "Tab", enabled = inTerminal, hidden = true) { moveTab(if (it?.str("direction") == "backward") -1 else 1) }
+            add("client.tab.move", "Move Tab", "Tab", enabled = inTerminal, hidden = true, args = listOf(Arg("direction", words, required = true, choices = listOf("backward", "forward")))) { moveTab(if (it?.str("direction") == "backward") -1 else 1) }
             add("client.tab.close", "Close Tab", "Tab", "window", inTerminal, run = at { closeTab(it.hub, it.session, it.tab) })
             add("client.tab.close_others", "Close Other Tabs", "Tab", "only keep", { inTerminal() && manyTabs() }, run = at { p ->
                 attempt {
@@ -672,10 +747,13 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("pane.split.left", "Split Pane Left", "Pane", "divide new", inTerminal) { split(Side.Left) }
             add("pane.split.up", "Split Pane Up", "Pane", "divide new above", inTerminal) { split(Side.Up) }
             add("pane.split.auto", "Split Pane Best Fit", "Pane", "automatic divide new", inTerminal) { splitBestFit() }
-            add("pane.split", "Split Pane", "Pane", enabled = inTerminal, hidden = true) { a -> Side.of(a?.str("direction"))?.let(::split) ?: splitBestFit() }
+            add("pane.split", "Split Pane", "Pane", enabled = inTerminal, hidden = true, args = listOf(Arg("direction", words, required = true, choices = sides + "auto"))) { a -> Side.of(a?.str("direction"))?.let(::split) ?: splitBestFit() }
             add("pane.new_floating", "New Floating Pane", "Pane", "overlay popup scratchpad window", inTerminal) { floating() }
             add("pane.float", "Float or Dock Pane", "Pane", "layer detach tile", { inTerminal() && inSplit() }, run = at(::float))
             add("pane.minimize_floating", "Minimize Floating Window", "Pane", "hide stash", { place()?.pane?.floating == true }, run = at { p -> attempt { p.hub.minimize(p.session.id, p.pane.layerId, !p.pane.minimized) } })
+            add("pane.minimize_all_floating", "Minimize All Floating Windows", "Pane", "hide stash", { place()?.tab?.panes?.any { it.floating && !it.minimized } == true }, run = at { p ->
+                attempt { p.tab.panes.filter { it.floating && !it.minimized }.map { it.layerId }.distinct().forEach { p.hub.minimize(p.session.id, it, true) } }
+            })
             add("pane.zoom", "Zoom Pane", "Pane", "maximize fill restore", { inTerminal() && inSplit() }, run = at(::toggleZoom))
             add("pane.balance", "Balance Splits", "Pane", "equalize evenly", { inTerminal() && inSplit() }, run = at(::balance))
             add("pane.focus_next", "Focus Next Pane", "Pane", "forward", inTerminal) { step(1) }
@@ -685,7 +763,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                 add("pane.focus.$id", "Focus Pane ${d.name}", "Pane", "navigate", { inTerminal() && inSplit() }) { focusSide(d) }
                 add("pane.move.$id", "Move Pane ${d.name}", "Pane", "swap rearrange", { inTerminal() && inSplit() }) { swapSide(d) }
             }
-            add("pane.resize", "Resize Pane", "Pane", enabled = { inTerminal() && inSplit() }, hidden = true) { a -> Side.of(a?.str("direction"))?.let { resizeSide(it, a?.get("amount")?.double()?.toFloat() ?: 5f) } }
+            add("pane.resize", "Resize Pane", "Pane", enabled = { inTerminal() && inSplit() }, hidden = true, repeats = true, args = listOf(Arg("direction", words, required = true, choices = sides), Arg("amount", Arg.Type.Number, about = "How far to move the divider, as a percentage of the split it divides. The default is 5."))) { a -> Side.of(a?.str("direction"))?.let { resizeSide(it, a?.get("amount")?.double()?.toFloat() ?: 5f) } }
             add("pane.move_to_new_tab", "Move Pane to New Tab", "Pane", "detach break out", { inTerminal() && inSplit() }, run = at(::breakOut))
             add("pane.move_to_tab", "Move Pane to Tab…", "Pane", "send join", { inTerminal() && manyTabs() }) { palette = PalettePage.MoveToTab }
             add("pane.rename", "Rename Pane…", "Pane", "label title", inTerminal, run = at { rename = RenameRequest(it.hub, LabelKind.Pane, it.session.id, it.pane.blockId, it.pane.label) })
@@ -702,62 +780,94 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             })
 
             add("client.find.open", "Find…", "Terminal", "search text scrollback history", inTerminal) { terminal?.find() }
-            add("client.find.next", "Find Next", "Terminal", enabled = inTerminal, hidden = true) { terminal?.findStep(true) }
-            add("client.find.previous", "Find Previous", "Terminal", enabled = inTerminal, hidden = true) { terminal?.findStep(false) }
-            add("client.composer.open", "Compose Input…", "Terminal", "prompt write attach photo image file upload", inTerminal) { a -> terminal?.openComposer(a?.str("text").orEmpty()) }
+            add("client.find.next", "Find Next", "Terminal", enabled = inTerminal, hidden = true, repeats = true) { terminal?.findStep(true) }
+            add("client.find.previous", "Find Previous", "Terminal", enabled = inTerminal, hidden = true, repeats = true) { terminal?.findStep(false) }
+            add("client.composer.open", "Compose Input…", "Terminal", "prompt write attach photo image file upload", inTerminal, args = listOf(Arg("text", words, about = "What to start the message with."))) { a -> terminal?.openComposer(a?.str("text").orEmpty()) }
+            add("pane.insert_photo", "Insert Photo…", "Terminal", "image picture upload send library", inTerminal) { picking = Pick.Photos }
+            add("pane.insert_file", "Insert File…", "Terminal", "upload send document", inTerminal) { picking = Pick.Files }
             add("pane.go_to_directory", "Go to Directory…", "Terminal", "folder path cd new tab", inTerminal) { palette = PalettePage.Folder(insert = false) }
             add("pane.insert_path", "Insert Path…", "Terminal", "file folder type browse", inTerminal) { palette = PalettePage.Folder(insert = true) }
             add("pane.paste", "Paste", "Terminal", "clipboard insert", inTerminal) { terminal?.paste() }
             add("pane.copy", "Copy", "Terminal", "selection clipboard", { inTerminal() && terminal?.hasSelection == true }) { terminal?.copy() }
             add("pane.select_all", "Select All", "Terminal", "copy scrollback", inTerminal) { terminal?.selectAll() }
-            add("client.prompt.previous", "Jump to Previous Prompt", "Terminal", "scroll command history up", inTerminal) { terminal?.scroll(ScrollTo.Prompts(-1)) }
-            add("client.prompt.next", "Jump to Next Prompt", "Terminal", "scroll command history down", inTerminal) { terminal?.scroll(ScrollTo.Prompts(1)) }
+            add("client.prompt.previous", "Jump to Previous Prompt", "Terminal", "scroll command history up", inTerminal, repeats = true) { terminal?.scroll(ScrollTo.Prompts(-1)) }
+            add("client.prompt.next", "Jump to Next Prompt", "Terminal", "scroll command history down", inTerminal, repeats = true) { terminal?.scroll(ScrollTo.Prompts(1)) }
             add("client.scroll.top", "Scroll to Top", "Terminal", "start oldest", inTerminal) { terminal?.scroll(ScrollTo.Start) }
             add("client.scroll.bottom", "Scroll to Bottom", "Terminal", "end latest newest", inTerminal) { terminal?.scroll(ScrollTo.End) }
-            add("client.scroll.page_up", "Scroll Page Up", "Terminal", enabled = inTerminal, hidden = true) { terminal?.scroll(ScrollTo.Pages(-1f)) }
-            add("client.scroll.page_down", "Scroll Page Down", "Terminal", enabled = inTerminal, hidden = true) { terminal?.scroll(ScrollTo.Pages(1f)) }
-            add("client.scroll.lines", "Scroll by Lines", "Terminal", enabled = inTerminal, hidden = true) { a -> terminal?.scroll(ScrollTo.Lines(a?.int("count") ?: 0)) }
-            add("client.scroll.pages", "Scroll by Pages", "Terminal", enabled = inTerminal, hidden = true) { a -> terminal?.scroll(ScrollTo.Pages(a?.get("count")?.double()?.toFloat() ?: 0f)) }
-            add("pane.send_key", "Send Key", "Terminal", enabled = inTerminal, hidden = true) { a -> a?.str("key")?.let(KeyInput::parse)?.let { terminal?.key(it) } }
-            add("terminal.send", "Send Text", "Terminal", enabled = inTerminal, hidden = true) { a -> terminal?.send(a?.str("text").orEmpty()) }
+            add("client.scroll.page_up", "Scroll Page Up", "Terminal", enabled = inTerminal, hidden = true, repeats = true) { terminal?.scroll(ScrollTo.Pages(-1f)) }
+            add("client.scroll.page_down", "Scroll Page Down", "Terminal", enabled = inTerminal, hidden = true, repeats = true) { terminal?.scroll(ScrollTo.Pages(1f)) }
+            add("client.scroll.lines", "Scroll by Lines", "Terminal", enabled = inTerminal, hidden = true, repeats = true, args = listOf(Arg("count", Arg.Type.Whole, required = true, about = "How many rows to scroll. Negative scrolls back through the scrollback."))) { a -> terminal?.scroll(ScrollTo.Lines(a?.int("count") ?: 0)) }
+            add("client.scroll.pages", "Scroll by Pages", "Terminal", enabled = inTerminal, hidden = true, repeats = true, args = listOf(Arg("count", Arg.Type.Number, required = true, about = "How many pages to scroll, where 0.5 is half a page. Negative scrolls back through the scrollback."))) { a -> terminal?.scroll(ScrollTo.Pages(a?.get("count")?.double()?.toFloat() ?: 0f)) }
+            add("pane.send_key", "Send Key", "Terminal", enabled = inTerminal, hidden = true, repeats = true, args = listOf(Arg("key", words, required = true, about = "The key to send, written the way a key binding is, such as ctrl+u."))) { a ->
+                val key = a?.str("key").orEmpty()
+                terminal?.key(KeyInput.parse(key) ?: throw Refusal("$key isn't a key."))
+            }
+            add("terminal.send", "Send Text", "Terminal", enabled = inTerminal, hidden = true, args = listOf(Arg("text", words, required = true))) { a -> terminal?.send(a?.str("text").orEmpty()) }
             add("$TERMINAL.clear", "Clear Terminal", "Terminal", "scrollback erase", inTerminal, run = at { p -> attempt { p.hub.terminal(p.session.id, p.pane.blockId, "clear") } })
             add("$TERMINAL.reset", "Reset Terminal", "Terminal", "", inTerminal, run = at { p -> attempt { p.hub.terminal(p.session.id, p.pane.blockId, "reset") } })
             add("client.keyboard.show", "Show Keyboard", "Terminal", "type input", inTerminal) { terminal?.showKeyboard() }
             add("client.keyboard.hide", "Hide Keyboard", "Terminal", "dismiss", inTerminal) { terminal?.hideKeyboard() }
 
-            add("session.new", "New Session…", "Session", "create start") { a -> anyHub()?.let { h -> if (a != null) createSession(h, a.str("label").orEmpty(), a.str("command")) else newSessionOn = h } }
+            add("session.new", "New Session…", "Session", "create start", args = listOf(Arg("label", words), Arg("command", words, about = "What to run in it."))) { a -> anyHub()?.let { h -> if (a != null) createSession(h, a.str("label").orEmpty(), a.str("command")) else newSessionOn = h } }
             add("session.next", "Next Session", "Session", "cycle", inTerminal) { stepSession(1) }
             add("session.previous", "Previous Session", "Session", "cycle", inTerminal) { stepSession(-1) }
-            add("session.select", "Go to Session", "Session", hidden = true) { a -> a?.str("session_id")?.let { handle(RexLink.Session(it, a.str("block_id"), null)) } }
+            add(
+                "session.select", "Go to Session", "Session", hidden = true,
+                args = listOf(Arg("session_id", words, required = true), Arg("window_id", words, about = "A window in the session to show."), Arg("block_id", words, about = "A block in the session to show.")),
+            ) { a ->
+                val session = a?.str("session_id") ?: return@add
+                val tab = a.str("window_id")?.let { w -> graph.hubs.value.firstNotNullOfOrNull { h -> h.state.value.views[session]?.tabs?.firstOrNull { it.id == w } } }
+                handle(RexLink.Session(session, a.str("block_id") ?: tab?.primary?.blockId, acting?.first?.host?.id))
+            }
             add("session.rename", "Rename Session…", "Session", "label", inTerminal, run = at { rename = RenameRequest(it.hub, LabelKind.Session, it.session.id, it.session.id, it.session.label) })
-            add("session.copy_link", "Copy Session Link", "Session", "url share", inTerminal, run = at { copy(sessionLink(it)) })
-            add("session.close", "Close Session", "Session", "kill destroy", inTerminal, run = at { closeSession(it.hub, it.session) })
+            add("session.copy_link", "Copy Tab Link", "Session", "url share session", inTerminal, run = at { copy(sessionLink(it)) })
+            add("session.close", "Close Session", "Session", "kill destroy", inTerminal, run = at { if (acting != null) closeSession(it.hub, it.session) else confirmClose(it.hub, it.session) })
             add("session.undo_close", "Undo Close", "Session", "reopen restore", { undoable != null }) { undo() }
             add("session.refresh", "Reconnect", "Session", "reload sync retry") { graph.hubs.value.filter { it.host.enabled }.forEach { it.restart() } }
 
             add("client.sidebar.toggle", "Toggle Sidebar", "View", "hide show sessions list") { set { it.copy(sidebar = !it.sidebar) } }
             add("client.sidebar.activity.toggle", "Toggle Activity", "View", "status working done") { set { it.copy(activityView = !it.activityView) } }
             add("client.sidebar.filter.focus", "Filter Tabs", "View", "search sessions") { home(); filterAsked++ }
-            add("client.font.increase", "Increase Font Size", "View", "bigger zoom") { fontBy(1f) }
-            add("client.font.decrease", "Decrease Font Size", "View", "smaller zoom") { fontBy(-1f) }
+            add("client.font.increase", "Increase Font Size", "View", "bigger zoom", repeats = true) { fontBy(1f) }
+            add("client.font.decrease", "Decrease Font Size", "View", "smaller zoom", repeats = true) { fontBy(-1f) }
             add("client.font.reset", "Reset Font Size", "View", "default") { set { it.copy(fontSize = Settings().fontSize) } }
-            add("client.theme.change", "Change Theme…", "View", "color palette appearance") { a ->
+            add("client.theme.change", "Change Theme…", "View", "color palette appearance", args = listOf(Arg("name", words, about = "Theme name to fuzzy-match. Omit to open the theme picker."))) { a ->
                 val t = a?.str("name")?.let { q -> graph.themes().map { it to fuzzy(q, it.name) }.filter { it.second > 0 }.maxByOrNull { it.second }?.first }
                 if (t != null) set { if (graph.isDark(it)) it.copy(darkTheme = t.name) else it.copy(lightTheme = t.name) } else palette = PalettePage.Themes
             }
-            add("client.appearance.switch_mode", "Switch Light or Dark", "View", "appearance mode") { a ->
+            add("client.appearance.switch_mode", "Switch Light or Dark", "View", "appearance mode", args = listOf(Arg("mode", words, choices = listOf("light", "dark", "toggle")))) { a ->
                 val dark = when (a?.str("mode")) { "dark" -> true; "light" -> false; else -> !graph.isDark() }
                 set { it.copy(colorScheme = if (dark) ColorSchemePref.Dark else ColorSchemePref.Light) }
             }
 
             add("client.host.add", "Connect to a Host…", "Host", "pair qr server add remote") { pairing = true }
-            add("client.host.forward_port", "Forward Port…", "Host", "tunnel localhost") { anyHub()?.let { push(Screen.HostEditor(it.host.id)) } }
+            add("client.host.remove", "Remove Host…", "Host", "delete forget server", { graph.hubs.value.isNotEmpty() }) { palette = PalettePage.RemoveHost }
+            add("client.host.forward_port", "Forward Port…", "Host", "tunnel localhost", { anyHub() != null }) {
+                val hub = anyHub() ?: return@add
+                ask = TextAsk("Forward a port of ${hub.host.name}", "3000", "Forward", number = true) { v ->
+                    val port = v.toIntOrNull()?.takeIf { it in 1..65535 }
+                    if (port == null) say("A port is a number from 1 to 65535.") else forward(hub, port)
+                }
+            }
+            add("client.host.close_port_forward", "Close Port Forward…", "Host", "tunnel localhost stop", { graph.forwards().isNotEmpty() }) { palette = PalettePage.Forwards }
             add("client.settings", "Settings…", "App", "preferences options") { push(Screen.Settings()) }
             add("client.settings.keyboard", "Keyboard Settings…", "App", "key bar") { push(Screen.Settings("keyboard")) }
             add("client.settings.shortcuts", "Keyboard Shortcuts", "App", "keys bindings help cheat sheet") { push(Screen.Settings("shortcuts")) }
-            add("client.version.copy", "Copy Version Info", "App", "about build") { copy("Rexile ${dev.rexile.BuildConfig.VERSION_NAME}, Android ${android.os.Build.VERSION.RELEASE}") }
-            // What "rex open" on the server asks an app to do.
-            add("client.url.open", "Open URL", "App", hidden = true) { a -> anyHub()?.let { h -> a?.str("url")?.let { openLink(h, it) } } }
+            add("client.version.copy", "Copy Version Info", "App", "about build") {
+                val servers = graph.hubs.value.mapNotNull { h -> h.state.value.serverVersion?.let { "Rex $it on ${h.host.name}" } }
+                copy((listOf("Rexile ${dev.rexile.BuildConfig.VERSION_NAME}, Android ${android.os.Build.VERSION.RELEASE}") + servers).joinToString("\n"))
+            }
+            add("client.debug.copy", "Copy Debug Info", "App", "report diagnostics troubleshoot support bug") { copy(debugInfo()) }
+            add("client.diagnostics", "Rex Diagnostics", "App", "logs debug network troubleshoot connection") { push(Screen.Settings("diagnostics")) }
+            add("client.agents.setup", "Install Rex for Agents", "App", "skill hooks claude code codex cursor gemini", { anyHub() != null }) { anyHub()?.let { runInTab(it, "rex skill setup") } }
+            add("client.config.copy_path", "Copy Config File Path", "App", "init.lua lua settings shortcuts location where", { anyHub()?.keymap?.value?.path != null }) { anyHub()?.keymap?.value?.path?.let { copy(it) } }
+            // What "rex open" on the server asks an app to do. The address belongs to the server that asked.
+            add("client.url.open", "Open URL", "App", hidden = true, args = listOf(Arg("url", words, required = true, about = "The URL to open, with its scheme, such as https://example.com."))) { a ->
+                val hub = anyHub() ?: return@add
+                val from = acting?.second
+                a?.str("url")?.let { openLink(hub, it, from?.sessionId ?: place()?.session?.id, from?.blockId ?: place()?.pane?.blockId) }
+            }
+            addAll(SettingActions({ graph.settings.value }, ::set, { dark -> graph.themes().filter { it.isDark == dark }.map { it.name } }, { dev.rexile.term.Fonts.names(graph.store.fontDir) }).all)
         }
     }
 
@@ -779,25 +889,41 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             hub.reply(p.callId, errorCode = "not_supported", message = "Rexile has no action named ${p.action}.")
             return
         }
-        val block = p.blockId
-        if (block != null) {
-            val found = hub.state.value.findBlock(block)
-            if (found == null) {
-                hub.reply(p.callId, errorCode = "not_found", message = "That pane isn't open on this server.")
-                return
-            }
-            open(hub, found.first.id, block)
-        }
-        if (!a.enabled()) {
-            hub.reply(p.callId, errorCode = "refused", message = "${a.title} isn't available on the screen that's showing.")
+        val problem = a.problem(p.args)
+        if (problem != null) {
+            hub.reply(p.callId, errorCode = "refused", message = problem)
             return
         }
-        a.run(p.args)
-        hub.reply(p.callId)
-        toast("${p.requester}: ${a.title.trimEnd('…')}")
+        // Only what acts on a pane needs it on screen. A link, a setting or a theme leaves the screen alone.
+        if (a.category in placed) {
+            val st = hub.state.value
+            val block = p.blockId ?: p.sessionId?.takeIf { it != place()?.session?.id }?.let { id -> st.views[id]?.let { v -> (v.tabs.firstOrNull { it.id == v.activeTab } ?: v.tabs.firstOrNull())?.primary?.blockId } }
+            if (block != null && block != place()?.pane?.blockId) {
+                val found = st.findBlock(block)
+                if (found == null) {
+                    hub.reply(p.callId, errorCode = "refused", message = "That pane isn't open on this server.")
+                    return
+                }
+                open(hub, found.first.id, block)
+            }
+        }
+        acting = hub to p
+        try {
+            if (!a.enabled()) throw Refusal("${a.title.trimEnd('…')} isn't available on the screen that's showing.")
+            a.run(p.args)
+            hub.reply(p.callId)
+            toast("${p.requester}: ${a.title.trimEnd('…')}")
+        } catch (e: Refusal) {
+            hub.reply(p.callId, errorCode = "refused", message = e.message)
+        } finally {
+            acting = null
+        }
     }
 
-    private companion object {
-        const val UNDO_MS = 58_000L
+    companion object {
+        private const val UNDO_MS = 58_000L
+
+        /** Groups of actions that work on the pane, tab or session on screen. */
+        private val placed = setOf("Pane", "Tab", "Terminal")
     }
 }

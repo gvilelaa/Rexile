@@ -97,6 +97,8 @@ class TerminalView(context: Context) : View(context) {
         fun onKey(k: KeyInput): Boolean = false
         /** Whether a key sequence has begun, so that the next letter belongs to it. */
         val inSequence: Boolean get() = false
+        /** Whether the shortcut that [onKey] just ran should run again while its key is held. */
+        val repeats: Boolean get() = false
         fun onPinchIn() {}
         fun onZoom(fontSize: Float, done: Boolean) {}
         /** [shown] is the address that the link's own text names, when that's an address. */
@@ -1527,11 +1529,12 @@ class TerminalView(context: Context) : View(context) {
         invalidate()
     }
 
-    private var repeating: Pair<Int, KeyInput>? = null
+    /** The hardware key that's held, and what it does each time it repeats. */
+    private var repeating: Pair<Int, () -> Unit>? = null
     private val repeater = object : Runnable {
         override fun run() {
-            val (_, k) = repeating ?: return
-            session?.key(k.copy(action = "repeat"))
+            val (_, again) = repeating ?: return
+            again()
             postDelayed(this, settings.keyRepeatInterval.toLong())
         }
     }
@@ -1546,13 +1549,20 @@ class TerminalView(context: Context) : View(context) {
         commitTyping()
         val (c, a, s) = mods.take()
         val sent = k.copy(ctrl = k.ctrl || c, alt = k.alt || a, shift = k.shift || s)
-        if (host?.onKey(sent) == true) return true
-        jumpIfScrolled()
-        session?.key(sent)
         removeCallbacks(repeater)
         repeating = null
-        if (hardware && settings.keyRepeat) {
-            repeating = code to sent
+        val held = sent.copy(action = "repeat")
+        val again: (() -> Unit)?
+        if (host?.onKey(sent) == true) {
+            again = if (host?.repeats == true) ({ host?.onKey(held) }) else null
+        } else {
+            jumpIfScrolled()
+            session?.key(sent)
+            val letter = !sent.ctrl && !sent.alt && !sent.meta && sent.text.singleOrNull()?.isLetter() == true
+            again = if (letter && !settings.repeatLetters) null else ({ session?.key(held) })
+        }
+        if (hardware && settings.keyRepeat && again != null) {
+            repeating = code to again
             postDelayed(repeater, settings.keyRepeatDelay.toLong())
         }
         return true

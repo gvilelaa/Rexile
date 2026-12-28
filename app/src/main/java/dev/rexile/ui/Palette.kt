@@ -94,7 +94,7 @@ fun fuzzy(query: String, text: String): Int {
 }
 
 /** An icon for each kind of command, and for the ones people look for most. */
-private fun iconFor(a: Controller.Action): ImageVector = when (a.name) {
+private fun iconFor(a: Action): ImageVector = when (a.name) {
     "client.tab.new", "pane.move_to_new_tab" -> Glyphs.NewTab
     "pane.split.right", "pane.split.left" -> Glyphs.SplitRight
     "pane.split.down", "pane.split.up" -> Glyphs.SplitDown
@@ -122,7 +122,13 @@ private fun iconFor(a: Controller.Action): ImageVector = when (a.name) {
     "client.navigate.back" -> Glyphs.ArrowLeft
     "client.navigate.forward" -> Glyphs.ArrowRight
     "client.host.add" -> Glyphs.Scan
-    "client.host.forward_port" -> Glyphs.Network
+    "client.host.forward_port", "client.host.close_port_forward" -> Glyphs.Network
+    "client.host.remove" -> Glyphs.Trash
+    "pane.insert_photo" -> Glyphs.Image
+    "pane.insert_file" -> Glyphs.Clip
+    "client.agents.setup" -> Glyphs.Zap
+    "client.diagnostics", "client.debug.copy" -> Glyphs.Wrench
+    "client.config.copy_path" -> Glyphs.File
     else -> when {
         "rename" in a.name -> Glyphs.Pencil
         "close" in a.name -> Glyphs.Close
@@ -131,7 +137,7 @@ private fun iconFor(a: Controller.Action): ImageVector = when (a.name) {
         "scroll" in a.name || "prompt" in a.name -> Glyphs.UpDown
         "focus" in a.name || "move" in a.name -> Glyphs.Swap
         a.category == "Session" -> Glyphs.Terminal
-        a.category == "App" -> Glyphs.Settings
+        a.category == "App" || a.category == "Settings" -> Glyphs.Settings
         a.category == "Go to" -> Glyphs.ArrowRight
         else -> Glyphs.Command
     }
@@ -170,14 +176,16 @@ fun CommandPalette(c: Controller, page: PalettePage) {
     val entries: List<Entry> = when (page) {
         PalettePage.Commands -> remember(settings.recentActions, hubs) {
             val map = c.keymap()
-            fun of(a: Controller.Action, section: String) = Entry(a.title, search = "${a.title} ${a.category} ${a.keywords}", section = section, icon = iconFor(a), keys = map.keyFor[a.name]) {
+            fun of(a: Action, section: String) = Entry(a.title, a.now?.invoke().orEmpty(), "${a.title} ${a.category} ${a.keywords}", section, icon = iconFor(a), keys = map.keyFor[a.name]) {
                 c.graph.store.updateSettings { it.copy(recentActions = (listOf(a.name) + (it.recentActions - a.name)).take(6)) }
-                a.run(null)
+                c.run(a.name)
             }
             val usable = c.actions.filter { !it.hidden && it.enabled() }
             val recent = settings.recentActions.mapNotNull { n -> usable.firstOrNull { it.name == n } }
-            val config = map.actions.filter { it.fromConfig || it.title != null && !it.name.startsWith("com.superlogical.terminal.") }.map { a ->
-                Entry(a.title ?: a.name, search = "${a.title} ${a.name} ${a.keywords}", section = a.category ?: "Actions", icon = Glyphs.Zap, keys = map.keyFor[a.name]) { c.run(a.name) }
+            // What a block offers only works on a block of its kind, and this app has its own names for the terminal's.
+            val kind = place?.pane?.creator?.takeIf { it != dev.rexile.core.TERMINAL }
+            val config = map.actions.filter { a -> a.required.isEmpty() && (a.fromConfig || a.title != null && kind != null && a.name.startsWith("$kind.")) }.map { a ->
+                Entry(a.title ?: a.name, search = "${a.title} ${a.name} ${a.keywords} ${a.description.orEmpty()}", note = a.description, section = a.category ?: "Actions", icon = Glyphs.Zap, keys = map.keyFor[a.name]) { c.run(a.name) }
             }
             recent.map { of(it, "Recent") } + config + (usable - recent.toSet()).map { of(it, it.category) } + tabs()
         }
@@ -213,6 +221,18 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                 Entry(r.title, r.detail, section = "Beside the panes of", program = r.program) { c.attempt { p.hub.moveBlock(p.session.id, p.pane.blockId, anchor.blockId, Side.Right) } }
             }
         }
+        PalettePage.RemoveHost -> remember(hubs) {
+            hubs.map { h ->
+                Entry(h.host.name, search = "${h.host.name} ${h.host.addresses.joinToString(" ")}", section = "Remove a host", note = h.host.addresses.firstOrNull(), icon = h.host.icon.vector()) {
+                    c.confirm = Confirm("Remove ${h.host.name}?", "Its sessions keep running on the server. Only this phone forgets it.", "Remove") { c.graph.store.removeHost(h.host.id) }
+                }
+            }
+        }
+        PalettePage.Forwards -> remember {
+            val all = c.graph.forwards()
+            val each = all.map { f -> Entry("${f.remote}", "on ${f.host}", "${f.remote} ${f.host} ${f.local}", "Close a port forward", icon = Glyphs.Network, note = "localhost:${f.local} on this phone") { c.graph.closeForward(f.key) } }
+            if (all.size > 1) each + Entry("Close all of them", section = "", icon = Glyphs.Close) { all.forEach { c.graph.closeForward(it.key) } } else each
+        }
         is PalettePage.Folder -> folderEntries(c, place, page, query) { field = TextFieldValue(it, TextRange(it.length)); index = 0 }
     }
     val filter = if (page is PalettePage.Folder) query.substringAfterLast('/') else query
@@ -245,6 +265,8 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                                 PalettePage.Commands -> Glyphs.Command
                                 PalettePage.Themes -> Glyphs.Palette
                                 PalettePage.Activity -> Glyphs.Activity
+                                PalettePage.Forwards -> Glyphs.Network
+                                PalettePage.RemoveHost -> Glyphs.Trash
                                 is PalettePage.Folder -> Glyphs.Folder
                                 else -> Glyphs.Search
                             }, null, Modifier.size(19.dp), tint = rx.secondary,
@@ -271,6 +293,8 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                                         PalettePage.Sessions -> "Go to a session"
                                         PalettePage.Themes -> "Try a theme"
                                         PalettePage.MoveToTab -> "Move this pane beside…"
+                                        PalettePage.RemoveHost -> "Remove a host"
+                                        PalettePage.Forwards -> "Close a port forward"
                                         is PalettePage.Folder -> if (page.insert) "Insert a path" else "Open a folder in a new tab"
                                     },
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis,

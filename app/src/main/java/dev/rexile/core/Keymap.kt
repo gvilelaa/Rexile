@@ -69,7 +69,14 @@ data class Binding(val keys: List<String>, val action: String, val args: JsonObj
 data class KeyMode(val name: String, val exclusive: Boolean, val blocked: Set<List<String>>)
 
 /** An action that the server offers, from its config file or one of its blocks. */
-data class ServerAction(val name: String, val title: String?, val category: String?, val keywords: String, val fromConfig: Boolean)
+data class ServerAction(
+    val name: String, val title: String?, val category: String?, val keywords: String, val fromConfig: Boolean,
+    val description: String? = null,
+    /** Whether holding its key runs it again. */
+    val repeats: Boolean = false,
+    /** The names of the arguments it can't run without. */
+    val required: List<String> = emptyList(),
+)
 
 data class Keymap(
     /** In the order to try them. */
@@ -78,6 +85,8 @@ data class Keymap(
     val actions: List<ServerAction> = emptyList(),
     val problems: List<String> = emptyList(),
     val hash: String = "",
+    /** Where the server keeps the configuration file, whether or not there is one. */
+    val path: String? = null,
 ) {
     /**
      * The key to show next to each action's name. One that a person chose comes first, and then one without
@@ -90,6 +99,9 @@ data class Keymap(
     }
 
     companion object {
+        /** The action that a key bound to a Lua function has. The server runs the function when it gets the key. */
+        const val FORWARD = "client.key.forward"
+
         fun parse(o: JsonObject): Keymap = Keymap(
             bindings = o.arr("bindings").objects().mapNotNull { b ->
                 Binding(keys(b.arr("keys")) ?: return@mapNotNull null, b.str("action") ?: return@mapNotNull null, b.obj("args"), b.str("mode"), b.str("source"))
@@ -98,10 +110,14 @@ data class Keymap(
                 KeyMode(m.str("name") ?: return@mapNotNull null, m.bool("exclusive"), m.arr("blocked").filterIsInstance<JsonArray>().mapNotNull(::keys).toSet())
             }.associateBy { it.name },
             actions = o.arr("actions").objects().mapNotNull { a ->
-                ServerAction(a.str("name") ?: return@mapNotNull null, a.str("title"), a.str("category"), a.str("keywords").orEmpty(), a.str("kind") == "lua")
+                ServerAction(
+                    a.str("name") ?: return@mapNotNull null, a.str("title"), a.str("category"), a.str("keywords").orEmpty(), a.str("kind") == "lua",
+                    a.str("description"), a.bool("repeats"), a.obj("args")?.arr("required").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull },
+                )
             },
             problems = o.arr("diagnostics").objects().map { d -> listOfNotNull(d.str("source"), d.str("message")).joinToString(": ") },
             hash = o.obj("config")?.str("hash").orEmpty(),
+            path = o.obj("config")?.str("path"),
         )
 
         private fun keys(a: JsonArray): List<String>? =
@@ -120,7 +136,10 @@ class KeyEngine(private val available: (Binding) -> Boolean, private val onChang
 
         /** Part of a shortcut, or blocked. Nothing more happens. */
         data object Taken : Outcome
-        data class Run(val binding: Binding) : Outcome
+        data class Run(val binding: Binding) : Outcome {
+            /** The keys before the last one, which a Lua function bound to a sequence needs to be found by. */
+            val prefix: List<String> get() = binding.keys.dropLast(1)
+        }
     }
 
     var map: Keymap = Keymap(emptyList())
@@ -194,7 +213,7 @@ class KeyEngine(private val available: (Binding) -> Boolean, private val onChang
     }
 
     private fun match(typed: List<List<String>>, mode: String?): Binding? =
-        map.bindings.firstOrNull { it.mode == mode && it.keys.size >= typed.size && fits(it.keys, typed) && (it.action.startsWith("client.mode.") || available(it)) }
+        map.bindings.firstOrNull { it.mode == mode && it.keys.size >= typed.size && fits(it.keys, typed) && (it.action.startsWith("client.mode.") || it.action == Keymap.FORWARD || available(it)) }
 
     private fun fits(keys: List<String>, typed: List<List<String>>) = keys.size >= typed.size && typed.indices.all { keys[it] in typed[it] }
 

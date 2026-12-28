@@ -83,6 +83,9 @@ class Graph(private val app: Application) {
     @Volatile var offer: kotlinx.serialization.json.JsonObject? = null
 
     val foreground = MutableStateFlow(false)
+
+    /** Whether the phone has any network at all, so that an outage isn't blamed on a server. */
+    val network = MutableStateFlow(true)
     private var stopper: Job? = null
     private val watchers = HashMap<String, Job>()
 
@@ -119,10 +122,17 @@ class Graph(private val app: Application) {
             // A tailnet that just came up can make waiting hosts reachable.
             tailscale.state.map { it.connected }.distinctUntilChanged().collect { if (it) nudge() }
         }
-        app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
+        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+        network.value = connectivity.activeNetwork != null
+        connectivity.registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
+                    this@Graph.network.value = true
                     scope.launch { nudge() }
+                }
+
+                override fun onLost(network: Network) {
+                    this@Graph.network.value = false
                 }
             },
         )
@@ -333,11 +343,36 @@ class Graph(private val app: Application) {
 
     private fun syncForwards() {
         val want = hubList.value.flatMap { h -> h.host.forwards.filter { it.enabled && h.host.enabled }.map { Triple("${h.host.id}/${it.id}/${it.localPort}/${it.remoteHost}/${it.remotePort}", h, it) } }
-        forwards.keys.filter { k -> !k.startsWith("auto/") && want.none { it.first == k } }.forEach { forwards.remove(it)?.close() }
+        // Ports opened by hand or by a link go when their host does.
+        forwards.keys.filter { k -> if (k.startsWith("auto/")) hubList.value.none { k.startsWith("auto/${it.host.id}/") } else want.none { it.first == k } }.forEach { forwards.remove(it)?.close() }
         for ((key, hub, f) in want) if (key !in forwards) {
             runCatching { PortForwarder(hub, f.remoteHost, f.remotePort, f.localPort, scope) }.getOrNull()?.let { forwards[key] = it }
         }
         activeForwards.value = forwards.mapValues { it.value.localPort }
+    }
+
+    /** An open port on this phone, and where on a server it leads. */
+    data class Forward(val key: String, val host: String, val remote: Int, val local: Int)
+
+    fun forwards(): List<Forward> = forwards.map { (key, f) -> Forward(key, f.hostName, f.remotePort, f.localPort) }.sortedWith(compareBy({ it.host }, { it.remote }))
+
+    /** Opens a port until the app ends. Returns the one on this phone. */
+    fun forward(hub: HostHub, port: Int): Int {
+        val f = forwards.getOrPut("auto/${hub.host.id}/$port") { PortForwarder(hub, "127.0.0.1", port, if (port > 1024) port else 0, scope) }
+        activeForwards.value = forwards.mapValues { it.value.localPort }
+        return f.localPort
+    }
+
+    /** Closes a port. One that's saved with its host is turned off there, so that it stays closed. */
+    fun closeForward(key: String) {
+        if (key.startsWith("auto/")) {
+            forwards.remove(key)?.close()
+            activeForwards.value = forwards.mapValues { it.value.localPort }
+            return
+        }
+        val (hostId, id) = key.split('/')
+        val host = store.hosts.value.firstOrNull { it.id == hostId } ?: return
+        store.putHost(host.copy(forwards = host.forwards.map { if (it.id == id) it.copy(enabled = false) else it }))
     }
 
     /** Rewrites a link to the server's localhost so that it opens on this phone. */
@@ -346,9 +381,7 @@ class Graph(private val app: Application) {
         val host = u.host?.trim('[', ']') ?: return link
         if (u.scheme !in setOf("http", "https") || host !in setOf("localhost", "127.0.0.1", "0.0.0.0", "::1")) return link
         val port = if (u.port > 0) u.port else if (u.scheme == "https") 443 else 80
-        val f = forwards.getOrPut("auto/${hub.host.id}/$port") { PortForwarder(hub, "127.0.0.1", port, if (port > 1024) port else 0, scope) }
-        activeForwards.value = forwards.mapValues { it.value.localPort }
-        return "${u.scheme}://localhost:${f.localPort}${u.rawPath.orEmpty()}${u.rawQuery?.let { "?$it" }.orEmpty()}${u.rawFragment?.let { "#$it" }.orEmpty()}"
+        return "${u.scheme}://localhost:${forward(hub, port)}${u.rawPath.orEmpty()}${u.rawQuery?.let { "?$it" }.orEmpty()}${u.rawFragment?.let { "#$it" }.orEmpty()}"
     }
 
     fun needsTailscale(address: String): Boolean =

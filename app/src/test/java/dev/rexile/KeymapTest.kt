@@ -83,4 +83,23 @@ class KeymapTest {
         val twice = Shortcuts.keymap.bindings.groupBy { it.keys }.filterValues { it.size > 1 }
         assertTrue("Bound twice: ${twice.keys}", twice.isEmpty())
     }
+
+    @Test fun sendsKeysToLuaFunctions() {
+        val m = Keymap.parse(
+            json(
+                """{"bindings":[{"keys":["ctrl+shift+n"],"action":"client.key.forward"},{"keys":["ctrl+shift+n"],"action":"session.new"},{"keys":["ctrl+x","ctrl+s"],"action":"client.key.forward"}],
+                "diagnostics":[],"actions":[{"name":"dev","kind":"lua","title":"Dev","description":"Opens it","repeats":true,"args":{"type":"object","required":["file"]}}],"config":{"path":"/home/me/init.lua","hash":""}}""",
+            ),
+        )
+        assertEquals("/home/me/init.lua", m.path)
+        assertEquals(listOf("file"), m.actions.single().required)
+        assertTrue(m.actions.single().repeats)
+        // Nothing here offers the action. The server does what it stands for.
+        val e = KeyEngine({ false }).apply { map = m }
+        val one = e.press(KeyInput.parse("ctrl+shift+n")!!) as KeyEngine.Outcome.Run
+        assertEquals(Keymap.FORWARD, one.binding.action)
+        assertEquals(emptyList<String>(), one.prefix)
+        assertEquals(KeyEngine.Outcome.Taken, e.press(KeyInput.parse("ctrl+x")!!))
+        assertEquals(listOf("ctrl+x"), (e.press(KeyInput.parse("ctrl+s")!!) as KeyEngine.Outcome.Run).prefix)
+    }
 }

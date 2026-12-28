@@ -114,6 +114,7 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
     private val server: ServerSocket = runCatching { ServerSocket(preferredLocal, 16, InetAddress.getByName("127.0.0.1")) }
         .getOrElse { ServerSocket(0, 16, InetAddress.getByName("127.0.0.1")) }
     val localPort: Int get() = server.localPort
+    val hostName: String get() = hub.host.name
     private var tunnel: Pair<String, String>? = null
     private val lock = kotlinx.coroutines.sync.Mutex()
 

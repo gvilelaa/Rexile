@@ -135,6 +135,7 @@ data class Settings(
     val keyRepeat: Boolean = true,
     val keyRepeatDelay: Int = 400,
     val keyRepeatInterval: Int = 40,
+    val repeatLetters: Boolean = true,
     val barKeys: List<String> = defaultBarKeys,
     /** Which round of new defaults someone's saved settings have been through. */
     val defaults: Int = 0,

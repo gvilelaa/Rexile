@@ -95,6 +95,8 @@ fun Dialogs(c: Controller) {
             dismissButton = { TextButton({ c.confirm = null }) { Text("Cancel") } },
         )
     }
+    c.ask?.let { q -> TextDialog(q.title, q.value, q.hint, q.button, { c.ask = null }, number = q.number, onDone = q.onDone) }
+    Picker(c)
     SshQuestions(c)
 
     val prompts by c.graph.prompts.collectAsStateWithLifecycle()
@@ -141,13 +143,13 @@ private fun ConnectSheet(c: Controller) = ModalBottomSheet({ c.pairing = false }
 }
 
 @Composable
-fun TextDialog(title: String, initial: String, hint: String, confirm: String, onClose: () -> Unit, allowEmpty: Boolean = false, onDone: (String) -> Unit) {
+fun TextDialog(title: String, initial: String, hint: String, confirm: String, onClose: () -> Unit, allowEmpty: Boolean = false, number: Boolean = false, onDone: (String) -> Unit) {
     var text by remember { mutableStateOf(initial) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { delay(100); runCatching { focus.requestFocus() } }
     AlertDialog(
         onClose, title = { Text(title) },
-        text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text(hint) }, singleLine = true) },
+        text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().focusRequester(focus), placeholder = { Text(hint) }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = if (number) KeyboardType.Number else KeyboardType.Text)) },
         confirmButton = { TextButton({ onClose(); onDone(text.trim()) }, enabled = allowEmpty || text.isNotBlank()) { Text(confirm) } },
         dismissButton = { TextButton(onClose) { Text("Cancel") } },
     )
@@ -174,7 +176,12 @@ private fun HandoffSheet(c: Controller, at: Screen.Terminal) {
                             hub.focusBlock(at.sessionId, at.blockId)
                             c.home()
                             c.graph.closeTerminal(at.blockId)
-                            c.snackbar.showSnackbar("Handed off to ${p.name}")
+                            // Focus alone doesn't bring the session up there. The other app does that itself, if it lets this one ask.
+                            val asked = runCatching { hub.handoff(p.id, at.sessionId, at.blockId, "session.select", buildJsonObject { put("session_id", at.sessionId) }) }
+                            c.snackbar.showSnackbar(
+                                if (asked.isSuccess) "${p.name} is showing it now"
+                                else "Focused there. To bring it up too, turn on Remote Control in ${p.name}.",
+                            )
                         }
                     })
                 }

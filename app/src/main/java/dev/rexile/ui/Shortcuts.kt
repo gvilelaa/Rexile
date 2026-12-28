@@ -73,15 +73,20 @@ object Shortcuts {
     val keymap = Keymap(defaults)
 
     /** What client.keymap needs to know about this app. */
-    fun offer(actions: List<Controller.Action>): JsonObject = buildJsonObject {
+    fun offer(actions: List<Action>): JsonObject = buildJsonObject {
         putJsonArray("actions") {
             val modes = listOf("client.mode.enter" to "Enter Mode", "client.mode.exit" to "Exit Mode", "client.mode.exit_all" to "Exit All Modes")
-            (modes.map { Triple(it.first, it.second, "App") } + actions.map { Triple(it.name, it.title, it.category) }).filter { !it.first.startsWith("com.") }.forEach { (n, t, c) ->
+            val entering = listOf(Arg("name", Arg.Type.Text, required = true, about = "The mode to enter."), Arg("once", Arg.Type.Flag, about = "true leaves the mode after one shortcut."))
+            val all = modes.map { (n, t) -> Action(n, t, "App", args = if (n == "client.mode.enter") entering else emptyList()) {} } + actions
+            all.filter { !it.name.startsWith("com.") }.forEach { a ->
                 addJsonObject {
-                    put("name", n)
+                    put("name", a.name)
                     put("kind", "client")
-                    put("title", t.trimEnd('…'))
-                    put("category", c)
+                    put("title", a.title.trimEnd('…'))
+                    put("category", a.category)
+                    if (a.keywords.isNotEmpty()) put("keywords", a.keywords)
+                    a.schema()?.let { put("args", it) }
+                    if (a.repeats) put("repeats", true)
                 }
             }
         }

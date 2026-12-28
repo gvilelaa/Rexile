@@ -137,7 +137,7 @@ class MainActivity : ComponentActivity() {
     /** Shortcuts still work where no terminal has the keyboard, such as in the sessions list. */
     override fun onKeyDown(code: Int, e: KeyEvent): Boolean {
         val k = HardwareKeys.translate(code, e)
-        if (k != null && (k.ctrl || k.alt || k.meta) && controller.onKey(k)) return true
+        if (k != null && (k.ctrl || k.alt || k.meta) && (e.repeatCount == 0 || controller.repeats) && controller.onKey(k)) return true
         return super.onKeyDown(code, e)
     }
 

@@ -161,3 +161,22 @@ private fun Thumbnail(uri: Uri, onClick: () -> Unit) {
         picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }
+
+/** Opens the system's picker for Insert Photo and Insert File, and sends what comes back to the terminal on screen. */
+@Composable
+fun Picker(c: Controller) {
+    fun picked(list: List<Uri>) {
+        val p = c.place() ?: return
+        if (list.isNotEmpty()) c.sendFiles(p.hub, p.session.id, p.pane.blockId, list)
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { picked(it) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { picked(it) }
+    LaunchedEffect(c.picking) {
+        when (c.picking) {
+            Pick.Photos -> photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+            Pick.Files -> files.launch(arrayOf("*/*"))
+            null -> {}
+        }
+        c.picking = null
+    }
+}
