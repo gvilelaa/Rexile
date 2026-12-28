@@ -56,11 +56,14 @@ reporting, and it connects only to the servers you add.
 
 ## Connect
 
-1. On the server, run `rex server tailscale on`, then `rex server tailscale pair`.
-2. In Rexile, tap **Scan a QR code**.
-3. If the phone isn't on your tailnet yet, turn on **Settings > Tailscale** and sign in.
+The first time, Rexile takes you through it: a short demo that you can skip, the connection, alerts and the look of the
+terminal. **Settings > Setup Guide** shows it again.
 
-Without Tailscale, add the host as `ssh://you@host`. Rexile finds the Rex socket on its own.
+1. On the server, run `rex server tailscale on`, then `rex server tailscale pair`.
+2. In Rexile, tap **Scan the code**. A code from Rex connects right away. One with any other web address asks first.
+3. If the phone isn't on your tailnet yet, Rexile offers to sign in to its built-in Tailscale.
+
+Without Tailscale, choose **SSH** and enter a login, such as `you@host`. Rexile finds the Rex socket on its own.
 
 ### Sharing a terminal with your computer
 
@@ -79,11 +82,11 @@ terminal key and disables suggestions at detected password prompts.
 
 ### Background alerts
 
-On the welcome screen, choose **Get started** to set up agent alerts, or **Skip to connection** to pair right away.
-You can revisit the choices in **Settings > Notifications > Alert setup**.
+Once you're connected, the setup asks when Rexile should alert you. **Wherever I am** turns on Activity Notifications and
+Keep Connected, and Android asks for permission. If you refuse, Keep Connected stays off.
 
 To receive agent alerts while Rexile is off screen, allow Android notifications and enable **Activity Notifications**
-and **Keep Connected**, both in **Settings > Notifications**. Keep Connected is off by default. With it off, the app gives you
+and **Keep Connected**, both in **Settings > Notifications**. Keep Connected is off until you choose it. With it off, the app gives you
 20 seconds to switch back before disconnecting.
 
 When you leave, Rexile pauses terminal output and preview requests. Your programs continue on the server. With Keep
