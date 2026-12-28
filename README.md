@@ -124,6 +124,18 @@ Android only installs an update that has the key of the installed app. To change
 `apksigner rotate` and add its path as `lineage=…`. Keep the keystore, its password and the lineage backed up away from
 this folder, because nobody can update the app without them.
 
+### Versions
+
+What a release changes for the person using it decides its number:
+
+| Number | When | Commits since the last release |
+| --- | --- | --- |
+| Patch, 0.5.1 to **0.5.2** | The same app, but faster, steadier or fixed | Only `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `chore` |
+| Minor, 0.5.2 to **0.6.0** | Something new to use | At least one `feat` |
+| Major, to **1.0.0** | A deliberate step, such as the first stable version or a change that loses settings | A `!` after the type |
+
+If in doubt, choose the smaller one. `versionCode` goes up by one with every release, whatever the number.
+
 ### Program icons
 
 Rexile matches process and agent metadata to bundled icons, including program icons from Superlogical.
