@@ -45,6 +45,13 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import dev.rexile.R
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -95,6 +102,24 @@ fun ProgramTile(p: Program, size: Dp = 30.dp, stacked: List<Program> = emptyList
             )
         }
     }
+}
+
+/** Rexile's dinosaur. It bobs where it greets someone, and loses its color when there's no connection. */
+@Composable
+fun Mascot(size: Dp, modifier: Modifier = Modifier, lively: Boolean = false, asleep: Boolean = false) {
+    val bob = if (lively) {
+        rememberInfiniteTransition(label = "mascot").animateFloat(-1f, 1f, infiniteRepeatable(tween(1_900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bob")
+    } else null
+    Image(
+        painterResource(R.drawable.mascot), null,
+        modifier.size(size).graphicsLayer {
+            val b = bob?.value ?: 0f
+            translationY = b * 5.dp.toPx()
+            rotationZ = b * 1.8f
+            alpha = if (asleep) 0.55f else 1f
+        },
+        colorFilter = if (asleep) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null,
+    )
 }
 
 /** Three dots that breathe while a program works. */

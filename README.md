@@ -1,3 +1,5 @@
+<img src="art/mascot-small.png" width="150" alt="The Rexile dinosaur, with Android antennae">
+
 # Rexile
 
 A native Android client for [Rex](https://www.superlogical.com/rex) servers. Your sessions run on your Mac, PC or

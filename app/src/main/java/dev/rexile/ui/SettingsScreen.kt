@@ -188,18 +188,24 @@ private fun General(c: Controller, s: Settings, set: ((Settings) -> Settings) ->
         ToggleRow("Keep Connected", s.keepConnected) { v -> set { it.copy(keepConnected = v) } }
     }
     Group("App icon") {
-        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf("Fern" to R.mipmap.ic_fern, "Amber" to R.mipmap.ic_amber, "Dusk" to R.mipmap.ic_dusk, "Bone" to R.mipmap.ic_bone, "Ink" to R.mipmap.ic_ink).forEach { (name, res) ->
-                val on = s.appIcon == name
-                Column(Modifier.clip(MaterialTheme.shapes.medium).clickable { setIcon(c, name); set { it.copy(appIcon = name) } }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    val image = remember(res) { c.context.getDrawable(res)!!.toBitmap(160, 160).asImageBitmap() }
-                    Image(image, name, Modifier.size(50.dp).clip(RoundedCornerShape(14.dp)).border(if (on) 2.5.dp else 0.dp, if (on) MaterialTheme.colorScheme.primary else Color.Transparent, RoundedCornerShape(14.dp)))
-                    Text(name, Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelSmall, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            icons.forEach { (id, icon) ->
+                val on = s.appIcon == id
+                Column(Modifier.clip(MaterialTheme.shapes.medium).clickable { setIcon(c, id); set { it.copy(appIcon = id) } }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val image = remember(id) { c.context.getDrawable(icon.second)!!.toBitmap(180, 180).asImageBitmap() }
+                    Box(Modifier.border(2.5.dp, if (on) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape).padding(4.dp)) { Image(image, icon.first, Modifier.size(50.dp)) }
+                    Text(icon.first, Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelSmall, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
     }
 }
+
+/** Launcher entries by the end of their component name. Each has a title and an icon. */
+private val icons = listOf(
+    "Fern" to ("Neon" to R.mipmap.ic_neon), "Prism" to ("Prism" to R.mipmap.ic_prism), "Light" to ("Light" to R.mipmap.ic_light),
+    "Dusk" to ("Dusk" to R.mipmap.ic_dusk), "Moss" to ("Moss" to R.mipmap.ic_moss),
+)
 
 private fun setIcon(c: Controller, name: String) {
     val pm = c.context.packageManager
@@ -208,7 +214,7 @@ private fun setIcon(c: Controller, name: String) {
         ComponentName(c.context, "dev.rexile.Icon$n"), if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP,
     )
     state(name, true)
-    listOf("Fern", "Amber", "Dusk", "Bone", "Ink").filter { it != name }.forEach { state(it, false) }
+    icons.map { it.first }.filter { it != name }.forEach { state(it, false) }
 }
 
 @Composable
@@ -692,8 +698,7 @@ private fun DeveloperPage(c: Controller, s: Settings, set: ((Settings) -> Settin
 @Composable
 private fun AboutPage(c: Controller) {
     Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        val image = remember { c.context.getDrawable(R.mipmap.ic_fern)!!.toBitmap(256, 256).asImageBitmap() }
-        Image(image, null, Modifier.size(84.dp).clip(RoundedCornerShape(22.dp)))
+        Mascot(132.dp, lively = true)
         Text("Rexile", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.headlineSmall)
         Text("${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

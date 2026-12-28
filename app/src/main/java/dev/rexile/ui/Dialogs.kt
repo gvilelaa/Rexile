@@ -103,6 +103,7 @@ fun Dialogs(c: Controller) {
 @Composable
 private fun ConnectSheet(c: Controller) = ModalBottomSheet({ c.pairing = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 20.dp).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Mascot(92.dp, Modifier.padding(bottom = 14.dp), lively = true)
         Text("Connect to a host", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
         Text("Scan the code from your Rex server, or enter its address.", Modifier.padding(top = 6.dp, bottom = 22.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         val clip = c.context.getSystemService(android.content.ClipboardManager::class.java)

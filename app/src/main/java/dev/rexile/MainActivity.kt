@@ -64,6 +64,7 @@ import dev.rexile.net.RexLink
 import dev.rexile.ui.Controller
 import dev.rexile.ui.Dialogs
 import dev.rexile.ui.HostEditorScreen
+import dev.rexile.ui.Mascot
 import dev.rexile.ui.OverviewScreen
 import dev.rexile.ui.RexileTheme
 import dev.rexile.ui.ScannerScreen
@@ -154,7 +155,10 @@ private fun Root(c: Controller) {
                     VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     Box(Modifier.weight(1f)) {
                         if (top is Screen.Terminal) TerminalScreen(c, top, embedded = true)
-                        else Text("Choose a tab to open it here", Modifier.align(Alignment.Center), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        else Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Mascot(150.dp)
+                            Text("Choose a tab to open it here", Modifier.padding(top = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             } else {
@@ -263,7 +267,7 @@ private fun RecentShortcuts(c: Controller) {
         val uri = Uri.Builder().scheme("rex").authority("session").appendQueryParameter("host", p.hub.host.id).appendQueryParameter("session", p.session.id).build()
         val s = ShortcutInfo.Builder(c.context, "session:${p.session.id}")
             .setShortLabel(p.session.label.ifEmpty { program.name.ifEmpty { "Session" } }).setLongLabel("${p.session.label} on ${p.hub.host.name}")
-            .setIcon(Icon.createWithResource(c.context, R.drawable.ic_stat))
+            .setIcon(Icon.createWithResource(c.context, R.mipmap.ic_neon))
             .setIntent(Intent(Intent.ACTION_VIEW, uri, c.context, MainActivity::class.java)).build()
         runCatching {
             val open = c.graph.hubs.value.flatMap { it.state.value.order }.toSet()

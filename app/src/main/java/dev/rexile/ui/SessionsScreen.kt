@@ -32,7 +32,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.AddCircleOutline
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -194,7 +193,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
 private fun Welcome(c: Controller) = Column(
     Modifier.fillMaxSize().padding(32.dp).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
 ) {
-    ProgramTile(Programs.shell.copy(from = 0xFF1F8A56, to = 0xFF12382A), 84.dp)
+    Mascot(176.dp, lively = true)
     Text("Your terminals, still running.", Modifier.padding(top = 26.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     Text(
         "Connect to a Rex server on your Mac, PC or a machine in the cloud. Sessions live there, so you can leave and come back whenever you like.",
@@ -243,13 +242,18 @@ private fun EmptyHost(c: Controller, hub: HostHub, st: HostState, settings: Sett
     when {
         !hub.host.enabled -> Text("This host is off.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         st.link == LinkState.Online -> {
-            Text("No sessions yet", style = MaterialTheme.typography.titleSmall)
-            TextButton({ c.newSessionOn = hub }, contentPadding = PaddingValues(0.dp)) { Text("Start one") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Mascot(64.dp)
+                Column(Modifier.padding(start = 16.dp)) {
+                    Text("No sessions yet", style = MaterialTheme.typography.titleSmall)
+                    TextButton({ c.newSessionOn = hub }, contentPadding = PaddingValues(0.dp)) { Text("Start one") }
+                }
+            }
         }
         failed -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.CloudOff, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
-                Text("Can't connect", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleSmall)
+                Mascot(48.dp, asleep = true)
+                Text("Can't connect", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.titleSmall)
             }
             Text(st.error.orEmpty(), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
