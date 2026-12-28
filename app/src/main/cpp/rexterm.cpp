@@ -10,12 +10,14 @@
 #include <jni.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -112,6 +114,7 @@ struct Theme {
 
 struct Term {
   std::mutex mu;  // guards the terminal and the render state
+  std::atomic<int> uiWaits{0};  // callers from the app that want mu
   GhosttyTerminal term = nullptr;
   GhosttyRenderState rs = nullptr;
   GhosttyRenderStateRowIterator rows = nullptr;
@@ -253,21 +256,22 @@ struct Term {
     if (extra > served.size()) return kEvFailed;
     pending.assign(served, served.size() - extra, extra);
     served = std::string();
-    std::lock_guard<std::mutex> l(mu);
+    std::unique_lock<std::mutex> l(mu);
     ghostty_snapshot_decoder_free(decoder);
     decoder = nullptr;
     restoring = false;
     forceFull = true;
     phase = 2;
-    return drain() | kEvOutput;
+    return drain(&l) | kEvOutput;
   }
 
   jint live() {
     std::string chunk;
     if (!take(&chunk, 256 << 10)) return kEvClosed;
-    pending += chunk;
-    std::lock_guard<std::mutex> l(mu);
-    return drain() | kEvOutput;
+    if (pending.empty()) pending.swap(chunk);
+    else pending += chunk;
+    std::unique_lock<std::mutex> l(mu);
+    return drain(&l) | kEvOutput;
   }
 
   bool isClosed() {
@@ -279,8 +283,25 @@ struct Term {
     if (n) ghostty_terminal_vt_write(term, reinterpret_cast<const uint8_t*>(p), n);
   }
 
+  // Writes a piece at a time and lets the screen in between, so that a flood of output never holds up a frame.
+  void write(const char* p, size_t n, std::unique_lock<std::mutex>* l) {
+    constexpr size_t kSlice = 8 << 10;
+    while (n) {
+      const size_t k = std::min(n, kSlice);
+      write(p, k);
+      p += k;
+      n -= k;
+      if (n && uiWaits.load(std::memory_order_relaxed) > 0) {
+        l->unlock();
+        // A mutex isn't fair. Without this wait, this thread would take it right back.
+        while (uiWaits.load(std::memory_order_relaxed) > 0) std::this_thread::yield();
+        l->lock();
+      }
+    }
+  }
+
   // Feeds pending bytes to the terminal, lifting out Rex's own messages.
-  jint drain() {
+  jint drain(std::unique_lock<std::mutex>* l) {
     jint ev = 0;
     size_t pos = 0;
     while (pos < pending.size()) {
@@ -289,11 +310,11 @@ struct Term {
         // Hold back a tail that could be the start of a message.
         size_t keep = std::min(prefix.size() - 1, pending.size() - pos);
         while (keep && pending.compare(pending.size() - keep, keep, prefix, 0, keep) != 0) keep--;
-        write(pending.data() + pos, pending.size() - pos - keep);
+        write(pending.data() + pos, pending.size() - pos - keep, l);
         pos = pending.size() - keep;
         break;
       }
-      write(pending.data() + pos, at - pos);
+      write(pending.data() + pos, at - pos, l);
       size_t body = at + prefix.size();
       size_t end = pending.find("\x1b\\", body);
       if (end == std::string::npos) {
@@ -475,52 +496,103 @@ struct Term {
     return 0;
   }
 
+  // What a cell looks like before the selection and search matches are laid over it. Neighbours are mostly alike,
+  // so this is worked out once for each run of equal cells, and its colors once for each run of one style.
+  struct Look {
+    GhosttyColorRgb fg{}, bg{};
+    bool hasBg = false;
+    uint32_t flags = 0;
+  };
+
+  Look styled(const GhosttyRenderStateColors& colors) {
+    Look k;
+    GhosttyStyle style{};
+    ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style);
+    k.fg = colors.foreground;
+    k.hasBg = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &k.bg) == GHOSTTY_SUCCESS;
+    if (!k.hasBg) k.bg = colors.background;
+    if (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &k.fg) != GHOSTTY_SUCCESS)
+      k.fg = colors.foreground;
+    else if (forcePalette && (style.fg_color.tag == GHOSTTY_STYLE_COLOR_RGB ||
+                              (style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE && style.fg_color.value.palette > 15)))
+      k.fg = nearestAnsi(colors.palette, k.fg);
+    if (boldBright && (style.flags & GHOSTTY_STYLE_FLAG_BOLD) && style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE &&
+        style.fg_color.value.palette < 8)
+      k.fg = colors.palette[style.fg_color.value.palette + 8];
+    if (style.flags & GHOSTTY_STYLE_FLAG_INVERSE) {
+      std::swap(k.fg, k.bg);
+      k.hasBg = true;
+    }
+    if (minContrast > 1.0) k.fg = ensureContrast(k.fg, k.bg, minContrast);
+    if (style.flags & GHOSTTY_STYLE_FLAG_FAINT) k.fg = mix(k.fg, k.bg, 0.5);
+    k.flags = style.flags & 0x7FFu;
+    return k;
+  }
+
   uint64_t copyRow(int32_t* out, uint16_t cols, int32_t y, const GhosttyRenderStateColors& colors) {
     uint64_t hash = kHashSeed;
     bool blank = true;
     GhosttyRenderStateRowSelection sel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
     bool hasSel = ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
     ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells);
+    GhosttyCellsView view{};
+    if (ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS_RAW, &view) != GHOSTTY_SUCCESS) view.len = 0;
+
+    GhosttyCell last = 0;
+    bool known = false;  // whether base and cp describe last
+    Look base, style;
+    GhosttyStyleId styleId = 0;
+    bool styleKnown = false;
+    uint32_t cp = 0;
+    bool cluster = false;
+
     for (uint16_t x = 0; x < cols; x++, out += kCellInts) {
-      out[0] = 0, out[1] = 0, out[2] = 0, out[3] = 0;
-      if (!ghostty_render_state_row_cells_next(cells)) continue;
-      GhosttyCell raw = 0;
-      ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_RAW, &raw);
-      uint32_t cp = 0;
-      ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
-      GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
-      ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide);
-      bool link = false;
-      ghostty_cell_get(raw, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &link);
-
-      GhosttyStyle style{};
-      ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_STYLE, &style);
-      GhosttyColorRgb fg = colors.foreground, bg = colors.background;
-      bool hasBg = ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_BG_COLOR, &bg) == GHOSTTY_SUCCESS;
-      if (!hasBg) bg = colors.background;
-      if (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_FG_COLOR, &fg) != GHOSTTY_SUCCESS)
-        fg = colors.foreground;
-      else if (forcePalette && (style.fg_color.tag == GHOSTTY_STYLE_COLOR_RGB ||
-                                (style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE && style.fg_color.value.palette > 15)))
-        fg = nearestAnsi(colors.palette, fg);
-      if (boldBright && (style.flags & GHOSTTY_STYLE_FLAG_BOLD) && style.fg_color.tag == GHOSTTY_STYLE_COLOR_PALETTE &&
-          style.fg_color.value.palette < 8)
-        fg = colors.palette[style.fg_color.value.palette + 8];
-
-      if (style.flags & GHOSTTY_STYLE_FLAG_INVERSE) {
-        std::swap(fg, bg);
-        hasBg = true;
+      if (x >= view.len) {
+        out[0] = out[1] = out[2] = out[3] = 0;
+        continue;
       }
-      if (minContrast > 1.0) fg = ensureContrast(fg, bg, minContrast);
-      if (style.flags & GHOSTTY_STYLE_FLAG_FAINT) fg = mix(fg, bg, 0.5);
-      if ((style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) || cp == kImagePlaceholder) cp = 0;
+      const GhosttyCell raw = view.ptr[x];
+      if (!known || raw != last) {
+        known = true;
+        last = raw;
+        cp = 0;
+        cluster = false;
+        if (raw == 0) {
+          // Nothing was ever written here.
+          base = Look{colors.foreground, colors.background, false, 0};
+          if (minContrast > 1.0) base.fg = ensureContrast(base.fg, base.bg, minContrast);
+        } else {
+          GhosttyCellContentTag tag = GHOSTTY_CELL_CONTENT_CODEPOINT;
+          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CONTENT_TAG, &tag);
+          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_CODEPOINT, &cp);
+          cluster = tag == GHOSTTY_CELL_CONTENT_CODEPOINT_GRAPHEME;
+          const bool text = cluster || tag == GHOSTTY_CELL_CONTENT_CODEPOINT;
+          GhosttyStyleId id = 0;
+          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_STYLE_ID, &id);
+          // A cell without text can carry a background color of its own, outside its style.
+          if (!text || !styleKnown || id != styleId) {
+            ghostty_render_state_row_cells_select(cells, x);
+            const Look k = styled(colors);
+            if (text) style = k, styleId = id, styleKnown = true;
+            base = k;
+          } else {
+            base = style;
+          }
+          GhosttyCellWide wide = GHOSTTY_CELL_WIDE_NARROW;
+          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_WIDE, &wide);
+          bool link = false;
+          ghostty_cell_get(raw, GHOSTTY_CELL_DATA_HAS_HYPERLINK, &link);
+          if ((base.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) || cp == kImagePlaceholder) cp = 0;
+          if (wide == GHOSTTY_CELL_WIDE_WIDE) base.flags |= kWide;
+          if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) base.flags |= kSpacer;
+          if (link) base.flags |= kLink;
+        }
+      }
 
-      uint32_t flags = style.flags & 0x7FFu;
-      if (wide == GHOSTTY_CELL_WIDE_WIDE) flags |= kWide;
-      if (wide == GHOSTTY_CELL_WIDE_SPACER_TAIL || wide == GHOSTTY_CELL_WIDE_SPACER_HEAD) flags |= kSpacer;
+      GhosttyColorRgb fg = base.fg, bg = base.bg;
+      bool hasBg = base.hasBg;
+      uint32_t flags = base.flags;
       if (hasSel && x >= sel.start_x && x <= sel.end_x) flags |= kSelected;
-      if (link) flags |= kLink;
-
       for (const Hit& h : hits) {
         if (y < h.y0 || y > h.y1 || (y == h.y0 && x < h.x0) || (y == h.y1 && x > h.x1)) continue;
         hasBg = true;
@@ -529,20 +601,20 @@ struct Term {
         break;
       }
 
-      uint32_t len = 0;
+      uint32_t shown = cp;
       uint64_t text = cp;
-      if (cp) ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &len);
-      if (cp && len > 1) {
+      if (cp && cluster) {
         uint8_t utf8[256];
         GhosttyBuffer gb{utf8, sizeof(utf8), 0};
+        ghostty_render_state_row_cells_select(cells, x);
         if (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &gb) == GHOSTTY_SUCCESS) {
           for (size_t i = 0; i < gb.len; i++) text = mixHash(text, utf8[i]);
-          cp = uint32_t(graphemes.size());
+          shown = uint32_t(graphemes.size());
           graphemes.emplace_back(reinterpret_cast<char*>(utf8), gb.len);
           flags |= kGrapheme;
         }
       }
-      out[0] = int32_t(cp);
+      out[0] = int32_t(shown);
       out[1] = int32_t(argb(fg));
       out[2] = hasBg ? int32_t(argb(bg)) : 0;
       out[3] = int32_t(flags);
@@ -651,6 +723,22 @@ bool decodePng(void*, const GhosttyAllocator* allocator, const uint8_t* data, si
 
 Term* T(jlong h) { return reinterpret_cast<Term*>(h); }
 
+// Holds mu for a caller from the app, which goes ahead of the thread that feeds the terminal.
+class Hold {
+ public:
+  explicit Hold(Term* t) : t_(t) {
+    t_->uiWaits.fetch_add(1, std::memory_order_relaxed);
+    t_->mu.lock();
+    t_->uiWaits.fetch_sub(1, std::memory_order_relaxed);
+  }
+  ~Hold() { t_->mu.unlock(); }
+  Hold(const Hold&) = delete;
+  Hold& operator=(const Hold&) = delete;
+
+ private:
+  Term* t_;
+};
+
 jbyteArray bytes(JNIEnv* env, const uint8_t* p, size_t n) {
   jbyteArray a = env->NewByteArray(jsize(n));
   if (a) env->SetByteArrayRegion(a, 0, jsize(n), reinterpret_cast<const jbyte*>(p));
@@ -679,7 +767,7 @@ JNI(jlongArray, nPlacements)(JNIEnv* env, jobject, jlong h) {
   auto* t = T(h);
   std::vector<jlong> v;
   {
-    std::lock_guard<std::mutex> l(t->mu);
+    Hold l(t);
     v = t->placements();
     v.insert(v.begin(), {jlong(t->cellW), jlong(t->cellH)});
   }
@@ -691,7 +779,7 @@ JNI(jlongArray, nPlacements)(JNIEnv* env, jobject, jlong h) {
 // The size of an image, or nothing once a program has replaced or deleted it.
 JNI(jboolean, nImageSize)(JNIEnv* env, jobject, jlong h, jlong id, jlong generation, jintArray out) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   if (t->restoring) return false;
   GhosttyKittyGraphicsImage image = ghostty_kitty_graphics_image(t->storage(), uint32_t(id));
   uint64_t g = 0;
@@ -713,7 +801,7 @@ JNI(jboolean, nImagePixels)(JNIEnv* env, jobject, jlong h, jlong id, jlong gener
   bool ok = false;
   auto* t = T(h);
   {
-    std::lock_guard<std::mutex> l(t->mu);
+    Hold l(t);
     GhosttyKittyGraphicsImage image = t->restoring ? nullptr : ghostty_kitty_graphics_image(t->storage(), uint32_t(id));
     uint64_t g = 0;
     uint32_t w = 0, hh = 0;
@@ -762,7 +850,7 @@ JNI(jlong, nCreate)(JNIEnv*, jobject) {
 // Makes an empty terminal for previews, which has no Rex stream.
 JNI(jboolean, nOpenLocal)(JNIEnv*, jobject, jlong h, jint cols, jint rows) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   GhosttyTerminal term = nullptr;
   if (t->term || ghostty_terminal_new(nullptr, &term, uint16_t(cols), uint16_t(rows)) != GHOSTTY_SUCCESS) return false;
   t->adopt(term);
@@ -778,7 +866,7 @@ JNI(void, nWriteLocal)(JNIEnv* env, jobject, jlong h, jbyteArray data) {
   jsize n = env->GetArrayLength(data);
   std::string s(size_t(n), '\0');
   env->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(s.data()));
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   if (t->term) t->write(s.data(), s.size());
 }
 
@@ -821,7 +909,7 @@ JNI(jint, nUpdate)(JNIEnv* env, jobject, jlong h, jobject buf, jobject dirty, jo
   jint m[kMetaInts] = {};
   jint r;
   {
-    std::lock_guard<std::mutex> l(t->mu);
+    Hold l(t);
     // Both arrive as ByteBuffers, so their capacities are in bytes.
     r = t->update(static_cast<int32_t*>(env->GetDirectBufferAddress(buf)), env->GetDirectBufferCapacity(buf) / jlong(sizeof(int32_t)),
                   static_cast<uint8_t*>(env->GetDirectBufferAddress(dirty)), env->GetDirectBufferCapacity(dirty),
@@ -833,7 +921,7 @@ JNI(jint, nUpdate)(JNIEnv* env, jobject, jlong h, jobject buf, jobject dirty, jo
 
 JNI(jbyteArray, nGrapheme)(JNIEnv* env, jobject, jlong h, jint i) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   if (i < 0 || size_t(i) >= t->graphemes.size()) return nullptr;
   auto& s = t->graphemes[size_t(i)];
   return bytes(env, reinterpret_cast<const uint8_t*>(s.data()), s.size());
@@ -843,7 +931,7 @@ JNI(void, nSetTheme)(JNIEnv* env, jobject, jlong h, jint fg, jint bg, jint curso
   auto* t = T(h);
   jint a[16];
   env->GetIntArrayRegion(ansi, 0, 16, a);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   t->theme.set = true;
   t->theme.fg = rgb(fg);
   t->theme.bg = rgb(bg);
@@ -855,7 +943,7 @@ JNI(void, nSetTheme)(JNIEnv* env, jobject, jlong h, jint fg, jint bg, jint curso
 
 JNI(void, nSetTextOptions)(JNIEnv*, jobject, jlong h, jboolean boldBright, jboolean forcePalette, jdouble contrast) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   t->boldBright = boldBright;
   t->forcePalette = forcePalette;
   t->minContrast = contrast;
@@ -865,7 +953,7 @@ JNI(void, nSetTextOptions)(JNIEnv*, jobject, jlong h, jboolean boldBright, jbool
 // kind: 0 by lines, 1 to the end, 2 to the start, 3 to a row, 4 by prompts.
 JNI(void, nScroll)(JNIEnv*, jobject, jlong h, jint kind, jint value) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   if (!t->term || t->restoring) return;
   GhosttyTerminalScrollViewport v{};
   switch (kind) {
@@ -892,7 +980,7 @@ JNI(void, nFind)(JNIEnv* env, jobject, jlong h, jbyteArray needle) {
   jsize n = env->GetArrayLength(needle);
   std::string s(size_t(n), '\0');
   env->GetByteArrayRegion(needle, 0, n, reinterpret_cast<jbyte*>(s.data()));
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   t->forceFull = true;
   if (!t->term || t->restoring) return;
   if (s.empty()) {
@@ -909,7 +997,7 @@ JNI(void, nFind)(JNIEnv* env, jobject, jlong h, jbyteArray needle) {
 // Searches a little more. Writes the matches so far and the chosen one, or -1. True while there's more to read.
 JNI(jboolean, nFindMore)(JNIEnv* env, jobject, jlong h, jintArray out) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   jint v[2] = {0, -1};
   bool more = false;
   if (t->search && t->term && !t->restoring) {
@@ -933,21 +1021,21 @@ JNI(jboolean, nFindMore)(JNIEnv* env, jobject, jlong h, jintArray out) {
 // Chooses the next match toward older output, or toward newer, and scrolls to it.
 JNI(jboolean, nFindStep)(JNIEnv*, jobject, jlong h, jboolean older) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   if (!t->search || !t->term || t->restoring) return false;
   t->forceFull = true;
   return (older ? ghostty_search_select_next(t->search) : ghostty_search_select_prev(t->search)) == GHOSTTY_SUCCESS;
 }
 
 JNI(void, nInvalidate)(JNIEnv*, jobject, jlong h) {
-  std::lock_guard<std::mutex> l(T(h)->mu);
+  Hold l(T(h));
   T(h)->forceFull = true;
 }
 
 // kind: 0 word at the point, 1 line at the point, 2 everything, 3 clear, 4 only the cell at the point, 5 a rectangle from it.
 JNI(jboolean, nSelect)(JNIEnv*, jobject, jlong h, jint kind, jint x, jint y) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   if (!t->term || t->restoring) return false;
   if (kind == 3) {
     t->select(nullptr);
@@ -987,7 +1075,7 @@ JNI(jboolean, nSelect)(JNIEnv*, jobject, jlong h, jint kind, jint x, jint y) {
 // it was pressed, even past the other one.
 JNI(void, nSelectDrag)(JNIEnv*, jobject, jlong h, jint which, jint x, jint y) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   GhosttySelection s{}, o{};
   GhosttyGridRef ref{};
   if (!t->refAt(x, y, &ref)) return;
@@ -1000,7 +1088,7 @@ JNI(void, nSelectDrag)(JNIEnv*, jobject, jlong h, jint which, jint x, jint y) {
 // Writes the ordered selection as viewport cells: x0, y0, x1, y1.
 JNI(jboolean, nSelectionBounds)(JNIEnv* env, jobject, jlong h, jintArray out) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   if (!t->term || t->restoring) return false;
   GhosttySelection s{}, o{};
   if (ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) != GHOSTTY_SUCCESS) return false;
@@ -1018,7 +1106,7 @@ JNI(jboolean, nSelectionBounds)(JNIEnv* env, jobject, jlong h, jintArray out) {
 
 JNI(jbyteArray, nSelectionText)(JNIEnv* env, jobject, jlong h) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   if (!t->term || t->restoring) return nullptr;
   GhosttySelection s{};
   if (ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) != GHOSTTY_SUCCESS) return nullptr;
@@ -1041,7 +1129,7 @@ JNI(jbyteArray, nSelectionText)(JNIEnv* env, jobject, jlong h) {
 
 JNI(jbyteArray, nHyperlink)(JNIEnv* env, jobject, jlong h, jint x, jint y) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   GhosttyGridRef ref{};
   if (!t->refAt(x, y, &ref)) return nullptr;
   uint8_t buf[4096];
@@ -1054,7 +1142,7 @@ JNI(jbyteArray, nHyperlink)(JNIEnv* env, jobject, jlong h, jint x, jint y) {
 JNI(jbyteArray, nEncodeMouse)(JNIEnv* env, jobject, jlong h, jint action, jint button, jfloat px, jfloat py, jint cellW,
                               jint cellH, jint screenW, jint screenH) {
   auto* t = T(h);
-  std::lock_guard<std::mutex> l(t->mu);
+  Hold l(t);
   if (!t->term || t->restoring) return nullptr;
   GhosttyMouseEncoder enc = nullptr;
   GhosttyMouseEvent ev = nullptr;
