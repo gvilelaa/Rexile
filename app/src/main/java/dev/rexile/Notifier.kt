@@ -115,6 +115,9 @@ class Notifier(private val app: Context) {
     }
 
     fun message(hub: HostHub, s: HubSignal.Notification) {
+        val id = "${hub.host.id}/${s.blockId}"
+        // Many agents also send their status as a message. What's there already says more.
+        if (id in waiting && id in shown) return
         val program = Programs.find(hub.state.value.blocks[s.blockId])
         post(
             hub, s.sessionId, s.blockId, MESSAGES, program, program.name.ifEmpty { "Terminal" },

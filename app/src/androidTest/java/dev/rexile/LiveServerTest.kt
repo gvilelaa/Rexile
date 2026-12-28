@@ -593,6 +593,10 @@ class LiveServerTest {
             assertEquals("Claude Code needs you", alert.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
             if (android.os.Build.VERSION.SDK_INT >= 30) assertEquals(Notifier.CONTACT + "Claude Code needs you", alert.shortcutId)
             for (kind in listOf(Notifier.WAITING, Notifier.FAILED, Notifier.DONE, Notifier.MESSAGES)) assertTrue(kind, graph.notifier.popsUp(kind))
+            // The agent says the same in a message of its own, which doesn't take the alert's place.
+            t.type("printf '\\033]9;Claude is waiting for your input\\007'\n")
+            delay(700)
+            assertEquals(Notifier.WAITING, manager.activeNotifications.single { it.tag == "${host.id}/${t.blockId}" }.notification.channelId)
             // Approved on the computer, so there's nothing left to tell.
             t.type("printf '\\033]7501;state=working:app=claude\\033\\\\'\n")
             withTimeout(5_000) { while (manager.activeNotifications.any { it.tag == "${host.id}/${t.blockId}" }) delay(50) }
