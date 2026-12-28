@@ -19,6 +19,30 @@ class NativeTerminalTest {
         writeLocal(text.encodeToByteArray())
     }
 
+    @Test(timeout = 15_000) fun drainsBurstInOrderAndUnblocksProducerOnClose() {
+        val t = open(80, 24)
+        t.setNonce(1uL)
+        val chunk = ByteArray(64 * 1024) { 0 }
+        val producer = kotlin.concurrent.thread {
+            repeat(64) { t.feed(chunk) }
+            t.feed("finished".encodeToByteArray())
+            t.closeInput()
+        }
+        while (t.pump() >= 0) { /* drain */ }
+        producer.join()
+        val f = NativeTerminal.Frame()
+        assertTrue(t.update(f))
+        assertEquals("finished", (0..7).map { f.cells.get(f.index(it, 0)).toChar() }.joinToString(""))
+        t.free()
+
+        val paused = open(80, 24)
+        repeat(8) { paused.feed(chunk) }
+        val waiting = kotlin.concurrent.thread { paused.feed(chunk) }
+        paused.closeInput()
+        waiting.join()
+        paused.free()
+    }
+
     /** The frame's first buffer is small. A big grid has to grow it, never write past it. */
     @Test fun growsTheFrameForBigGrids() {
         for ((cols, rows) in listOf(80 to 24, 81 to 40, 300 to 120, 500 to 200)) {

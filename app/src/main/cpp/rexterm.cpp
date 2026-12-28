@@ -115,6 +115,7 @@ struct Term {
   std::mutex qmu;
   std::condition_variable qcv;
   std::string queue;
+  size_t head = 0;
   bool closed = false;
 
   // Only pump() touches these.
@@ -162,15 +163,22 @@ struct Term {
   // Blocks until there are bytes. Returns false once the stream is closed.
   bool take(std::string* out, size_t cap) {
     std::unique_lock<std::mutex> l(qmu);
-    qcv.wait(l, [this] { return closed || !queue.empty(); });
-    if (queue.empty()) return false;
-    if (queue.size() <= cap) {
+    qcv.wait(l, [this] { return closed || head < queue.size(); });
+    const size_t available = queue.size() - head;
+    if (!available) return false;
+    if (head == 0 && available <= cap) {
       out->swap(queue);
       queue.clear();
     } else {
-      out->assign(queue, 0, cap);
-      queue.erase(0, cap);
+      const size_t count = std::min(cap, available);
+      out->assign(queue, head, count);
+      head += count;
+      if (head == queue.size()) {
+        queue.clear();
+        head = 0;
+      }
     }
+    qcv.notify_one();
     return true;
   }
 
@@ -567,7 +575,15 @@ JNI(void, nSetNonce)(JNIEnv* env, jobject, jlong h, jstring nonce) {
 JNI(void, nFeed)(JNIEnv* env, jobject, jlong h, jbyteArray data) {
   auto* t = T(h);
   jsize n = env->GetArrayLength(data);
-  std::lock_guard<std::mutex> l(t->qmu);
+  // One producer, one decoder. Block only the IO producer, never the UI.
+  std::unique_lock<std::mutex> l(t->qmu);
+  t->qcv.wait(l, [t] { return t->closed || t->queue.size() - t->head < (512u << 10); });
+  if (t->closed) return;
+  // Compact occasionally instead of shifting a whole snapshot after every read.
+  if (t->head >= (256u << 10)) {
+    t->queue.erase(0, t->head);
+    t->head = 0;
+  }
   size_t old = t->queue.size();
   t->queue.resize(old + size_t(n));
   env->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(t->queue.data() + old));

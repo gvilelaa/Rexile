@@ -2,6 +2,7 @@ package dev.rexile.core
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -58,7 +59,9 @@ class DataChannel private constructor() : WebSocketListener() {
     private lateinit var socket: WebSocket
     private val handshake = CompletableDeferred<Handshake.DataWelcome>()
 
-    val incoming = Channel<ByteArray>(Channel.UNLIMITED)
+    // OkHttp delivers messages on its reader thread. Slow consumers apply TCP
+    // backpressure instead of buffering an entire transfer in the Java heap.
+    val incoming = Channel<ByteArray>(16)
 
     /** The close status, or -1 when the connection dropped without one. */
     val closed = CompletableDeferred<Int>()
@@ -76,7 +79,7 @@ class DataChannel private constructor() : WebSocketListener() {
             }
             return
         }
-        incoming.trySend(bytes.toByteArray())
+        incoming.trySendBlocking(bytes.toByteArray())
     }
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -97,11 +100,15 @@ class DataChannel private constructor() : WebSocketListener() {
 
     /** Ends the stream on the server. */
     fun finish() {
+        incoming.cancel()
         socket.close(1000, null)
     }
 
     /** Drops the connection and leaves the stream waiting for a resume. */
-    fun drop() = socket.cancel()
+    fun drop() {
+        incoming.cancel()
+        socket.cancel()
+    }
 
     companion object {
         suspend fun open(
@@ -122,7 +129,7 @@ class DataChannel private constructor() : WebSocketListener() {
             return try {
                 c to withTimeout(12_000) { c.handshake.await() }
             } catch (e: Throwable) {
-                c.socket.cancel()
+                c.drop()
                 throw e
             }
         }

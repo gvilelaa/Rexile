@@ -138,6 +138,7 @@ class ControlConnection private constructor(
         val id = nextId.incrementAndGet().toString()
         val result = CompletableDeferred<JsonObject>()
         waiting[id] = result
+        result.invokeOnCompletion { if (result.isCancelled) waiting.remove(id, result) }
         val text = buildJsonObject {
             put("type", "request")
             put("id", id)
@@ -157,7 +158,17 @@ class ControlConnection private constructor(
     }
 
     suspend fun call(method: String, timeoutMs: Long = 15_000, build: JsonObjectBuilder.() -> Unit = {}): JsonObject =
-        withTimeout(timeoutMs) { send(method, buildJsonObject(build)).await() }
+        call(method, buildJsonObject(build), timeoutMs)
+
+    suspend fun call(method: String, payload: JsonObject, timeoutMs: Long = 15_000): JsonObject =
+        withTimeout(timeoutMs) {
+            val request = send(method, payload)
+            try {
+                request.await()
+            } finally {
+                if (!request.isCompleted) request.cancel()
+            }
+        }
 
     /** [clean] ends the client on the server now. Otherwise the server holds it for a resume. */
     fun close(clean: Boolean) {
