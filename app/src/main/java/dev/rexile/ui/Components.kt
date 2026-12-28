@@ -284,8 +284,8 @@ fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> U
         val on = v == selected
         val back by animateColorAsState(if (on) (if (rx.isDark) rx.pressed else Color.White) else Color.Transparent, label = "segment")
         Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(back).clickable(role = Role.RadioButton) { onSelect(v) }.padding(vertical = 8.dp), contentAlignment = Alignment.Center,
-        ) { Text(label, color = if (on) rx.content else rx.secondary, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1) }
+            Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(back).clickable(role = Role.RadioButton) { onSelect(v) }.padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center,
+        ) { Text(label, color = if (on) rx.content else rx.secondary, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1, softWrap = false, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(9.sp, 14.sp, 0.5.sp)) }
     }
 }
 
