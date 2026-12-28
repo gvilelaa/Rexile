@@ -1,15 +1,9 @@
 package dev.rexile.ui
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -67,8 +61,6 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -84,7 +76,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.rexile.R
 import dev.rexile.core.KeySpec
 import dev.rexile.core.Program
 
@@ -156,24 +147,6 @@ private fun ProgramMark(p: Program, height: Dp, modifier: Modifier) {
             fontSize = (height.value * 0.62f).sp, lineHeight = (height.value * 0.75f).sp,
         )
     }
-}
-
-/** Rexile's dinosaur. It bobs where it greets someone, and loses its color when there's no connection. */
-@Composable
-fun Mascot(size: Dp, modifier: Modifier = Modifier, lively: Boolean = false, asleep: Boolean = false) {
-    val bob = if (lively && animated()) {
-        rememberInfiniteTransition(label = "mascot").animateFloat(-1f, 1f, infiniteRepeatable(tween(1_900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bob")
-    } else null
-    Image(
-        painterResource(R.drawable.mascot), null,
-        modifier.size(size).graphicsLayer {
-            val b = bob?.value ?: 0f
-            translationY = b * 5.dp.toPx()
-            rotationZ = b * 1.8f
-            alpha = if (asleep) 0.55f else 1f
-        },
-        colorFilter = if (asleep) ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) else null,
-    )
 }
 
 /** Three dots that breathe while a program works. An agent can work for hours, so they move in small steps. */
