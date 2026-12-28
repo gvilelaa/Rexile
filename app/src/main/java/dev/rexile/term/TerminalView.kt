@@ -93,7 +93,8 @@ class TerminalView(context: Context) : View(context) {
         val inSequence: Boolean get() = false
         fun onPinchIn() {}
         fun onZoom(fontSize: Float, done: Boolean) {}
-        fun onOpenLink(uri: String) {}
+        /** [shown] is the address that the link's own text names, when that's an address. */
+        fun onOpenLink(uri: String, shown: String? = null) {}
         fun onDownload(path: String) {}
 
         /** Called when the view leaves or reaches the newest output. */
@@ -847,12 +848,7 @@ class TerminalView(context: Context) : View(context) {
                     return true
                 }
                 val (x, y) = cell(e.x, e.y)
-                val link = term?.hyperlink(x, y) ?: Links.at(frame, x, y)
-                if (link != null) {
-                    performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    host?.onOpenLink(link)
-                    return true
-                }
+                if (openLinkAt(x, y)) return true
                 if (frame.mouseTracking) {
                     mouse(0, 1, e.x, e.y)
                     mouse(1, 1, e.x, e.y)
@@ -947,6 +943,15 @@ class TerminalView(context: Context) : View(context) {
             private fun pinched() = (round(settings.fontSize * pinch * 2) / 2).coerceIn(6f, 28f)
         },
     ).apply { isQuickScaleEnabled = false }
+
+    private fun openLinkAt(x: Int, y: Int): Boolean {
+        val named = term?.hyperlink(x, y)
+        val shown = Links.at(frame, x, y)
+        val link = named ?: shown ?: return false
+        performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+        host?.onOpenLink(link, if (named != null) shown else null)
+        return true
+    }
 
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {

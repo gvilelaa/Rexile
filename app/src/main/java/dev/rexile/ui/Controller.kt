@@ -99,6 +99,14 @@ sealed interface PalettePage {
     data class Folder(val insert: Boolean) : PalettePage
 }
 
+/** Something to agree to first. */
+class Confirm(val title: String, val text: String, val button: String, val danger: Boolean = true, val run: () -> Unit)
+
+/** One line of text to ask for. */
+class TextAsk(val title: String, val hint: String, val button: String, val value: String = "", val number: Boolean = false, val onDone: (String) -> Unit)
+
+enum class Pick { Photos, Files }
+
 class RenameRequest(val hub: HostHub, val kind: LabelKind, val sessionId: String, val id: String, val current: String)
 
 /** Navigation, plus every action that the palette, menus and other devices can run. */
@@ -119,6 +127,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var relayNotice by mutableStateOf<String?>(null)
     var handoff by mutableStateOf<Screen.Terminal?>(null)
     var terminal: TerminalActions? = null
+    var confirm by mutableStateOf<Confirm?>(null)
+    var ask by mutableStateOf<TextAsk?>(null)
+
     /** Closes that can still be undone, oldest first. [count] is how many of the server's belong to one of ours. */
     data class Closed(val hub: HostHub, val at: Long, val count: Int)
 
@@ -424,22 +435,32 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     // ---- Links and files ----
 
-    fun openLink(hub: HostHub, link: String) {
-        attempt {
-            val parsed = RexLink.parse(link)
-            if (parsed is RexLink.Session) {
-                handle(parsed)
-                return@attempt
+    /**
+     * Opens a link from a terminal. [shown] is the address its text names, if the text is an address. A program can
+     * print one and link to another, so a different one is worth a question.
+     */
+    fun openLink(hub: HostHub, link: String, sessionId: String? = null, blockId: String? = null, shown: String? = null) {
+        when (val kind = LinkPolicy.sort(link, shown)) {
+            is LinkPolicy.Kind.Rex -> handle(kind.link)
+            is LinkPolicy.Kind.File -> if (sessionId != null && blockId != null) downloadFile(hub, sessionId, blockId, kind.path) else say("Rexile needs to know which terminal that file belongs to.")
+            LinkPolicy.Kind.Web -> attempt { browse(Uri.parse(graph.localize(hub, link))) }
+            LinkPolicy.Kind.Disguised -> confirm = Confirm("This link goes somewhere else", "Its text says\n$shown\n\nIt opens\n$link", "Open anyway") { attempt { browse(Uri.parse(graph.localize(hub, link))) } }
+            LinkPolicy.Kind.Mail -> launch(Intent(Intent.ACTION_SENDTO, Uri.parse(link)))
+            LinkPolicy.Kind.App -> confirm = Confirm("Open another app?", "A terminal on ${hub.host.name} links to\n$link", "Open", danger = false) {
+                launch(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE))
             }
-            val target = Uri.parse(graph.localize(hub, link))
-            if (target.scheme == "http" || target.scheme == "https") {
-                CustomTabsIntent.Builder().setShowTitle(true).build().apply { intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }.launchUrl(context, target)
-            } else if (target.scheme == "mailto") {
-                context.startActivity(Intent(Intent.ACTION_SENDTO, target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } else {
-                snackbar.showSnackbar("Rexile doesn't open ${target.scheme}: links.")
-            }
+            LinkPolicy.Kind.Blocked -> say("Rexile doesn't open ${link.substringBefore(':')}: links.")
         }
+    }
+
+    fun say(message: String) = scope.launch { snackbar.showSnackbar(message) }
+
+    fun visit(link: String) = attempt { browse(Uri.parse(link)) }
+
+    private fun browse(target: Uri) = CustomTabsIntent.Builder().setShowTitle(true).build().apply { intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }.launchUrl(context, target)
+
+    private fun launch(i: Intent) {
+        runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { say("No app on this phone opens that link.") }
     }
 
     fun downloadFile(hub: HostHub, sessionId: String, blockId: String, path: String) = attempt {

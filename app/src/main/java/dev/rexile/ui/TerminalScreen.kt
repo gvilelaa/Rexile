@@ -573,7 +573,7 @@ fun PaneView(
                     override val inSequence get() = c.keyHint != null
                     override fun onPinchIn() = c.push(Screen.Overview(hub.host.id, sessionId))
                     override fun onZoom(fontSize: Float, done: Boolean) = calls.onZoom(fontSize, done)
-                    override fun onOpenLink(uri: String) = c.openLink(hub, uri)
+                    override fun onOpenLink(uri: String, shown: String?) = c.openLink(hub, uri, sessionId, blockId, shown)
                     override fun onDownload(path: String) { c.downloadFile(hub, sessionId, blockId, path) }
                     override fun onAtEnd(atEnd: Boolean) = calls.onAtEnd(blockId, atEnd)
                 }

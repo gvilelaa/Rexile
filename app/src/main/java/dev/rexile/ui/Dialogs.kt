@@ -76,6 +76,13 @@ fun Dialogs(c: Controller) {
         )
     }
     c.handoff?.let { HandoffSheet(c, it) }
+    c.confirm?.let { q ->
+        AlertDialog(
+            { c.confirm = null }, title = { Text(q.title) }, text = { Text(q.text) },
+            confirmButton = { TextButton({ c.confirm = null; q.run() }) { Text(q.button, color = if (q.danger) rx.danger else rx.accent) } },
+            dismissButton = { TextButton({ c.confirm = null }) { Text("Cancel") } },
+        )
+    }
 
     val prompts by c.graph.prompts.collectAsStateWithLifecycle()
     prompts.firstOrNull()?.let { ServerPrompt(c, it) }
