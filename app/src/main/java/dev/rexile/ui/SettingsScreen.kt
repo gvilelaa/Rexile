@@ -73,6 +73,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.BuildConfig
 import dev.rexile.Notifier
@@ -220,32 +221,45 @@ private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Se
     if (!access.enabled) Group {
         SettingRow("Allow notifications in Android", "Rexile's notifications are blocked on this device.", onClick = access.openSettings)
     }
-    Group("Program activity", footer = "Sent while Rexile is in the background. A tap opens the program's tab.") {
+    fun openChannel(id: String) = c.context.startActivity(
+        Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, c.context.packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID, id),
+    )
+    // Changed in Android's settings, so it's looked at again on the way back.
+    var silent by remember { mutableStateOf(emptySet<String>()) }
+    LifecycleResumeEffect(Unit) {
+        silent = listOf(Notifier.WAITING, Notifier.FAILED, Notifier.DONE, Notifier.MESSAGES).filterNot(c.graph.notifier::popsUp).toSet()
+        onPauseOrDispose {}
+    }
+    @Composable fun kind(title: String, detail: String, on: Boolean, channel: String, change: (Boolean) -> Unit) {
+        ToggleRow(title, on, detail, change)
+        if (on && access.enabled && channel in silent) SettingRow("$title doesn't pop up", "Turn on pop-ups for it in Android's settings", { Icon(Glyphs.Info, null, Modifier.size(20.dp), tint = rx.warning) }, onClick = { openChannel(channel) })
+    }
+    Group("Agents and programs", footer = "Sent while Rexile is in the background. A tap opens the program's tab.") {
         ToggleRow("Activity Notifications", s.notifyActivity, "When a program reports its status") { v -> set { it.copy(notifyActivity = v) }; ask(v) }
         if (s.notifyActivity) {
             RowDivider()
-            ToggleRow("Blocked", s.notifyBlocked, "It has a question or needs approval") { v -> set { it.copy(notifyBlocked = v) } }
+            kind("Needs You", "It has a question or needs approval", s.notifyBlocked, Notifier.WAITING) { v -> set { it.copy(notifyBlocked = v) } }
             RowDivider()
-            ToggleRow("Error", s.notifyError, "It failed") { v -> set { it.copy(notifyError = v) } }
+            kind("Failed", "It stopped with an error", s.notifyError, Notifier.FAILED) { v -> set { it.copy(notifyError = v) } }
             RowDivider()
-            ToggleRow("Done", s.notifyDone, "It finished") { v -> set { it.copy(notifyDone = v) } }
+            kind("Finished", "It's done, with the last thing it said", s.notifyDone, Notifier.DONE) { v -> set { it.copy(notifyDone = v) } }
         }
     }
-    Group("System notifications") {
-        ToggleRow("Terminal Notifications", s.notifyTerminal, "Let programs send their own, with OSC 9 or OSC 777") { v -> set { it.copy(notifyTerminal = v) }; ask(v) }
-        RowDivider()
-        SettingRow("Sounds and vibration", "In Android's settings, for each kind", onClick = access.openSettings)
+    Group("Terminals") {
+        kind("Terminal Notifications", "Let programs send their own, with OSC 9 or OSC 777", s.notifyTerminal, Notifier.MESSAGES) { v -> set { it.copy(notifyTerminal = v) }; ask(v) }
     }
-    Group("Background", footer = if (s.keepConnected) "Android requires a notice while Rexile stays connected. You can hide it, and the others still arrive."
+    Group("While you're away", footer = if (s.keepConnected) "Android requires a notice while Rexile stays connected. You can hide it, and the others still arrive."
         else "Without Keep Connected, notifications stop 20 seconds after you leave Rexile.") {
         ToggleRow("Keep Connected", s.keepConnected, "Needed for notifications while you're away. Uses more battery.") { v -> set { it.copy(keepConnected = v) } }
         if (s.keepConnected) {
             RowDivider()
-            SettingRow("Hide the connection notice", "Turn off its category in Android", onClick = {
-                c.context.startActivity(Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                    .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, c.context.packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID, Notifier.CONNECTION))
-            })
+            SettingRow("Hide the connection notice", "Turn off its category in Android", onClick = { openChannel(Notifier.CONNECTION) })
         }
+    }
+    Group("On this phone") {
+        SettingRow("Send a test", "See how an alert arrives", chevron = false, onClick = { if (access.enabled) c.graph.notifier.sample() else access.request() })
+        RowDivider()
+        SettingRow("Sounds and pop-ups", "In Android's settings, for each kind", onClick = access.openSettings)
     }
 }
 

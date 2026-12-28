@@ -125,6 +125,11 @@ class Notifier(private val app: Context) {
         )
     }
 
+    /** An alert for someone who wants to see how they arrive on this phone. */
+    fun sample() {
+        if (allowed()) show(SAMPLE, WAITING, Programs.named("Claude Code"), "Claude Code needs you", "This is how an alert looks on this phone.", "Test", PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE), quiet = false)
+    }
+
     /** What happened, as one would say it, and short enough for the width of a pop-up. */
     private fun news(who: String, state: ActivityState, kind: String?) = when (state) {
         ActivityState.Blocked -> when (kind) {
@@ -272,6 +277,7 @@ class Notifier(private val app: Context) {
         const val CONTACT = "program:"
         private const val PROGRAMS = "programs"
         private const val REST = "rest"
+        private const val SAMPLE = "sample"
         private const val COLOR = 0xFF7A3FF2.toInt()
         private const val OPAQUE = 0xFF shl 24
 
