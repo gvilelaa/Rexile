@@ -329,23 +329,27 @@ private fun PaneMap(tab: Tab?, current: String, ink: Ink, modifier: Modifier) {
         delay(1_400)
         show = false
     }
-    val panes = tab?.panes?.filter { it.isTerminal }.orEmpty()
-    AnimatedVisibility(show && panes.size > 1, modifier, enter = fadeIn(tween(100)), exit = fadeOut(tween(260))) {
+    val now = tab?.panes?.filter { it.isTerminal && !it.minimized }.orEmpty()
+    // The map outlives its tab by a moment, while it fades. It then shows what was there.
+    var panes by remember { mutableStateOf(now) }
+    if (now.size > 1 && panes != now) panes = now
+    AnimatedVisibility(show && now.size > 1, modifier, enter = fadeIn(tween(100)), exit = fadeOut(tween(260))) {
         val on = rx.accent
         val off = ink.text.copy(alpha = 0.25f)
         Canvas(Modifier.size(width = 46.dp, height = 30.dp).semantics { contentDescription = "Pane position in the split" }) {
+            if (panes.isEmpty()) return@Canvas
             val left = panes.minOf { it.rect.x }
             val top = panes.minOf { it.rect.y }
             val wide = (panes.maxOf { it.rect.x + it.rect.w } - left).coerceAtLeast(0.001f)
             val tall = (panes.maxOf { it.rect.y + it.rect.h } - top).coerceAtLeast(0.001f)
             val gap = 2.dp.toPx()
-            panes.forEach { p ->
-                drawRoundRect(
-                    if (p.blockId == current) on else off,
-                    topLeft = Offset((p.rect.x - left) / wide * size.width + gap / 2, (p.rect.y - top) / tall * size.height + gap / 2),
-                    size = Size((p.rect.w / wide * size.width - gap).coerceAtLeast(gap), (p.rect.h / tall * size.height - gap).coerceAtLeast(gap)),
-                    cornerRadius = CornerRadius(3.dp.toPx()),
-                )
+            // Floating windows lie over the tiled panes, and the one on screen over everything.
+            panes.sortedBy { if (it.blockId == current) 2 else if (it.floating) 1 else 0 }.forEach { p ->
+                val at = Offset((p.rect.x - left) / wide * size.width + gap / 2, (p.rect.y - top) / tall * size.height + gap / 2)
+                val area = Size((p.rect.w / wide * size.width - gap).coerceAtLeast(gap), (p.rect.h / tall * size.height - gap).coerceAtLeast(gap))
+                val round = CornerRadius(3.dp.toPx())
+                if (p.floating) drawRoundRect(ink.back, at - Offset(gap / 2, gap / 2), Size(area.width + gap, area.height + gap), round)
+                drawRoundRect(if (p.blockId == current) on else off, at, area, round)
             }
         }
     }
