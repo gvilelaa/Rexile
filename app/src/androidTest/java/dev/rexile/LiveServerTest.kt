@@ -1,0 +1,191 @@
+package dev.rexile
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.rexile.core.ClientInfo
+import dev.rexile.core.GridSize
+import dev.rexile.core.HostHub
+import dev.rexile.core.KeyInput
+import dev.rexile.core.LinkState
+import dev.rexile.core.PortForwarder
+import dev.rexile.core.StreamState
+import dev.rexile.core.TerminalSession
+import dev.rexile.core.UploadItem
+import dev.rexile.core.download
+import dev.rexile.core.upload
+import dev.rexile.data.AppStore
+import dev.rexile.data.Host
+import dev.rexile.net.Router
+import dev.rexile.net.SshPrompts
+import dev.rexile.net.Tailscale
+import dev.rexile.term.NativeTerminal
+import dev.rexile.term.Themes
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.net.URL
+
+/**
+ * Runs against a real Rex server. Start a throwaway one on the computer with
+ * scripts/test-server.sh, then run the connected tests with an emulator.
+ */
+@RunWith(AndroidJUnit4::class)
+class LiveServerTest {
+    private val context: Context = ApplicationProvider.getApplicationContext()
+    private val server = InstrumentationRegistry.getArguments().getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var hub: HostHub
+    private var made: String? = null
+
+    @Before fun connect() = runBlocking {
+        val store = AppStore(context)
+        hub = HostHub(Host(name = "test", addresses = listOf(server)), Router(store, Tailscale(context), SshPrompts()), { ClientInfo("Rexile", "test", "test") }, scope)
+        hub.start()
+        val up = runCatching { withTimeout(8_000) { hub.state.first { it.link == LinkState.Online } } }.isSuccess
+        assumeTrue("No Rex server at $server: ${hub.state.value.error}", up)
+    }
+
+    @After fun clean() = runBlocking {
+        made?.let { runCatching { hub.closeSession(it) } }
+        hub.stop(clean = true)
+        scope.cancel()
+    }
+
+    private suspend fun open(): TerminalSession {
+        val (session, block) = hub.newSession("test")
+        made = session
+        val t = TerminalSession(hub, session, block, { Themes.builtIn[0] }, {}, scope)
+        t.setGrid(GridSize(60, 30, 10, 20))
+        t.setOwning(true)
+        withTimeout(10_000) { t.state.first { it == StreamState.Live } }
+        withTimeout(5_000) { while (frame(t).cols != 60) delay(50) }
+        return t
+    }
+
+    private fun frame(t: TerminalSession) = NativeTerminal.Frame().also { t.terminal.value?.update(it) }
+
+    private fun text(t: TerminalSession): String {
+        val f = NativeTerminal.Frame()
+        val term = t.terminal.value ?: return ""
+        term.invalidate()
+        if (!term.update(f)) return ""
+        return (0 until f.rows).joinToString("\n") { y ->
+            (0 until f.cols).joinToString("") { x ->
+                val i = f.index(x, y)
+                val cp = f.cells.get(i)
+                if (cp == 0 || f.cells.get(i + 3) and NativeTerminal.GRAPHEME != 0) " " else String(Character.toChars(cp))
+            }.trimEnd()
+        }
+    }
+
+    private suspend fun waitFor(t: TerminalSession, what: String) {
+        val ok = runCatching { withTimeout(8_000) { while (what !in text(t)) delay(50) } }.isSuccess
+        assertTrue("Didn't find '$what' in:\n${text(t)}", ok)
+    }
+
+    @Test fun decodesTheSnapshotAndFollowsOutput() = runBlocking {
+        val t = open()
+        t.type("echo re\"\"xile-$((40+2)) ção\n")
+        waitFor(t, "rexile-42 ção")
+        val f = frame(t)
+        assertEquals(60, f.cols)
+        assertEquals(30, f.rows)
+        t.close()
+    }
+
+    @Test fun sendsKeysInOrder() = runBlocking {
+        val t = open()
+        t.type("echo abXc")
+        t.key(KeyInput.parse("left")!!)
+        t.key(KeyInput("backspace"))
+        t.key(KeyInput.parse("ctrl+e")!!)
+        for (c in "defghijklmnop") t.type(c.toString())
+        t.key(KeyInput("enter"))
+        waitFor(t, "\nabcdefghijklmnop")
+        t.close()
+    }
+
+    @Test fun drawsColorsAndGraphemes() = runBlocking {
+        val t = open()
+        t.type("printf '\\n\\033[31;1mR\\033[0m\\033[48;2;1;2;3mB\\033[0m 👩‍💻 字\\n'\n")
+        waitFor(t, "字")
+        val term = t.terminal.value!!
+        term.invalidate()
+        val f = NativeTerminal.Frame().also { term.update(it) }
+        val y = (0 until f.rows).last { row -> f.cells.get(f.index(0, row)) == 'R'.code && f.cells.get(f.index(1, row)) == 'B'.code }
+        assertEquals(Themes.builtIn[0].ansi[1], f.cells.get(f.index(0, y) + 1))
+        assertTrue(f.cells.get(f.index(0, y) + 3) and NativeTerminal.BOLD != 0)
+        assertEquals(0xFF010203.toInt(), f.cells.get(f.index(1, y) + 2))
+        val emoji = f.index(3, y)
+        assertTrue(f.cells.get(emoji + 3) and NativeTerminal.GRAPHEME != 0)
+        assertEquals("👩‍💻", term.grapheme(f.cells.get(emoji)))
+        t.close()
+    }
+
+    @Test fun selectsAndScrolls() = runBlocking {
+        val t = open()
+        t.type("clear; seq 1 200; echo pick-me-now\n")
+        waitFor(t, "\npick-me-now")
+        val term = t.terminal.value!!
+        val f = frame(t)
+        val row = text(t).lines().indexOfLast { it == "pick-me-now" }
+        assertTrue(term.selectWord(1, row))
+        assertEquals("pick-me-now", term.selectionText())
+        assertTrue(f.scrollTotal > 150)
+        term.scroll(-50)
+        assertTrue("pick-me-now" !in text(t))
+        term.scrollToBottom()
+        assertTrue("pick-me-now" in text(t))
+        t.close()
+    }
+
+    @Test fun movesFilesBothWays() = runBlocking {
+        val t = open()
+        val body = ByteArray(300_000) { (it * 7).toByte() }
+        hub.upload(t.sessionId, t.blockId, listOf(UploadItem("up load.bin", body.size.toLong()) { body.inputStream() }))
+        waitFor(t, "load.bin")
+        t.key(KeyInput.parse("ctrl+u")!!)
+        t.type("printf 'from-server' > dl-test.txt; echo wrote\n")
+        waitFor(t, "\nwrote")
+        val d = hub.download(t.sessionId, t.blockId, "dl-test.txt", context.cacheDir)
+        assertEquals("from-server", d.file.readText())
+        t.type("rm dl-test.txt\n")
+        t.close()
+    }
+
+    @Test fun forwardsPorts() = runBlocking {
+        val t = open()
+        t.type("python3 -m http.server 18099 --bind 127.0.0.1\n")
+        waitFor(t, "Serving HTTP")
+        val fwd = PortForwarder(hub, "127.0.0.1", 18099, 0, scope)
+        val page = kotlinx.coroutines.withContext(Dispatchers.IO) { URL("http://127.0.0.1:${fwd.localPort}/").readText() }
+        assertTrue("Directory listing" in page)
+        fwd.close()
+        t.key(KeyInput.parse("ctrl+c")!!)
+        t.close()
+    }
+
+    @Test fun reportsProgramStatus() = runBlocking {
+        val t = open()
+        t.type("printf '\\033]7501;state=blocked:kind=permission:app=claude:msg=QWxsb3c/\\033\\\\'\n")
+        val s = withTimeout(5_000) { hub.state.first { it.blocks[t.blockId]?.status != null } }.blocks[t.blockId]!!.status!!
+        assertEquals("Allow?", s.message)
+        assertNotNull(s.app)
+        t.close()
+    }
+}

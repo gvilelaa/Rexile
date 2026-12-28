@@ -113,4 +113,5 @@ dependencies {
     testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.test.runner)
     androidTestImplementation(libs.test.ext)
+    androidTestImplementation("androidx.test:core:1.7.0")
 }
