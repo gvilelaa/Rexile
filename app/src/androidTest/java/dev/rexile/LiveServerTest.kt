@@ -101,6 +101,29 @@ class LiveServerTest {
         }
     }
 
+    @Test fun offlineWaitsForManualRetry() = runBlocking {
+        val u = java.net.URI(server)
+        val proxy = FlakyProxy(u.host, u.port)
+        try {
+            proxy.cut()
+            hub.configure(hub.host.copy(addresses = listOf(proxy.url)))
+            withTimeout(20_000) { hub.state.first { it.link == LinkState.Failed } }
+            val drops = hub.state.value.drops
+            assertEquals(3, drops)
+            proxy.up = true
+            hub.nudge()
+            hub.start()
+            delay(1000)
+            assertEquals(LinkState.Failed, hub.state.value.link)
+            assertEquals(drops, hub.state.value.drops)
+            hub.restart()
+            withTimeout(8000) { hub.state.first { it.link == LinkState.Online } }
+            Unit
+        } finally {
+            proxy.close()
+        }
+    }
+
     @Test fun losesNoOutputWhenConnectionsDrop() = runBlocking {
         val u = java.net.URI(server)
         val proxy = FlakyProxy(u.host, u.port)

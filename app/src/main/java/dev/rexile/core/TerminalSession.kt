@@ -94,6 +94,8 @@ class TerminalSession(
         var failures = 0
         while (!closed) {
             var stream: Stream? = null
+            var openedAt = 0L
+            var reason: String? = null
             try {
                 hub.online.first { it }
                 hub.ensureAttached(sessionId)
@@ -105,20 +107,17 @@ class TerminalSession(
                 claimOnce()
                 val ticket = hub.ticket(sessionId, blockId, "terminal", TERMINAL_PROTOCOL)
                 val (channel, welcome) = DataChannel.open(route.url, route.http, TERMINAL_PROTOCOL, Handshake.hello(ticket))
+                openedAt = System.nanoTime()
                 stream = begin(welcome.nonce)
                 if (!follow(stream.term, channel, welcome)) return
-                failures = 0
+                reason = "The terminal stream closed."
             } catch (e: CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
             } catch (e: Throwable) {
-                failures++
+                reason = e.message
                 if (e is RexException && (e.code == "not_found" || e.code == "session_not_found")) {
                     streamState.value = StreamState.Ended
                     return
-                }
-                if (failures >= 4) {
-                    error.value = e.message
-                    streamState.value = StreamState.Failed
                 }
             } finally {
                 stream?.let {
@@ -127,8 +126,17 @@ class TerminalSession(
                     it.pump.join()
                 }
             }
-            if (streamState.value == StreamState.Live) streamState.value = StreamState.Reconnecting
-            delay(minOf(300L shl minOf(failures, 5), 8_000L))
+            if (openedAt != 0L && System.nanoTime() - openedAt > 20_000_000_000L) failures = 0
+            failures++
+            if (failures >= 3) {
+                error.value = reason ?: "The terminal took too long to answer."
+                streamState.value = StreamState.Failed
+                streamState.first { it != StreamState.Failed }
+                failures = 0
+            } else {
+                streamState.value = StreamState.Reconnecting
+                delay(if (failures == 1) 800L else 4_000L)
+            }
         }
     }
 
@@ -199,8 +207,8 @@ class TerminalSession(
 
     private suspend fun resume(token: ByteArray, received: Long, retainMs: Long): Pair<DataChannel, Handshake.DataWelcome>? {
         val deadline = System.currentTimeMillis() + retainMs
-        var wait = 150L
-        while (System.currentTimeMillis() < deadline) {
+        repeat(2) { attempt ->
+            if (System.currentTimeMillis() >= deadline || hub.state.value.link != LinkState.Online) return null
             try {
                 val route = hub.route()
                 return DataChannel.open(route.url, route.http, TERMINAL_PROTOCOL, Handshake.resume(token, received))
@@ -212,8 +220,7 @@ class TerminalSession(
             } catch (e: Throwable) {
                 Log.i(TAG, "Resume attempt failed: ${e.message}")
             }
-            delay(wait)
-            wait = minOf(wait * 2, 3_000)
+            if (attempt == 0) delay(500)
         }
         return null
     }

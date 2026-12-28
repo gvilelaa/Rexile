@@ -23,8 +23,8 @@ reporting, and it connects only to the servers you add.
 - **Sessions from every host** in one list, with search and filters. The eye groups agents by what they're doing:
   waiting on you, working, done. Drag the **+** onto a session to open a tab there.
 - **Notifications** when an agent needs approval or finishes. A tap opens that pane.
-- **Connections that survive.** After a drop, streams resume where they stopped or reload from the server's snapshot,
-  so no output is lost.
+- **Reconnection.** After a drop, streams resume where they stopped or reload from the server's snapshot.
+  Rexile makes up to two automatic retries. Use **Try again** or the host's **Reconnect** action after that.
 - **Input for phones.** A key bar you can rearrange, with an arrow joystick, modifiers that lock on a double tap, second
   keys on a slide up, and a row of keys that suits the program on screen. A composer floats over the terminal for long
   prompts, stays open after sending, and takes recent photos, the camera or files. Pinch to change the text size.

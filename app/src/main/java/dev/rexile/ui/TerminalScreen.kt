@@ -599,7 +599,8 @@ fun PaneView(
                 }
             }
         }
-        val waiting = stream != StreamState.Live
+        val failed = stream == StreamState.Failed || st.link == LinkState.Failed
+        val waiting = stream != StreamState.Live || failed
         AnimatedVisibility(waiting, Modifier.align(Alignment.Center), enter = fadeIn(tween(250, delayMillis = 450)), exit = fadeOut()) {
             Floating(shape = RoundedCornerShape(22.dp), elevation = 12.dp) {
                 Column(Modifier.widthIn(max = 300.dp).padding(horizontal = 22.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -608,10 +609,10 @@ fun PaneView(
                         return@Column
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (stream != StreamState.Failed) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(16.dp), strokeWidth = 2.dp)
+                        if (!failed) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(16.dp), strokeWidth = 2.dp)
                         Text(
                             when {
-                                stream == StreamState.Failed -> "Can't show this terminal"
+                                failed -> "Can't show this terminal"
                                 st.link != LinkState.Online -> "Reconnecting to ${hub.host.name}…"
                                 else -> "Opening…"
                             },
@@ -621,7 +622,7 @@ fun PaneView(
                     val why = error ?: st.error.takeIf { st.link == LinkState.Failed }
                     if (why != null) {
                         Text(why, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary, textAlign = TextAlign.Center)
-                        BigButton("Try again", { session.retry(); hub.nudge() }, Modifier.padding(top = 14.dp), main = false, height = 40.dp)
+                        BigButton("Try again", { session.retry(); if (st.link == LinkState.Failed) hub.restart() else hub.nudge() }, Modifier.padding(top = 14.dp), main = false, height = 40.dp)
                     }
                 }
             }

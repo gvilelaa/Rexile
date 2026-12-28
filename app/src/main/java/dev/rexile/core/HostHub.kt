@@ -10,7 +10,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -40,9 +41,11 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.util.UUID
 
-internal fun reconnectDelay(attempt: Int, fatal: Boolean, background: Boolean): Long {
-    if (fatal) return if (background) 300_000L else 60_000L
-    return minOf(500L shl (attempt - 1).coerceIn(0, 8), if (background) 120_000L else 15_000L)
+/** A short outage gets two more attempts. After that wait for an explicit retry. */
+internal fun reconnectDelay(attempt: Int, fatal: Boolean, background: Boolean): Long? = when {
+    fatal || attempt >= 3 -> null
+    attempt == 1 -> if (background) 5_000L else 2_000L
+    else -> if (background) 30_000L else 10_000L
 }
 
 enum class LinkState { Off, Connecting, Online, Reconnecting, Failed }
@@ -135,10 +138,7 @@ class HostHub(
     @Volatile var background = false
 
     fun start() {
-        if (runner?.isActive == true) {
-            if (live.value == null) wake.trySend(Unit)
-            return
-        }
+        if (runner?.isActive == true) return
         runner = scope.launch { run() }
     }
 
@@ -149,8 +149,9 @@ class HostHub(
         val l = live.value
         live.value = null
         l?.conn?.close(clean)
+        job.cancel()
         scope.launch(Dispatchers.IO) {
-            job.cancelAndJoin()
+            job.join()
             l?.route?.close()
         }
         if (clean) reconnectToken = null
@@ -165,12 +166,13 @@ class HostHub(
 
     /** Skips the current backoff, such as when the network came back. */
     fun nudge() {
-        wake.trySend(Unit)
+        if (state.value.link == LinkState.Reconnecting) wake.trySend(Unit)
     }
 
     private suspend fun run() {
         var attempt = 0
         while (true) {
+            wake.tryReceive()
             mutable.update { it.copy(link = if (it.views.isEmpty() && it.connectedAt == 0L) LinkState.Connecting else LinkState.Reconnecting) }
             val started = System.currentTimeMillis()
             val error = try {
@@ -180,17 +182,22 @@ class HostHub(
             } catch (e: Throwable) {
                 e
             }
+            // close() completes the deferred with a CancellationException as
+            // its value. A deliberate restart must not count as a network drop.
+            if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
+            currentCoroutineContext().ensureActive()
             val connectedAt = mutable.value.connectedAt
             if (connectedAt >= started && System.currentTimeMillis() - connectedAt > 20_000) attempt = 0
             attempt++
             val fatal = error is RexException && error.code == "forbidden"
+            val wait = reconnectDelay(attempt, fatal, background)
             mutable.update {
                 it.copy(
-                    link = if (attempt >= 3 || fatal || it.connectedAt == 0L) LinkState.Failed else LinkState.Reconnecting,
+                    link = if (wait == null) LinkState.Failed else LinkState.Reconnecting,
                     error = readable(error), route = null, drops = it.drops + 1,
                 )
             }
-            val wait = reconnectDelay(attempt, fatal, background)
+            if (wait == null) kotlinx.coroutines.awaitCancellation()
             withTimeoutOrNull(wait) { wake.receive() }
         }
     }
@@ -444,10 +451,15 @@ class HostHub(
     }
 
     /** Data streams and ownership need a real attachment, which attach_all isn't. */
-    suspend fun ensureAttached(sessionId: String) = attachLock.withLock {
-        if (sessionId !in attached) {
-            call("session.attach") { put("session_id", sessionId) }
-            attached += sessionId
+    suspend fun ensureAttached(sessionId: String) {
+        // Bootstrap itself needs attachLock before it can publish the live connection.
+        val connection = awaitLive()
+        attachLock.withLock {
+            if (live.value !== connection) throw RexException("offline", "The connection changed.")
+            if (sessionId !in attached) {
+                connection.conn.call("session.attach") { put("session_id", sessionId) }
+                attached += sessionId
+            }
         }
     }
 

@@ -7,17 +7,16 @@ import dev.rexile.core.reconnectDelay
 import dev.rexile.core.needsAlertAfter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PerformanceTest {
-    @Test fun retriesQuicklyThenBacksOffWhileAway() {
-        for (attempt in 1..5) {
-            assertEquals(reconnectDelay(attempt, false, false), reconnectDelay(attempt, false, true))
+    @Test fun stopsAfterTwoRetriesAndNeverRetriesForbidden() {
+        for (background in listOf(true, false)) {
+            assertTrue(reconnectDelay(2, false, background)!! > reconnectDelay(1, false, background)!!)
+            assertNull(reconnectDelay(3, false, background))
+            assertNull(reconnectDelay(1, true, background))
         }
-        assertEquals(500L, reconnectDelay(1, false, true))
-        assertEquals(15_000L, reconnectDelay(100, false, false))
-        assertEquals(120_000L, reconnectDelay(100, false, true))
-        assertEquals(300_000L, reconnectDelay(1, true, true))
     }
 
     @Test fun reconnectOnlyReportsNewNotableStatus() {
