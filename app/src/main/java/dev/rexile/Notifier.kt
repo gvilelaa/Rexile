@@ -228,6 +228,7 @@ class Notifier(private val app: Context) {
 
     /** Takes back what someone has dealt with elsewhere, such as an approval given on the computer. */
     fun settle(hub: HostHub, blocks: Map<String, dev.rexile.core.BlockInfo>) {
+        if (waiting.isEmpty()) return
         val prefix = "${hub.host.id}/"
         // A dropped connection says nothing about its terminals.
         if (hub.state.value.link != LinkState.Online) return
@@ -295,7 +296,11 @@ class ConnectionService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        CheckUp.schedule(this)
+        scope.launch {
+            graph.network.collect { up ->
+                if (up) CheckUp.schedule(this@ConnectionService) else CheckUp.cancel(this@ConnectionService)
+            }
+        }
         scope.launch(Dispatchers.Default) {
             graph.hubs.collectLatest { hubs ->
                 if (hubs.none { it.host.enabled }) {
@@ -303,8 +308,8 @@ class ConnectionService : Service() {
                     return@collectLatest
                 }
                 // Coalesce bursts, and never wake the service for an unchanged summary.
-                combine(hubs.map { it.state }) { Unit }.conflate()
-                    .map { summary(hubs) }.distinctUntilChanged().collect { next ->
+                combine(hubs.map { h -> h.state.map { it.link == LinkState.Online }.distinctUntilChanged() }) { summary(hubs) }
+                    .distinctUntilChanged().conflate().collect { next ->
                         if (next != last) {
                             last = next
                             getSystemService(NotificationManager::class.java).notify(1, build(next))
@@ -362,7 +367,7 @@ class ConnectionService : Service() {
  */
 class CheckUp : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (!ConnectionService.running) return
+        if (!ConnectionService.running || !context.graph.network.value || context.graph.foreground.value) return
         schedule(context)
         // Keeps the phone awake until it's done, for 10 seconds at most.
         val pending = goAsync()

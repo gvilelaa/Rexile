@@ -81,31 +81,8 @@ class TerminalSession(
     }
 
     init {
-        // The desktop can take the block without interrupting this data stream.
-        scope.launch {
-            combine(hub.state, hub.visibleBlocks, owning) { state, visible, wanted ->
-                if (wanted && blockId in visible && state.link == LinkState.Online)
-                    state.findBlock(blockId)?.third?.owner?.takeUnless { it == hub.clientId }
-                else null
-            }.distinctUntilChanged().collectLatest { other ->
-                if (other == null) return@collectLatest
-                delay(250)
-                try {
-                    hub.ensureAttached(sessionId)
-                    claiming.withLock {
-                        if (owning.value && blockId in hub.visibleBlocks.value &&
-                            hub.state.value.findBlock(blockId)?.third?.owner == other) {
-                            claim()
-                            claimed = true
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "Could not restore the phone's terminal size", e)
-                }
-            }
-        }
+        // A parked terminal has no size to defend and needn't follow every change on the host.
+        scope.launch { owning.collectLatest { if (it) watchOwnership() } }
         scope.launch(Dispatchers.IO) {
             streaming.collectLatest { active ->
                 val on = active && state.value != StreamState.Ended
@@ -114,6 +91,32 @@ class TerminalSession(
                     streamState.value = if (terminal.value == null) StreamState.Loading else StreamState.Reconnecting
                     run()
                 }
+            }
+        }
+    }
+
+    /** The desktop can take the block without interrupting this data stream. */
+    private suspend fun watchOwnership() {
+        combine(hub.state, hub.visibleBlocks) { state, visible ->
+            if (blockId in visible && state.link == LinkState.Online)
+                state.findBlock(blockId)?.third?.owner?.takeUnless { it == hub.clientId }
+            else null
+        }.distinctUntilChanged().collectLatest { other ->
+            if (other == null) return@collectLatest
+            delay(250)
+            try {
+                hub.ensureAttached(sessionId)
+                claiming.withLock {
+                    if (owning.value && blockId in hub.visibleBlocks.value &&
+                        hub.state.value.findBlock(blockId)?.third?.owner == other) {
+                        claim()
+                        claimed = true
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not restore the phone's terminal size", e)
             }
         }
     }

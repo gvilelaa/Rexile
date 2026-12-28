@@ -112,6 +112,7 @@ class HostHub(
     private suspend fun loadKeymap(conn: ControlConnection, from: Any? = null) {
         val o = offer() ?: return
         if (from != null && keys.value != null && keymapFrom == from to o) return
+        if (defer { keys = true }) return
         runCatching { Keymap.parse(conn.call("client.keymap") { o.forEach { (k, v) -> put(k, v) } }) }.onSuccess {
             keys.value = it
             keymapFrom = from?.let { f -> f to o }
@@ -185,13 +186,18 @@ class HostHub(
     /** While the app is away, only what's worth a notification matters. The rest waits until someone looks. */
     @Volatile var background = false
         set(v) {
-            field = v
-            if (!v) {
-                if (unanswered) wake.trySend(Unit)
-                flushSoon()
-                checkUp()
-                live.value?.conn?.let { conn -> scope.launch { catchUp(conn) } }
+            val pending = synchronized(refreshing) {
+                field = v
+                if (v) return
+                deferred.also { deferred = DeferredReads() }
             }
+            if (unanswered) wake.trySend(Unit)
+            flushSoon()
+            val conn = live.value?.conn ?: return nudge()
+            // A short app switch often already has fresh replies to the release of the terminal.
+            if (!conn.recent()) checkUp() else conn.asked.trySend(Unit)
+            if (pending.keys) scope.launch { loadKeymap(conn) }
+            if (pending.list || pending.views.isNotEmpty() || pending.blocks) scope.launch { refreshSessions(conn, pending) }
         }
 
     /** Makes sure now that the connection still works, as after a change of network or a long sleep. */
@@ -201,27 +207,36 @@ class HostHub(
         beat(conn)
     }
 
+    private fun ControlConnection.recent() =
+        askedAt == 0L && android.os.SystemClock.elapsedRealtime() - lastMessageMs < 20_000L
+
     /** [checkUp], for when Android wakes the app for only a few seconds. Returns once it's known how things are. */
     suspend fun checkUpAndWait() {
-        val began = System.nanoTime()
+        if (!networkUp() || unanswered) return
         val l = live.value
-        checkUp()
+        if (l != null && l.conn.recent()) return
         withTimeoutOrNull(9_000) {
-            if (l != null) while (l.route.heardAt < began && !l.conn.closed.isCompleted) delay(50)
-            // Back online, or it's clear that this won't be the time.
-            if (l == null || l.conn.closed.isCompleted) state.first { it.link == LinkState.Online || it.link == LinkState.Off }
+            if (l == null) nudge() else {
+                hurry = true
+                val reply = beat(l.conn)
+                reply.join()
+                if (!reply.isCancelled && live.value === l) return@withTimeoutOrNull
+            }
+            state.first { it.link == LinkState.Off || it.link == LinkState.Online && live.value !== l }
         }
     }
 
     /** The smallest thing that the server answers. Naming this client what it's called already changes nothing. */
-    private fun beat(conn: ControlConnection) {
+    private fun beat(conn: ControlConnection): Job {
         val at = System.nanoTime()
-        conn.send("client.set_label", buildJsonObject { put("label", shortLabel(clientInfo().label)) }).invokeOnCompletion { e ->
+        val reply = conn.send("client.set_label", buildJsonObject { put("label", shortLabel(clientInfo().label)) })
+        reply.invokeOnCompletion { e ->
             if (e == null) {
                 val took = (System.nanoTime() - at) / 1_000_000
                 rttMs = if (rttMs == 0L) took else (rttMs * 3 + took) / 4
             }
         }
+        return reply
     }
 
     /**
@@ -245,6 +260,11 @@ class HostHub(
                 continue
             }
             hurry = false
+            if (background && !networkUp()) {
+                // A network change or a return to the app will probe this socket and wake the watch.
+                conn.asked.receive()
+                continue
+            }
             val left = (if (background) 240_000L else 20_000L) - (now - l.route.heardAt) / 1_000_000
             if (left <= 0) beat(conn) else withTimeoutOrNull(left) { conn.asked.receive() }
         }
@@ -281,7 +301,7 @@ class HostHub(
 
     /** Skips the current backoff, such as when the network came back. */
     fun nudge() {
-        if (!unanswered && (state.value.link == LinkState.Reconnecting || state.value.link == LinkState.Failed)) wake.trySend(Unit)
+        if (!unanswered && state.value.link != LinkState.Online) wake.trySend(Unit)
         hintFlow.tryEmit(Unit)
     }
 
@@ -292,6 +312,11 @@ class HostHub(
         var attempt = 0
         while (true) {
             wake.tryReceive()
+            // Android reports when a network returns. Don't dial or run a retry timer during an outage.
+            if (background && !networkUp()) {
+                wake.receive()
+                continue
+            }
             // A server that's been out of reach for a while stays marked so, instead of flickering with every attempt.
             if (attempt < GIVE_UP) mutable.update { it.copy(link = if (it.views.isEmpty() && it.connectedAt == 0L) LinkState.Connecting else LinkState.Reconnecting) }
             val started = System.currentTimeMillis()
@@ -329,7 +354,7 @@ class HostHub(
                 attempt = 0
                 continue
             }
-            // Without a network, only its return matters. A little chance keeps several phones from coming back in step.
+            if (background && !networkUp()) continue
             val patient = if (networkUp()) wait + (wait * Math.random() / 5).toLong() else 300_000L
             // Something changed for the better, so start over with quick attempts, if someone is there to see it.
             if (withTimeoutOrNull(patient) { wake.receive() } != null && !background) attempt = 0
@@ -535,8 +560,7 @@ class HostHub(
 
     /** Asks about every terminal, those on screen first. In the background only the agents matter. */
     private suspend fun loadBlocks(conn: ControlConnection) = coroutineScope {
-        val quiet = background
-        if (quiet) stale = true
+        val quiet = defer { blocks = true }
         val before = mutable.value.blocks
         val on = visibleBlocks.value
         val panes = mutable.value.sessions.flatMap { v -> v.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { v.id to it.blockId } }.sortedByDescending { it.second in on }
@@ -617,14 +641,18 @@ class HostHub(
         }
     }
 
-    /** Whether changes were left unread while the app was away. */
-    @Volatile private var stale = false
+    /** A change of owner is common on leaving. Re-read just that layout, even on a host with hundreds of panes. */
+    private class DeferredReads(var list: Boolean = false) {
+        val views = HashSet<String>()
+        var blocks = false
+        var keys = false
+    }
+    private var deferred = DeferredReads()
 
-    private suspend fun catchUp(conn: ControlConnection) {
-        if (!stale) return
-        stale = false
-        refreshSessions(conn, all = true)
-        loadBlocks(conn)
+    private inline fun defer(mark: DeferredReads.() -> Unit): Boolean = synchronized(refreshing) {
+        if (!background) return false
+        deferred.mark()
+        true
     }
 
     fun markAllRead() {
@@ -647,7 +675,7 @@ class HostHub(
         val p = e.payload
         when (e.type) {
             "keymap_changed" -> scope.launch { loadKeymap(conn) }
-            "session_created", "session_destroyed", "session_moved" -> if (background) stale = true else scope.launch { refreshSessions(conn) }
+            "session_created", "session_destroyed", "session_moved" -> if (!defer { list = true }) scope.launch { refreshSessions(conn) }
             "session_event" -> {
                 val sid = p.str("session_id") ?: return
                 val ev = p.obj("event") ?: return
@@ -716,19 +744,23 @@ class HostHub(
         }
     }
 
-    private suspend fun refreshSessions(conn: ControlConnection, all: Boolean = false) {
-        val ids = runCatching { conn.call("session.list") }.getOrNull()?.arr("sessions")?.objects()?.mapNotNull { it.str("session_id") } ?: return
-        val present = ids.toHashSet()
-        mutable.update { s -> s.copy(order = ids, views = s.views.filterKeys(present::contains)) }
-        coroutineScope { for (id in ids) if (all || id !in mutable.value.views) launch { fetchView(conn, id, blocks = !all) } }
+    private suspend fun refreshSessions(conn: ControlConnection, pending: DeferredReads = DeferredReads(list = true)) {
+        val changed = pending.views
+        if (pending.list) {
+            val ids = runCatching { conn.call("session.list") }.getOrNull()?.arr("sessions")?.objects()?.mapNotNull { it.str("session_id") } ?: return
+            val present = ids.toHashSet()
+            mutable.update { s -> s.copy(order = ids, views = s.views.filterKeys(present::contains)) }
+            changed.retainAll(present)
+            ids.filterNotTo(changed, mutable.value.views::containsKey)
+        }
+        coroutineScope { for (id in changed) launch { fetchView(conn, id, blocks = !pending.blocks) } }
+        // Only a reconnect in the background skipped reading process and title for every pane.
+        if (pending.blocks) loadBlocks(conn)
     }
 
     /** Coalesces a burst of layout changes into one or two reads. */
     private fun refreshView(conn: ControlConnection, id: String, scope: CoroutineScope) {
-        if (background) {
-            stale = true
-            return
-        }
+        if (defer { views += id }) return
         synchronized(refreshing) { if (!refreshing.add(id)) return }
         scope.launch {
             try {
@@ -741,13 +773,16 @@ class HostHub(
     }
 
     private suspend fun fetchView(conn: ControlConnection, id: String, blocks: Boolean = true) {
+        if (defer { views += id }) return
         val v = readView(conn, id) ?: return
+        val previous = mutable.value.views[id]
         mutable.update { s ->
             if ((s.views[id]?.revision ?: -1) > v.revision) s else s.copy(views = s.views + (id to v), order = if (id in s.order) s.order else s.order + id)
         }
         if (blocks) coroutineScope {
+            val known = previous?.tabs?.flatMap { it.panes }?.mapTo(HashSet()) { it.blockId }.orEmpty()
             for (tab in v.tabs) for (pane in tab.panes) {
-                if (!pane.isTerminal || pane.blockId in mutable.value.blocks) continue
+                if (!pane.isTerminal || pane.blockId in known && pane.blockId in mutable.value.blocks) continue
                 launch {
                     val got = readBlock(conn, v.id, pane.blockId)
                     editBlock(pane.blockId, soon = true, kind = "read") { it.with(pane.blockId, got) }

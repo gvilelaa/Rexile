@@ -23,8 +23,12 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,6 +63,139 @@ class NetworkCostTest {
     }
 
     private fun log(s: String) { Log.i("COST", s) }
+
+    @Test fun defaultModeDisconnectsAfterGraceAndCanReopen() = runBlocking {
+        val graph = context.graph
+        assumeTrue(graph.store.hosts.value.isEmpty() && !graph.foreground.value && !graph.settings.value.keepConnected)
+        try {
+            graph.store.hosts.update { listOf(Host(name = "phone", addresses = listOf(net.url))) }
+            val h = withTimeout(5_000) { graph.hubs.first { it.isNotEmpty() }.first() }
+            withContext(Dispatchers.Main) { graph.enterForeground() }
+            withTimeout(10_000) { h.state.first { it.link == LinkState.Online } }
+            val start = android.os.SystemClock.elapsedRealtime()
+            withContext(Dispatchers.Main) { graph.leaveForeground() }
+            withTimeout(25_000) { h.state.first { it.link == LinkState.Off } }
+            val elapsed = android.os.SystemClock.elapsedRealtime() - start
+            log("default disconnect after ${elapsed}ms")
+            assertTrue(elapsed >= 19_900)
+            assertTrue(!ConnectionService.running)
+            net.reset()
+            delay(1_500)
+            assertEquals(0, net.connections.get())
+            withContext(Dispatchers.Main) { graph.enterForeground() }
+            withTimeout(10_000) { h.state.first { it.link == LinkState.Online } }
+            assertTrue(net.connections.get() > 0)
+        } finally {
+            withContext(Dispatchers.Main) {
+                if (graph.foreground.value) graph.leaveForeground()
+                graph.disconnectAll()
+                graph.store.hosts.update { emptyList() }
+            }
+        }
+    }
+
+    @Test fun backgroundChecksWaitForConnectivityAndReuseRecentReplies() = runBlocking {
+        val online = java.util.concurrent.atomic.AtomicBoolean(false)
+        val h = HostHub(Host(name = "phone", addresses = listOf(net.url)), router,
+            { ClientInfo("Rexile", "test", "phone") }, scope, networkUp = online::get)
+        h.background = true
+        h.start()
+        try {
+            repeat(2) {
+                h.checkUpAndWait()
+                delay(1_500)
+                assertEquals("Dialed without a network: $net", 0, net.connections.get())
+                online.set(true)
+                h.checkUp()
+                withTimeout(5_000) { h.state.first { it.link == LinkState.Online } }
+                delay(800)
+                net.reset()
+                h.checkUpAndWait()
+                delay(200)
+                assertEquals("Probed a fresh connection: $net", 0, net.messages)
+                if (it == 0) {
+                    online.set(false)
+                    net.cut()
+                    withTimeout(5_000) { h.state.first { it.link != LinkState.Online } }
+                }
+            }
+            val added = setup.newSession("new-while-away").also { made += it }
+            val old = made.removeAt(0)
+            setup.closeSession(old.first)
+            delay(500)
+            assertEquals("Reloaded layouts off screen: $net", 0, net.messages)
+            h.background = false
+            withTimeout(5_000) {
+                h.state.first { old.first !in it.order && it.blocks[added.second]?.process != null }
+            }
+            Unit
+        } finally {
+            h.stop(clean = true)
+        }
+    }
+
+    /** Another client prints a burst and changes just one of the four sessions while this phone is away. */
+    @Test fun appSwitchDuringOutput() = runBlocking {
+        val graph = context.graph
+        assumeTrue(graph.store.hosts.value.isEmpty() && !graph.foreground.value)
+        val original = graph.settings.value
+        val (sid, bid) = made.first()
+        val remote = TerminalSession(setup, sid, bid, { Themes.builtIn[0] }, {}, scope, initiallyActive = false)
+        try {
+            graph.store.updateSettings { it.copy(keepConnected = false, followRex = false) }
+            graph.store.hosts.update { listOf(Host(name = "phone", addresses = listOf(net.url))) }
+            val phone = withTimeout(5_000) { graph.hubs.first { it.isNotEmpty() }.first() }
+            val t = withContext(Dispatchers.Main) {
+                graph.enterForeground()
+                graph.terminal(phone, sid, bid).apply {
+                    holders++
+                    setGrid(GridSize(60, 30, 10, 20))
+                    setOwning(true)
+                    stream(true)
+                }
+            }
+            withTimeout(10_000) { t.state.first { it == StreamState.Live } }
+            delay(1_000)
+            withContext(Dispatchers.Main) { graph.leaveForeground() }
+            delay(500)
+            net.reset()
+            val changed = made.last().first
+            val before = phone.state.value.views.getValue(changed).tabs.size
+            val cpu = android.os.Process.getElapsedCpuTime()
+            setup.newTab(changed)
+            remote.type("head -c 245760 /dev/urandom | base64; echo resumed-''battery-check\n")
+            delay(2_500)
+            log("away during burst cpu=${android.os.Process.getElapsedCpuTime() - cpu}ms $net")
+            val away = net.bytesDown.get()
+            val requests = net.messages
+            net.reset()
+            withContext(Dispatchers.Main) { graph.enterForeground() }
+            withTimeout(10_000) {
+                phone.state.first { it.views[changed]?.tabs?.size == before + 1 }
+                val hits = IntArray(2)
+                while (hits[0] == 0) {
+                    delay(100)
+                    val term = t.terminal.value ?: continue
+                    term.find("resumed-battery-check")
+                    while (term.findMore(hits)) delay(5)
+                }
+            }
+            delay(1_000)
+            log("return after burst $net")
+            assertEquals(0, requests)
+            assertTrue("Received $away bytes off screen", away < 32_768)
+            assertTrue("Reloaded unrelated sessions: $net", (net.sent["session.view"]?.get() ?: 0) < made.size)
+        } finally {
+            remote.close()
+            withContext(Dispatchers.Main) {
+                if (graph.foreground.value) graph.leaveForeground()
+                graph.closeTerminal(bid)
+                graph.disconnectAll()
+                graph.store.hosts.update { emptyList() }
+                graph.store.updateSettings { original }
+            }
+        }
+    }
 
     private fun terminal(h: HostHub): TerminalSession {
         val (sid, bid) = made[0]

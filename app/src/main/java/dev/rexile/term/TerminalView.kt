@@ -131,6 +131,14 @@ class TerminalView(context: Context) : View(context) {
      */
     @Volatile private var nextOutput = 0L
     private var frameCost = 0f
+    var cursorMotion = true
+        set(value) {
+            if (field == value) return
+            field = value
+            if (!value) removeCallbacks(blinkTick)
+            curX = -1f
+            invalidate()
+        }
 
     private val density = resources.displayMetrics.density
     private val pad = (6 * density).toInt()
@@ -538,7 +546,7 @@ class TerminalView(context: Context) : View(context) {
         val dt = (now - lastFrameTime).coerceIn(0, 50).toFloat()
         lastFrameTime = now
         // The cursor glides when a program moves it. When the page moves, it goes along.
-        if (curX < 0 || abs(ty - curY) > height || moved) {
+        if (!cursorMotion || curX < 0 || abs(ty - curY) > height || moved) {
             moved = false
             curX = tx; curY = ty; tailX = tx; tailY = ty
         }
@@ -568,7 +576,7 @@ class TerminalView(context: Context) : View(context) {
         // never chose looks the same as one that asked for a steady block, so there the setting decides.
         val may = f.cursorBlinking || !f.altScreen && f.cursorStyle == 1
         // After a while without typing it stays on, so that a terminal left open lets the screen and the phone rest.
-        if (focused && may && blink != BlinkPref.Off && !moving && now - blinkStart < BLINK_FOR) {
+        if (cursorMotion && focused && may && blink != BlinkPref.Off && !moving && now - blinkStart < BLINK_FOR) {
             val phase = (now - blinkStart) / blink.periodMs
             removeCallbacks(blinkTick)
             postDelayed(blinkTick, blink.periodMs - (now - blinkStart) % blink.periodMs)
@@ -1608,13 +1616,23 @@ class TerminalView(context: Context) : View(context) {
         invalidate()
     }
 
-    override fun onDetachedFromWindow() {
-        super.onDetachedFromWindow()
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible) refresh() else stopTicks()
+    }
+
+    private fun stopTicks() {
         removeCallbacks(repeater)
+        repeating = null
         removeCallbacks(blinkTick)
-        removeCallbacks(gridUpdate)
         removeCallbacks(edgeScroll)
         removeCallbacks(imageTick)
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        stopTicks()
+        removeCallbacks(gridUpdate)
         placements = emptyList()
         pictures.clear()
         imagesFrom = null

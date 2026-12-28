@@ -68,12 +68,17 @@ class ControlConnection private constructor(
     /** Wakes whoever watches over this connection, when a request begins a wait. */
     val asked = Channel<Unit>(Channel.CONFLATED)
 
+    /** Includes time asleep, unlike the monotonic clock used for in-process request deadlines. */
+    @Volatile var lastMessageMs = 0L
+        private set
+
     override fun onOpen(webSocket: WebSocket, response: Response) {
         opened.complete(Unit)
     }
 
     override fun onMessage(webSocket: WebSocket, text: String) {
         route.heard()
+        lastMessageMs = android.os.SystemClock.elapsedRealtime()
         askedAt = 0
         askedBytes = 0
         val m = RexJson.parseToJsonElement(text) as? JsonObject ?: return

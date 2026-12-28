@@ -113,7 +113,7 @@ class Graph(private val app: Application) {
         if (lastPlace != null) scope.launch(Dispatchers.Default) { runCatching { NativeTerminal().free() } }
         scope.launch { store.hosts.flow.collect(::syncHosts) }
         scope.launch {
-            store.settings.flow.map { Triple(it.tailscaleEnabled, it.keepConnected, it.deviceLabel) }.distinctUntilChanged().collect { (ts, _, _) ->
+            store.settings.flow.map { it.tailscaleEnabled }.distinctUntilChanged().collect { ts ->
                 if (ts && foreground.value) tailscale.start(settings.value) else if (!ts) tailscale.stop()
             }
         }
@@ -125,46 +125,50 @@ class Graph(private val app: Application) {
             // A tailnet that just came up can make waiting hosts reachable.
             tailscale.state.map { it.connected }.distinctUntilChanged().collect { if (it) nudge() }
         }
-        val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    }
+
+    private val connectivity = app.getSystemService(ConnectivityManager::class.java)
+    private var networkWatcher: ConnectivityManager.NetworkCallback? = null
+
+    private fun watchNetwork() {
+        if (networkWatcher != null) return
         network.value = connectivity.activeNetwork != null
-        connectivity.registerDefaultNetworkCallback(
-            object : ConnectivityManager.NetworkCallback() {
-                private var validated = false
-                private var addresses: Any? = null
+        networkWatcher = object : ConnectivityManager.NetworkCallback() {
+            private var validated = false
+            private var addresses: Any? = null
 
-                override fun onAvailable(network: Network) {
-                    this@Graph.network.value = true
-                    validated = false
-                    addresses = null
-                    changed()
-                }
+            override fun onAvailable(network: Network) {
+                this@Graph.network.value = true
+                validated = false
+                addresses = null
+                changed()
+            }
 
-                override fun onLost(network: Network) {
-                    this@Graph.network.value = false
-                }
+            override fun onLost(network: Network) {
+                this@Graph.network.value = false
+            }
 
-                // A network can be there for a while before it leads anywhere, as behind a sign-in page.
-                override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) {
-                    val now = c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                    if (now && !validated) scope.launch { nudge() }
-                    validated = now
-                }
+            // A network can be there for a while before it leads anywhere, as behind a sign-in page.
+            override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) {
+                val now = c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (now && !validated) scope.launch { nudge() }
+                validated = now
+            }
 
-                override fun onLinkPropertiesChanged(network: Network, p: LinkProperties) {
-                    val now = p.interfaceName to p.linkAddresses.toSet()
-                    if (addresses != null && addresses != now) changed()
-                    addresses = now
-                }
+            override fun onLinkPropertiesChanged(network: Network, p: LinkProperties) {
+                val now = p.interfaceName to p.linkAddresses.toSet()
+                if (addresses != null && addresses != now) changed()
+                addresses = now
+            }
 
-                /** Connections made over the last network may be dead without knowing it. */
-                private fun changed() {
-                    scope.launch {
-                        tailscale.networkChanged()
-                        hubList.value.forEach { it.checkUp() }
-                    }
+            /** Connections made over the last network may be dead without knowing it. */
+            private fun changed() {
+                scope.launch {
+                    tailscale.networkChanged()
+                    hubList.value.forEach { it.checkUp() }
                 }
-            },
-        )
+            }
+        }.also { connectivity.registerDefaultNetworkCallback(it) }
     }
 
     /** Checks on every connection while Android lets the app run for a few seconds. */
@@ -267,7 +271,10 @@ class Graph(private val app: Application) {
         val next = list.map { h ->
             old[h.id]?.also { it.configure(h) } ?: HostHub(
                 h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer }, ::importTheme, { network.value },
-            ).also(::watch)
+            ).also { hub ->
+                if (ConnectionService.running && !foreground.value) hub.background = true
+                watch(hub)
+            }
         }
         old.values.filter { o -> list.none { it.id == o.host.id } }.forEach {
             closeTerminals(it)
@@ -284,6 +291,7 @@ class Graph(private val app: Application) {
 
     fun enterForeground() {
         if (++visibleActivities != 1) return
+        watchNetwork()
         open.values.forEach { if (it.holders > 0) it.stream(true) }
         foreground.value = true
         hubList.value.forEach { it.background = false }
@@ -304,8 +312,8 @@ class Graph(private val app: Application) {
         hubList.value.forEach { it.hideAll() }
         for (session in open.values) {
             session.setOwning(false)
-            // A look at another app and back shouldn't cost a reload.
-            session.stream(false, 8_000)
+            // Park the stream immediately. Its resume token keeps short trips cheap even on a busy shell.
+            session.stream(false)
         }
         trimIdle()
         if (settings.value.keepConnected && hubList.value.any { it.host.enabled }) {
@@ -320,6 +328,8 @@ class Graph(private val app: Application) {
 
     fun disconnectAll() {
         if (foreground.value) return
+        networkWatcher?.let { connectivity.unregisterNetworkCallback(it) }
+        networkWatcher = null
         hubList.value.forEach { it.stop(clean = false) }
         scope.launch { tailscale.stop() }
     }
@@ -350,13 +360,15 @@ class Graph(private val app: Application) {
     private suspend fun announce(hub: HostHub, s: HubSignal.Status) {
         val agent = Programs.find(hub.state.value.blocks[s.blockId]).agent
         if (s.status.state != ActivityState.Done || s.status.message != null || !agent) return notifier.status(hub, s)
+        fun current() = !foreground.value && hub.state.value.blocks[s.blockId]?.main == s.status
         val said = withTimeoutOrNull(4_000) {
             // The status can arrive just ahead of the last lines.
             delay(300)
+            if (!current()) return@withTimeoutOrNull null
             hub.previewEnd(s.sessionId, s.blockId, format = "text")?.let(::lastReply)
         }
         // It may have moved on, or someone may have come to look, in the meantime.
-        if (!foreground.value && hub.state.value.blocks[s.blockId]?.main == s.status) notifier.status(hub, s, said)
+        if (current()) notifier.status(hub, s, said)
     }
 
     private suspend fun perform(hub: HostHub, s: HubSignal.Perform) {

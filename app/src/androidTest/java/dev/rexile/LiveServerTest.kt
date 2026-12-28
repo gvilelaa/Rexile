@@ -570,9 +570,13 @@ class LiveServerTest {
         val original = graph.settings.value
         val manager = context.getSystemService(android.app.NotificationManager::class.java)
         assertTrue(manager.areNotificationsEnabled())
-        val host = hub.host
         val t = open()
+        val net = java.net.URI(server).let { BadNetwork(it.host, it.port) }
+        val host = hub.host.copy(addresses = listOf(net.url))
         val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val screenOff = InstrumentationRegistry.getArguments().getString("testAlertsScreenOff") == "true"
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        fun key(name: String) = instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_$name").close()
         val intent = android.content.Intent(context, MainActivity::class.java)
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         val activity = instrumentation.startActivitySync(intent)
@@ -583,6 +587,10 @@ class LiveServerTest {
             withTimeout(10_000) { observer.state.first { it.link == LinkState.Online } }
             instrumentation.runOnMainSync { activity.finish() }
             withTimeout(5_000) { while (!ConnectionService.running) delay(50) }
+            if (screenOff) {
+                key("SLEEP")
+                withTimeout(5_000) { while (power.isInteractive) delay(50) }
+            }
             t.type("printf '\\033]7501;state=blocked:kind=permission:app=claude:msg=QWxsb3c/\\033\\\\'\n")
             withTimeout(5_000) {
                 while (manager.activeNotifications.none {
@@ -605,6 +613,19 @@ class LiveServerTest {
             withTimeout(5_000) { observer.state.first { it.blocks[t.blockId]?.statuses?.containsKey("sub") == true } }
             delay(500)
             assertTrue(manager.activeNotifications.none { it.tag == "${host.id}/${t.blockId}" })
+            // The main agent finishes without a message. The service can still fetch its last reply.
+            t.type("printf '\\n● All tests passed\\n\\033]7501;state=done:app=claude\\033\\\\'\n")
+            withTimeout(7_000) {
+                while (manager.activeNotifications.none {
+                    it.tag == "${host.id}/${t.blockId}" && it.notification.channelId == Notifier.DONE
+                }) delay(50)
+            }
+            val done = manager.activeNotifications.single { it.tag == "${host.id}/${t.blockId}" }.notification
+            assertEquals("Claude Code is done", done.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+            assertEquals("All tests passed", done.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+            if (screenOff) assertTrue(!power.isInteractive)
+            t.type("printf '\\033]7501;state=working:app=claude\\033\\\\'\n")
+            withTimeout(5_000) { while (manager.activeNotifications.any { it.tag == "${host.id}/${t.blockId}" }) delay(50) }
             // One that failed says so, and the agent's news outlives what its subagents do next.
             t.type("printf '\\033]7501;state=error:app=claude:msg=T29wcw==\\033\\\\'\n")
             withTimeout(5_000) {
@@ -612,21 +633,30 @@ class LiveServerTest {
             }
             // While disconnected the server advances to Done. Bootstrap must
             // recover that change even if no further events arrive.
-            observer.stop(clean = true)
+            graph.network.value = false
+            net.cut()
+            withTimeout(5_000) { observer.state.first { it.link != LinkState.Online } }
             manager.cancel("${host.id}/${t.blockId}", 0)
             t.type("printf '\\033]7501;state=done:app=claude:msg=RG9uZQ==\\033\\\\'\n")
             withTimeout(5_000) { hub.state.first { it.blocks[t.blockId]?.status?.state == dev.rexile.core.ActivityState.Done } }
-            observer.start()
+            delay(1_500)
+            assertTrue(observer.state.value.link != LinkState.Online)
+            graph.network.value = true
+            observer.checkUp()
             withTimeout(10_000) {
                 while (manager.activeNotifications.none {
                     it.tag == "${host.id}/${t.blockId}" && it.notification.channelId == Notifier.DONE
                 }) delay(50)
             }
+            if (screenOff) assertTrue(!power.isInteractive)
         } finally {
+            if (screenOff) key("WAKEUP")
+            graph.network.value = true
             instrumentation.runOnMainSync { activity.finish(); ConnectionService.stop(context) }
             graph.store.hosts.update { emptyList() }
             graph.store.updateSettings { original }
             manager.cancel("${host.id}/${t.blockId}", 0)
+            net.close()
             t.close()
             delay(300)
         }

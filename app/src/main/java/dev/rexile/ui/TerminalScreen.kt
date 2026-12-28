@@ -516,12 +516,13 @@ fun PaneView(
         onStopOrDispose { if (mine) session.hold(view, false, 5_000) }
     }
     LaunchedEffect(focused, view) { if (focused) { calls.onView(blockId, view); view.requestFocus() } }
-    LaunchedEffect(session) { session.bell.collect { view.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT) } }
+    VisibleEffect(session) { session.bell.collect { view.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT) } }
     LaunchedEffect(native) { view.invalidate() }
 
     val ime = WindowInsets.ime
     val target = WindowInsets.imeAnimationTarget
     val nav = WindowInsets.navigationBars
+    val motion = animated()
     Box(modifier.fillMaxSize()) {
         AndroidView(
             factory = {
@@ -541,6 +542,7 @@ fun PaneView(
                 view
             },
             update = { v ->
+                v.cursorMotion = motion
                 v.configure(settings, theme, fonts)
                 v.attach(session)
                 v.fitted = !elsewhere

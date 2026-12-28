@@ -86,18 +86,22 @@ terminal key and disables suggestions at detected password prompts.
 Once you're connected, the setup asks when Rexile should alert you. **Wherever I am** turns on Activity Notifications and
 Keep Connected, and Android asks for permission. If you refuse, Keep Connected stays off.
 
-To receive agent alerts while Rexile is off screen, allow Android notifications and enable **Activity Notifications**
-and **Keep Connected**, both in **Settings > Notifications**. Keep Connected is off until you choose it. With it off, the app gives you
-20 seconds to switch back before disconnecting.
+For alerts when a task finishes, allow Android notifications and turn on **Activity Notifications**, **Finished** and
+**Keep Connected** in **Settings > Notifications**. Keep Connected is off by default. With it off, Rexile disconnects
+20 seconds after you leave.
 
-When you leave, Rexile pauses terminal output and preview requests. Your programs continue on the server. With Keep
-Connected on, the control connection still receives agent events. Only those that need you do anything: the rest waits
-until you look. Android requires the ongoing notification, which lets you disconnect. You can hide it from the same page. If you're back within about a minute, a terminal goes on
-where it was. After that, or if a lot was printed meanwhile, it loads a fresh snapshot.
+When Rexile goes off screen, terminal output and live previews pause immediately. Programs keep running on the server.
+If you return within about a minute, Rexile usually downloads the missing output. After that, or if a lot was printed,
+it loads a fresh snapshot.
 
-If the connection drops, Rexile checks the latest agent state for known panes when it reconnects. A brief status that
-changed again while offline may be missed. While the phone sleeps, Rexile checks the connection about every 15 minutes.
-Alerts depend on the connection and on Android keeping the service alive.
+With Keep Connected on, the control connection still receives agent events. If an agent finishes without a message,
+Rexile can fetch the end of its output for the notification. Android requires an ongoing notification with a Disconnect
+action. You can hide it in the same settings.
+
+While the phone sleeps, Rexile checks the connection about every 15 minutes. When Android reports no network, it
+pauses these checks until a network returns. On reconnect, Rexile checks the latest agent state for known panes.
+It can miss a brief status that changed again while offline. Alerts depend on connectivity and Android keeping
+the service alive.
 
 ### Not supported yet
 

@@ -82,7 +82,8 @@ class Tailscale(private val context: Context) {
     }
 
     suspend fun stop() = lock.withLock {
-        withContext(Dispatchers.IO) { Tsbridge.stop() }
+        // Calling even Stop loads the Go runtime. Leave it unloaded on phones that never use the node.
+        if (mutable.value.running) withContext(Dispatchers.IO) { Tsbridge.stop() }
         mutable.value = TailState()
     }
 
