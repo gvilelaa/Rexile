@@ -55,7 +55,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -113,7 +112,11 @@ import dev.rexile.term.Fonts
 import dev.rexile.term.TermTheme
 import dev.rexile.term.TerminalView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onSubscription
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 /** Colors for what sits on the terminal's own background, which a program may have changed. */
@@ -513,6 +516,9 @@ private fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: Session
     }
 }
 
+/** The little that a pane needs to know about its host, so that it isn't drawn again for the rest. */
+private data class HubLink(val link: LinkState, val error: String?, val owner: String?)
+
 /** One terminal, with whatever covers it while it isn't live. With [holding], this screen decides its size. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -526,22 +532,27 @@ fun PaneView(
     val stream by session.state.collectAsStateWithLifecycle()
     val native by session.terminal.collectAsStateWithLifecycle()
     val error by session.error.collectAsStateWithLifecycle()
-    val st by hub.state.collectAsStateWithLifecycle()
+    val st by hub.watch(blockId) { HubLink(it.link, it.error, it.findBlock(blockId)?.third?.owner) }
     val fonts = remember(settings.font) { Fonts.load(context, c.graph.store.fontDir, settings.font) }
     var fit by remember(blockId) { mutableStateOf(settings.resizeOnOpen) }
-    val owner = st.findBlock(blockId)?.third?.owner
+    val owner = st.owner
     val elsewhere = owner != null && owner != hub.clientId && !(fit && holding)
     val view = remember(blockId) { TerminalView(context) }
     val covered = LocalCovered.current
-    // Only the server knows that echo is off, so it's asked for as long as the keyboard could be learning.
+    // Only the server knows that echo is off, so it's asked whenever that may have changed while the keyboard could be learning.
     val typing = focused && settings.autocorrect && WindowInsets.isImeVisible
     VisibleEffect(session, typing, stream) {
-        while (typing && stream == StreamState.Live) {
-            // Echo off with whole lines read is a password prompt. Full-screen programs turn both off.
-            runCatching { hub.terminal(sessionId, blockId, "input_mode") }.onSuccess { view.hidden = !it.bool("echo") && it.bool("canonical") }
-            delay(600)
-        }
-        view.hidden = false
+        if (typing && stream == StreamState.Live) try {
+            session.output.onSubscription { emit(Unit) }.conflate().collect {
+                // A prompt for a password prints something and then waits, so ask once the output pauses. While a
+                // program goes on printing, look every few seconds.
+                withTimeoutOrNull(3_000) { while (withTimeoutOrNull(150) { session.output.first() } != null) Unit }
+                // Echo off with whole lines read is a password prompt. Full-screen programs turn both off.
+                runCatching { hub.terminal(sessionId, blockId, "input_mode") }.onSuccess { view.hidden = !it.bool("echo") && it.bool("canonical") }
+            }
+        } finally {
+            view.hidden = false
+        } else view.hidden = false
     }
     val calls by rememberUpdatedState(hooks)
     val focus by rememberUpdatedState(onFocus)
@@ -622,7 +633,7 @@ fun PaneView(
                         return@Column
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (!failed) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(16.dp), strokeWidth = 2.dp)
+                        if (!failed) Spinner(Modifier.padding(end = 10.dp).size(16.dp), rx.accent, 2.dp)
                         Text(
                             when {
                                 !network && st.link != LinkState.Online -> "No internet connection"

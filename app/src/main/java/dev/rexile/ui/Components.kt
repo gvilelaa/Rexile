@@ -2,7 +2,6 @@ package dev.rexile.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -59,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -176,18 +176,33 @@ fun Mascot(size: Dp, modifier: Modifier = Modifier, lively: Boolean = false, asl
     )
 }
 
-/** Three dots that breathe while a program works. */
+/** Three dots that breathe while a program works. An agent can work for hours, so they move in small steps. */
 @Composable
 fun WorkingDots(color: Color = rx.tertiary) {
-    val t = if (animated()) rememberInfiniteTransition(label = "working") else null
-    Row(Modifier.semantics { contentDescription = "Working" }, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+    var time by remember { mutableLongStateOf(0L) }
+    val moving = animated()
+    if (moving) Ticks(80) { time = it }
+    androidx.compose.foundation.Canvas(Modifier.size(21.dp, 5.dp).semantics { contentDescription = "Working" }) {
+        val r = size.height / 2
         repeat(3) { i ->
-            val a = t?.animateFloat(
-                0.3f, 1f,
-                infiniteRepeatable(tween(560, delayMillis = i * 150, easing = LinearEasing), RepeatMode.Reverse), label = "dot$i",
-            )
-            Box(Modifier.size(5.dp).graphicsLayer { alpha = a?.value ?: 1f }.clip(CircleShape).background(color))
+            val at = ((time - i * 150L).mod(1_120L)) / 560f
+            val a = if (!moving) 1f else 0.3f + 0.7f * (if (at < 1f) at else 2f - at)
+            drawCircle(color, r, androidx.compose.ui.geometry.Offset(r + i * 8.dp.toPx(), r), alpha = a)
         }
+    }
+}
+
+/** Turns while something is on its way. That can be long without a network, so it's lighter than the usual one. */
+@Composable
+fun Spinner(modifier: Modifier, color: Color, stroke: Dp) {
+    var time by remember { mutableLongStateOf(0L) }
+    if (animated()) Ticks(40) { time = it }
+    androidx.compose.foundation.Canvas(modifier.semantics { contentDescription = "Loading" }) {
+        val w = stroke.toPx()
+        drawArc(
+            color, time.mod(1_000L) * 0.36f, 270f, false, androidx.compose.ui.geometry.Offset(w / 2, w / 2), androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+        )
     }
 }
 

@@ -43,7 +43,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SwipeToDismissBox
@@ -102,7 +101,8 @@ private val generatedLabel = Regex("Window [0-9a-f]{8}")
 private enum class Show(val label: String) { All("All"), Waiting("Waiting on you"), Working("Working"), Done("Done") }
 
 /** What one row of the list shows: a tab, summed up by the pane that matters most. */
-class TabRow(val tab: Tab, val st: HostState, generated: Boolean) {
+@androidx.compose.runtime.Immutable
+class TabRow(val tab: Tab, st: HostState, private val generated: Boolean) {
     private val infos = tab.panes.map { it to st.blocks[it.blockId] }
     private val lead = infos.filter { it.second?.status != null }.maxByOrNull { (_, i) ->
         when (i?.status?.state) {
@@ -124,6 +124,9 @@ class TabRow(val tab: Tab, val st: HostState, generated: Boolean) {
     private val named = tab.label.takeIf { it.isNotBlank() && !generatedLabel.matches(it) }
     val title: String = named ?: info?.title?.takeIf { !generated && it.isNotBlank() } ?: program.name.ifEmpty { "Terminal" }
     val detail: String = info?.cwd.orEmpty()
+
+    override fun equals(other: Any?) = other is TabRow && other.tab == tab && other.infos == infos && other.generated == generated
+    override fun hashCode() = tab.hashCode() * 31 + infos.hashCode()
 
     fun matches(q: String, session: String) = q.isBlank() || listOf(title, detail, session, status?.message.orEmpty(), info?.title.orEmpty()).any { it.contains(q.trim(), ignoreCase = true) }
 }
@@ -175,10 +178,13 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
         val now = rememberNow()
         val states = hubs.map { hub ->
             val state by hub.state.collectAsStateWithLifecycle()
+            // Rows that still say the same stay the same objects, so that Compose passes over them.
+            val before = remember(hub, settings.generatedTitles) { HashMap<String, List<TabRow>>() }
             remember(hub, state, settings.generatedTitles) {
                 SessionRows(hub, state, state.sessions.map { session ->
-                    session to session.tabs.map { TabRow(it, state, settings.generatedTitles) }
-                })
+                    val rows = session.tabs.map { TabRow(it, state, settings.generatedTitles) }
+                    session to (before[session.id]?.takeIf { it == rows } ?: rows.also { before[session.id] = it })
+                }).also { before.keys.retainAll(state.views.keys) }
             }
         }
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -281,7 +287,7 @@ private fun HostHeader(c: Controller, hub: HostHub, st: HostState, modifier: Mod
         Text(hub.host.name, Modifier.padding(start = 16.dp).widthIn(max = 220.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.padding(start = 10.dp)) {
             when (st.link) {
-                LinkState.Connecting, LinkState.Reconnecting -> CircularProgressIndicator(Modifier.size(13.dp), color = rx.tertiary, strokeWidth = 1.8.dp)
+                LinkState.Connecting, LinkState.Reconnecting -> Spinner(Modifier.size(13.dp), rx.tertiary, 1.8.dp)
                 LinkState.Failed -> Pill("Offline", rx.danger, rx.dangerSoft)
                 LinkState.Off -> Pill(if (hub.host.enabled) "Paused" else "Off", rx.secondary)
                 LinkState.Online -> {}
@@ -460,14 +466,14 @@ private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, u
         Menu(menu, { menu = false }) {
             val i = s.tabs.indexOfFirst { it.id == r.tab.id }
             r.tab.panes.filter { r.tab.panes.size > 1 && it.isTerminal }.forEach { p ->
-                val program = Programs.find(r.st.blocks[p.blockId])
+                val program = Programs.find(hub.state.value.blocks[p.blockId])
                 item(program.name.ifEmpty { p.label }, leading = { ProgramTile(program, 20.dp, behind = rx.raised) }) { c.open(hub, s.id, p.blockId) }
             }
             if (r.tab.panes.size > 1) line()
             item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Tab, s.id, r.tab.id, r.tab.label) }
             item("Move up", Glyphs.ArrowUp, enabled = i > 0) { c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs[i - 1].id) } }
             item("Move down", Glyphs.ArrowDown, enabled = i < s.tabs.lastIndex) { c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs.getOrNull(i + 2)?.id) } }
-            r.st.sessions.filter { it.id != s.id }.take(6).forEach { o ->
+            hub.state.value.sessions.filter { it.id != s.id }.take(6).forEach { o ->
                 item("Move to ${o.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } }
             }
             r.pane?.let { p ->
@@ -521,7 +527,7 @@ private fun BottomBar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // While a tab is being carried, this end takes it for a session of its own.
                 val carrying = drag.at != null
-                val target = hubs.map { it to it.state.collectAsStateWithLifecycle().value }.filter { it.second.link == LinkState.Online }.map { it.first }.let { up -> up.singleOrNull { it.host.id == onlyHost } ?: up.firstOrNull() }
+                val target = hubs.map { it to it.watch { s -> s.link }.value }.filter { it.second == LinkState.Online }.map { it.first }.let { up -> up.singleOrNull { it.host.id == onlyHost } ?: up.firstOrNull() }
                 RoundButton(
                     if (carrying) Glyphs.NewTab else Glyphs.Settings, if (carrying) "New session" else "Settings", { c.push(Screen.Settings()) },
                     Modifier.dropTarget(drag, NewDrag.GEAR) { target?.let { c.newSessionOn = it } }, size = 50.dp, elevation = 6.dp,

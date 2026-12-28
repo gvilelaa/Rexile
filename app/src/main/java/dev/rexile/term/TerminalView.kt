@@ -129,6 +129,13 @@ class TerminalView(context: Context) : View(context) {
     private val taken = HashSet<Long>()
     @Volatile private var changed = true
 
+    /**
+     * When output may be drawn again. Nobody reads faster than about 60 frames a second, so a screen that can do more
+     * saves it for motion, and a phone that needs long for a frame spends at most a part of its time on output.
+     */
+    @Volatile private var nextOutput = 0L
+    private var frameCost = 0f
+
     private val density = resources.displayMetrics.density
     private val pad = (6 * density).toInt()
 
@@ -172,7 +179,8 @@ class TerminalView(context: Context) : View(context) {
             if (searching) searchUpdates.trySend(Unit)
             if (!changed) {
                 changed = true
-                postInvalidateOnAnimation()
+                val wait = nextOutput - SystemClock.uptimeMillis()
+                if (wait <= 0) postInvalidateOnAnimation() else postInvalidateDelayed(wait)
             }
         }
 
@@ -300,7 +308,9 @@ class TerminalView(context: Context) : View(context) {
         val f = frame
         val before = f.scrollOffset
         val lines = takeScroll(t, m)
-        if (changed) {
+        val began = System.nanoTime()
+        val fresh = changed
+        if (fresh) {
             changed = false
             val cols = f.cols
             val rows = f.rows
@@ -380,6 +390,10 @@ class TerminalView(context: Context) : View(context) {
         canvas.restore()
         drawScrollbar(canvas)
         drawEdges(canvas)
+        if (fresh) {
+            frameCost += ((System.nanoTime() - began) / 1_000_000f - frameCost) * 0.2f
+            nextOutput = drawingTime + (frameCost * 4).toLong().coerceIn(10, 50)
+        }
     }
 
     /**
@@ -505,6 +519,7 @@ class TerminalView(context: Context) : View(context) {
     // ---- Cursor ----
 
     private var moved = false
+    private var gliding = false
     private var curX = -1f
     private var curY = -1f
     private var tailX = -1f
@@ -517,12 +532,14 @@ class TerminalView(context: Context) : View(context) {
         val f = frame
         if (!f.cursorVisible || f.cursorX < 0 || f.cursorY < 0) {
             curX = -1f
+            gliding = false
             return
         }
         val tx = (f.cursorX * m.cellW).toFloat()
         val ty = f.cursorY * m.cellH + slide
-        val now = SystemClock.uptimeMillis()
-        val dt = min(50L, now - lastFrameTime).toFloat()
+        // The time of the frame, not of this call, which varies and would make the motion uneven on a fast screen.
+        val now = drawingTime
+        val dt = (now - lastFrameTime).coerceIn(0, 50).toFloat()
         lastFrameTime = now
         // The cursor glides when a program moves it. When the page moves, it goes along.
         if (curX < 0 || abs(ty - curY) > height || moved) {
@@ -546,14 +563,16 @@ class TerminalView(context: Context) : View(context) {
         tailY += (curY - tailY) * tailK
         val trailing = hypot(curX - tailX, curY - tailY) > 1f
         if (settings.cursorTrail != CursorTrail.Off && trailing) drawTrail(c, m, f.cursorColor)
-        if (moving || (settings.cursorTrail != CursorTrail.Off && trailing)) postInvalidateOnAnimation()
+        gliding = moving || settings.cursorTrail != CursorTrail.Off && trailing
+        if (gliding) postInvalidateOnAnimation()
 
         val blink = settings.cursorBlink
         val focused = isFocused && hasWindowFocus()
         // Programs choose whether it blinks, such as Neovim, which keeps it still outside of insert mode. A shell that
         // never chose looks the same as one that asked for a steady block, so there the setting decides.
         val may = f.cursorBlinking || !f.altScreen && f.cursorStyle == 1
-        if (focused && may && blink != BlinkPref.Off && !moving) {
+        // After a while without typing it stays on, so that a terminal left open lets the screen and the phone rest.
+        if (focused && may && blink != BlinkPref.Off && !moving && now - blinkStart < BLINK_FOR) {
             val phase = (now - blinkStart) / blink.periodMs
             removeCallbacks(blinkTick)
             postDelayed(blinkTick, blink.periodMs - (now - blinkStart) % blink.periodMs)
@@ -1256,7 +1275,7 @@ class TerminalView(context: Context) : View(context) {
 
     override fun computeScroll() {
         val busy = scroller.computeScrollOffset()
-        if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = if (busy || dragging || grab >= 0) REQUESTED_FRAME_RATE_CATEGORY_HIGH else REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+        if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = if (busy || dragging || grab >= 0 || gliding) REQUESTED_FRAME_RATE_CATEGORY_HIGH else REQUESTED_FRAME_RATE_CATEGORY_NORMAL
         if (!busy) return
         val dy = scroller.currY - flingY
         flingY = scroller.currY
@@ -1622,5 +1641,8 @@ class TerminalView(context: Context) : View(context) {
         const val BELOW_BACKGROUND = 0
         const val BELOW_TEXT = 1
         const val ABOVE_TEXT = 2
+
+        /** How long the cursor goes on blinking after the last key. */
+        const val BLINK_FOR = 20_000L
     }
 }

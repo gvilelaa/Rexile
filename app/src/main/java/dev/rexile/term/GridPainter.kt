@@ -10,27 +10,45 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
     private var chars = CharArray(256)
     private val fit = SparseArray<Float>()
 
+    private var cells = IntArray(0)
+    private val one = CharArray(2)
+
+    private fun load(f: NativeTerminal.Frame, y: Int) {
+        if (cells.size < f.cols * 4) cells = IntArray(f.cols * 4)
+        f.row(y, cells)
+    }
+
     fun row(c: Canvas, f: NativeTerminal.Frame, y: Int) {
+        load(f, y)
         // Backgrounds first, so that glyphs may overhang the next cell.
-        backgrounds(c, f, y)
-        letters(c, f, y)
+        fills(c, f.cols)
+        text(c, f.cols)
     }
 
     fun backgrounds(c: Canvas, f: NativeTerminal.Frame, y: Int) {
-        val cells = f.cells
-        val cols = f.cols
+        load(f, y)
+        fills(c, f.cols)
+    }
+
+    fun letters(c: Canvas, f: NativeTerminal.Frame, y: Int) {
+        load(f, y)
+        text(c, f.cols)
+    }
+
+    private fun fills(c: Canvas, cols: Int) {
+        val cells = cells
         val w = m.cellW
         val h = m.cellH.toFloat()
         var x = 0
         while (x < cols) {
-            val i = f.index(x, y)
-            val sel = cells.get(i + 3) and NativeTerminal.SELECTED != 0
-            val bg = if (sel) selection else cells.get(i + 2)
+            val i = x * 4
+            val sel = cells[i + 3] and NativeTerminal.SELECTED != 0
+            val bg = if (sel) selection else cells[i + 2]
             var end = x + 1
             while (end < cols) {
-                val j = f.index(end, y)
-                val s = cells.get(j + 3) and NativeTerminal.SELECTED != 0
-                if ((if (s) selection else cells.get(j + 2)) != bg) break
+                val j = end * 4
+                val s = cells[j + 3] and NativeTerminal.SELECTED != 0
+                if ((if (s) selection else cells[j + 2]) != bg) break
                 end++
             }
             if (bg != 0) {
@@ -41,17 +59,16 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
         }
     }
 
-    fun letters(c: Canvas, f: NativeTerminal.Frame, y: Int) {
-        val cells = f.cells
-        val cols = f.cols
+    private fun text(c: Canvas, cols: Int) {
+        val cells = cells
         val w = m.cellW
         val h = m.cellH.toFloat()
         var x = 0
         while (x < cols) {
-            val i = f.index(x, y)
-            val cp = cells.get(i)
-            val fg = cells.get(i + 1)
-            val flags = cells.get(i + 3)
+            val i = x * 4
+            val cp = cells[i]
+            val fg = cells[i + 1]
+            val flags = cells[i + 3]
             if (cp == 0 && flags and NativeTerminal.GRAPHEME == 0 || flags and NativeTerminal.SPACER != 0) {
                 decorate(c, x, 1, fg, flags)
                 x++
@@ -62,9 +79,9 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
             if (plain(cp, flags)) {
                 var end = x
                 while (end < cols) {
-                    val j = f.index(end, y)
-                    val c2 = cells.get(j)
-                    if (!plain(c2, cells.get(j + 3)) || cells.get(j + 1) != fg || (cells.get(j + 3) xor flags) and STYLE_BITS != 0) break
+                    val j = end * 4
+                    val c2 = cells[j]
+                    if (!plain(c2, cells[j + 3]) || cells[j + 1] != fg || (cells[j + 3] xor flags) and STYLE_BITS != 0) break
                     if (end - x >= chars.size) break
                     chars[end - x] = c2.toChar()
                     end++
@@ -76,12 +93,12 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
             }
             val span = if (flags and NativeTerminal.WIDE != 0) 2 else 1
             if (flags and NativeTerminal.GRAPHEME != 0) {
-                glyph(c, term.grapheme(cp), x, span, p, 0)
+                term.grapheme(cp).let { glyph(c, it.toCharArray(), it.length, x, span, p, 0) }
             } else if (BoxDrawing.handles(cp)) {
                 fill.color = fg
                 BoxDrawing.draw(c, cp, (x * w).toFloat(), 0f, w.toFloat(), h, fill, m.stroke)
             } else {
-                glyph(c, String(Character.toChars(cp)), x, span, p, cp)
+                glyph(c, one, Character.toChars(cp, one, 0), x, span, p, cp)
             }
             decorate(c, x, span, fg, flags)
             x += span
@@ -91,20 +108,20 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
     private fun plain(cp: Int, flags: Int) = cp in 0x20..0x7E && flags and (NativeTerminal.GRAPHEME or NativeTerminal.WIDE or NativeTerminal.SPACER) == 0
 
     /** Draws one cluster and squeezes it when a fallback font is wider than its cells. */
-    private fun glyph(c: Canvas, s: String, x: Int, span: Int, p: Paint, cp: Int) {
+    private fun glyph(c: Canvas, s: CharArray, n: Int, x: Int, span: Int, p: Paint, cp: Int) {
         val room = (span * m.cellW).toFloat()
         val key = cp * 4 + (span - 1) * 2 + (if (p === m.paint(1)) 1 else 0)
         val spacing = p.letterSpacing
         p.letterSpacing = 0f
-        val width = if (cp != 0) fit.get(key) ?: p.measureText(s).also { fit.put(key, it) } else p.measureText(s)
+        val width = if (cp != 0) fit.get(key) ?: p.measureText(s, 0, n).also { fit.put(key, it) } else p.measureText(s, 0, n)
         val left = x * m.cellW.toFloat()
         if (width > room + 0.5f) {
             val old = p.textScaleX
             p.textScaleX = old * room / width
-            c.drawText(s, left, m.baseline, p)
+            c.drawText(s, 0, n, left, m.baseline, p)
             p.textScaleX = old
         } else {
-            c.drawText(s, left + (if (span == 2) (room - width) / 2 else 0f), m.baseline, p)
+            c.drawText(s, 0, n, left + (if (span == 2) (room - width) / 2 else 0f), m.baseline, p)
         }
         p.letterSpacing = spacing
     }

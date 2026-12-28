@@ -185,6 +185,12 @@ class NativeTerminal {
             return y + 1
         }
 
+        /** Copies a row out at once, which is much quicker than asking the buffer for each value. */
+        fun row(y: Int, into: IntArray) {
+            cells.position(index(0, y))
+            cells.get(into, 0, cols * 4)
+        }
+
         /** Index of the first int of a cell. [y] may be -1 or [rows] for overscan. */
         fun index(x: Int, y: Int) = ((y + 1) * cols + x) * 4
     }

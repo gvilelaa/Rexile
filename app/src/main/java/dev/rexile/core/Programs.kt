@@ -238,7 +238,9 @@ object Programs {
 
     internal val catalog get() = byName.values.distinct()
 
-    fun find(info: BlockInfo?): Program {
+    fun find(info: BlockInfo?): Program = info?.program ?: shell
+
+    internal fun match(info: BlockInfo): Program {
         // Rex uses the green prompt for shell panes even when the catalog has a shell-specific tile.
         val program = resolve(info)
         return when (program.logo) {
