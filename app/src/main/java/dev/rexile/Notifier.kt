@@ -37,6 +37,10 @@ class Notifier(private val app: Context) {
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val shown = HashSet<String>()
 
+    /** What each status notification was about, so that it can go once that's no longer true. */
+    private val waiting = HashMap<String, ActivityState>()
+    private val alerted = HashMap<String, Long>()
+
     init {
         manager.createNotificationChannels(
             listOf(
@@ -54,10 +58,12 @@ class Notifier(private val app: Context) {
         val block = hub.state.value.blocks[s.blockId]
         val program = Programs.find(block)
         val blocked = s.status.state != ActivityState.Done
+        waiting["${hub.host.id}/${s.blockId}"] = s.status.state
         val where = listOfNotNull(hub.state.value.views[s.sessionId]?.label, hub.host.name).joinToString(" · ")
         post(
             hub, s.sessionId, s.blockId, if (blocked) WAITING else DONE,
-            "${program.name.ifEmpty { "Program" }}: ${activityLabel(s.status.state, s.status.kind)}", s.status.message ?: s.status.title ?: where, where,
+            "${program.name.ifEmpty { "Program" }}: ${activityLabel(s.status.state, s.status.kind)}",
+            listOfNotNull(s.status.title, s.status.message).joinToString(": ").ifEmpty { where }, where,
         )
     }
 
@@ -68,6 +74,10 @@ class Notifier(private val app: Context) {
         if (!allowed()) return
         val id = "${hub.host.id}/$blockId"
         shown += id
+        // A program can change its state as fast as it can write. The news still shows, but only the first makes a sound.
+        val now = android.os.SystemClock.elapsedRealtime()
+        val quiet = alerted[id]?.let { now - it < 8_000 } == true
+        if (!quiet) alerted[id] = now
         manager.notify(
             id, 0,
             NotificationCompat.Builder(app, channel)
@@ -78,6 +88,7 @@ class Notifier(private val app: Context) {
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setContentIntent(open(app, hub.host.id, sessionId, blockId))
                 .setAutoCancel(true)
+                .setSilent(quiet)
                 // Terminal text can be private, so a locked screen shows only that there's news.
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setPublicVersion(NotificationCompat.Builder(app, channel).setSmallIcon(R.drawable.ic_stat).setContentTitle("Rexile").setContentText("A session has news").build())
@@ -85,9 +96,24 @@ class Notifier(private val app: Context) {
         )
     }
 
+    /** Takes back what someone has dealt with elsewhere, such as an approval given on the computer. */
+    fun settle(hub: HostHub, blocks: Map<String, dev.rexile.core.BlockInfo>) {
+        val prefix = "${hub.host.id}/"
+        // A dropped connection says nothing about its terminals.
+        if (hub.state.value.link != LinkState.Online) return
+        waiting.keys.filter { it.startsWith(prefix) }.forEach { id ->
+            val now = blocks[id.removePrefix(prefix)]?.status?.state
+            if (now == waiting[id]) return@forEach
+            manager.cancel(id, 0)
+            waiting -= id
+            shown -= id
+        }
+    }
+
     fun clearSeen() {
         shown.forEach { manager.cancel(it, 0) }
         shown.clear()
+        waiting.clear()
     }
 
     companion object {

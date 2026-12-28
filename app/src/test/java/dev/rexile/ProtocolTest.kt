@@ -125,4 +125,24 @@ class ProtocolTest {
         assertEquals("2h", ago(1_000, 7_300_000))
         assertEquals("", ago(0, 5))
     }
+
+    @Test fun textFromProgramsIsDisarmed() {
+        assertEquals("Approve rm -rf /tmp/x?", dev.rexile.core.plainText("Approve \u202Erm -rf\u202C\u200B /tmp/x?\u0007"))
+        assertEquals("one two", dev.rexile.core.plainText(" one\ntwo "))
+        // Joiners hold emoji together.
+        assertEquals("👩\u200D💻", dev.rexile.core.plainText("👩\u200D💻"))
+    }
+
+    @Test fun progressStandsInForAStatus() {
+        fun report(s: String) = dev.rexile.core.parseProgress(RexJson.parseToJsonElement(s) as kotlinx.serialization.json.JsonObject)
+        val half = report("""{"state":"set","progress":50}""")
+        val info = dev.rexile.core.BlockInfo(report = half)
+        assertEquals(dev.rexile.core.ActivityState.Working, info.status?.state)
+        assertEquals(50, info.status?.progress)
+        assertEquals(null, report("""{"state":"remove"}"""))
+        assertEquals(null, report("""{"state":"indeterminate"}""")!!.progress)
+        // A real status says more, even an idle one.
+        val idle = dev.rexile.core.ProgramStatus("", dev.rexile.core.ActivityState.Idle, null, null, null, null, null, 1)
+        assertEquals(null, info.copy(statuses = mapOf("" to idle)).status)
+    }
 }

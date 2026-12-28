@@ -230,6 +230,7 @@ class Graph(private val app: Application) {
 
     private fun watch(hub: HostHub) {
         watchers[hub.host.id] = scope.launch {
+            launch { hub.state.map { it.blocks }.distinctUntilChanged().collect { if (!foreground.value) notifier.settle(hub, it) } }
             hub.signals.collect { s ->
                 when (s) {
                     is HubSignal.Status -> {

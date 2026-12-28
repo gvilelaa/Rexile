@@ -339,7 +339,7 @@ class HostHub(
         id to old.copy(
             process = (pr?.obj("foreground") ?: pr?.obj("child"))?.let(::parseProcess) ?: old.process,
             home = pr?.str("home") ?: old.home,
-            title = title.await()?.str("title") ?: old.title,
+            title = title.await()?.str("title")?.let(::plainText) ?: old.title,
             exited = pr?.obj("last_exit") != null && pr.obj("child") == null,
             statuses = status.await()?.arr("records")?.objects()?.map(::parseProgramStatus)?.associateBy { it.id } ?: old.statuses,
         )
@@ -388,10 +388,11 @@ class HostHub(
         val id = e.str("block_id") ?: return
         val p = e.obj("payload") ?: JsonObject(emptyMap())
         when (e.str("name")) {
-            "title_changed" -> editBlock(id) { it.copy(title = p.str("title")) }
+            "title_changed" -> editBlock(id) { it.copy(title = p.str("title")?.let(::plainText)) }
+            "progress_report" -> editBlock(id) { it.copy(report = parseProgress(p)) }
             "pwd_changed" -> editBlock(id) { it.copy(pwd = p.str("pwd")) }
             "process_changed" -> p.obj("foreground")?.let { f -> editBlock(id) { it.copy(process = parseProcess(f)) } }
-            "child_exited" -> editBlock(id) { it.copy(exited = true) }
+            "child_exited" -> editBlock(id) { it.copy(exited = true, report = null) }
             "ports_changed" -> editBlock(id) { b -> b.copy(ports = p.arr("ports").objects().mapNotNull { it.int("port") }.distinct()) }
             "program_status_changed" -> {
                 val st = parseProgramStatus(p.obj("record") ?: return).copy(id = p.str("id").orEmpty())
@@ -405,7 +406,7 @@ class HostHub(
                 editBlock(id) { it.copy(statuses = it.statuses - gone) }
             }
             "clipboard_written" -> signalFlow.emit(HubSignal.Clipboard(id, sessionId, p.str("text"), p.long("id")))
-            "desktop_notification" -> signalFlow.emit(HubSignal.Notification(sessionId, id, p.str("title").orEmpty(), p.str("body").orEmpty()))
+            "desktop_notification" -> signalFlow.emit(HubSignal.Notification(sessionId, id, plainText(p.str("title").orEmpty()), plainText(p.str("body").orEmpty())))
         }
     }
 

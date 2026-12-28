@@ -134,11 +134,39 @@ fun parseProgramStatus(o: JsonObject): ProgramStatus = ProgramStatus(
     },
     kind = o.str("kind"),
     app = o.str("effective_app") ?: o.str("app"),
-    title = o.str("title"),
-    message = o.str("msg"),
+    title = o.str("title")?.let(::plainText)?.ifEmpty { null },
+    message = o.str("msg")?.let(::plainText)?.ifEmpty { null },
     progress = o.int("progress"),
     updatedAt = parseTime(o.str("updated_at")),
 )
+
+/**
+ * Text from a program, made safe to show outside its terminal: no control characters, and none of the invisible ones
+ * that reorder or hide what's around them. Joiners stay, because emoji need them.
+ */
+fun plainText(s: String): String = buildString(s.length) {
+    var i = 0
+    while (i < s.length) {
+        val c = s.codePointAt(i)
+        i += Character.charCount(c)
+        when {
+            c == 0x09 || c == 0x0A || c == 0x0D -> append(' ')
+            c < 0x20 || c in 0x7F..0x9F -> {}
+            c == 0x061C || c == 0x200B || c == 0x200E || c == 0x200F || c in 0x202A..0x202E || c in 0x2060..0x206F || c == 0xFEFF || c in 0xE0000..0xE007F -> {}
+            else -> appendCodePoint(c)
+        }
+    }
+}.trim()
+
+/** What a program says with OSC 9;4, the older way to report progress. A null percentage means it's busy. */
+data class ProgressReport(val state: ActivityState, val progress: Int?)
+
+fun parseProgress(o: JsonObject): ProgressReport? = when (o.str("state")) {
+    null, "remove" -> null
+    "error" -> ProgressReport(ActivityState.Error, o.int("progress"))
+    "indeterminate" -> ProgressReport(ActivityState.Working, null)
+    else -> ProgressReport(ActivityState.Working, o.int("progress")?.coerceIn(0, 100))
+}
 
 fun parseTime(s: String?): Long =
     s?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0L
@@ -165,6 +193,8 @@ data class BlockInfo(
     val exited: Boolean = false,
     /** True after something finished or asked for input while the block wasn't on screen. */
     val unread: Boolean = false,
+    /** Progress that a program reported without a status. It stands in for one until a status arrives. */
+    val report: ProgressReport? = null,
 ) {
     /** The status that matters most, so that a blocked agent is never hidden by a working one. */
     val status: ProgramStatus? = statuses.values.fold<ProgramStatus, ProgramStatus?>(null) { best, next ->
@@ -174,7 +204,7 @@ data class BlockInfo(
             next.state == best.state && next.updatedAt > best.updatedAt -> next
             else -> best
         }
-    }
+    } ?: report?.takeIf { statuses.isEmpty() }?.let { ProgramStatus("", it.state, null, null, null, null, it.progress, 0) }
 
     val cwd: String? get() = (process?.cwd ?: pwd)?.let { shortenHome(it, home) }
 

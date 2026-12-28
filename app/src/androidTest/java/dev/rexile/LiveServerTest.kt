@@ -470,6 +470,9 @@ class LiveServerTest {
                     it.tag == "${host.id}/${t.blockId}" && it.notification.channelId == Notifier.WAITING
                 }) delay(50)
             }
+            // Approved on the computer, so there's nothing left to tell.
+            t.type("printf '\\033]7501;state=working:app=claude\\033\\\\'\n")
+            withTimeout(5_000) { while (manager.activeNotifications.any { it.tag == "${host.id}/${t.blockId}" }) delay(50) }
             // While disconnected the server advances to Done. Bootstrap must
             // recover that change even if no further events arrive.
             observer.stop(clean = true)
@@ -514,6 +517,14 @@ class LiveServerTest {
         assertEquals(HostHub.Reopened(sid, third), hub.undoClose())
         assertEquals(HostHub.Reopened(sid, second), hub.undoClose())
         withTimeout(5_000) { while (tabs().toSet() != setOf(first, second, third)) delay(50) }
+    }
+
+    @Test fun followsProgressReports() = runBlocking {
+        val t = open()
+        t.type("printf '\\033]9;4;1;40\\007'; sleep 2; printf '\\033]9;4;0\\007'\n")
+        withTimeout(10_000) { while (hub.state.value.blocks[t.blockId]?.status?.progress != 40) delay(50) }
+        withTimeout(10_000) { while (hub.state.value.blocks[t.blockId]?.status != null) delay(50) }
+        t.close()
     }
 
     @Test fun aSecondViewLeavesTheFirstOneWatching() = runBlocking {
