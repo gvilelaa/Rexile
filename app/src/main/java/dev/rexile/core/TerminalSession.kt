@@ -1,5 +1,6 @@
 package dev.rexile.core
 
+import android.util.Log
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TermTheme
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,8 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+
+private const val TAG = "RexileStream"
 
 enum class StreamState { Loading, Live, Reconnecting, Ended, Failed }
 
@@ -131,7 +134,9 @@ class TerminalSession(
                 withContext(NonCancellable) { channel.finish() }
                 throw e
             }
-            when (channel.closed.await()) {
+            val code = channel.closed.await()
+            Log.i(TAG, "Stream dropped with $code after $received bytes")
+            when (code) {
                 4000 -> {
                     streamState.value = StreamState.Ended
                     return false
@@ -156,10 +161,12 @@ class TerminalSession(
                 val route = hub.route()
                 return DataChannel.open(route.url, route.http, TERMINAL_PROTOCOL, Handshake.resume(token, received))
             } catch (e: Handshake.Rejected) {
+                Log.i(TAG, "Resume at $received bytes refused, reason ${e.reason}")
                 return null
             } catch (e: CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-            } catch (_: Throwable) {
+            } catch (e: Throwable) {
+                Log.i(TAG, "Resume attempt failed: ${e.message}")
             }
             delay(wait)
             wait = minOf(wait * 2, 3_000)

@@ -27,6 +27,8 @@ it sends an empty message at once and reads until the close.
 
 ## Terminal streams
 
+- A drop while output is flowing often makes the server refuse the RESUME with reason `0x03`, because it doesn't resend
+  bytes that were in flight. Get a new ticket and start over. The new snapshot has everything.
 - The snapshot decoder reads ahead, so take the bytes past `SOURCE_OFFSET` and feed them to the terminal.
 - Rex's APC messages can be split across WebSocket messages. Hold back any tail that could start one.
 - `client.key` with `key` set to `unidentified` types `text` of any length, in order with other keys.

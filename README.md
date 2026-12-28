@@ -18,7 +18,8 @@ reporting, and it connects only to the servers you add.
   selection, scrollback, and pixel-smooth scrolling.
 - **Sessions from every host** in one list, with search, filters and an activity view: working, waiting on you, done.
 - **Notifications** when an agent needs approval or finishes. A tap opens that pane.
-- **Connections that survive.** Streams resume by byte count after a dropped connection, so no output is lost.
+- **Connections that survive.** After a drop, streams resume where they stopped or reload from the server's snapshot,
+  so no output is lost.
 - **Input for phones.** A key bar you can rearrange, an arrow joystick, shortcut groups, sticky modifiers, a composer
   for long prompts with photo and file uploads, and full hardware keyboard support.
 - **Tabs, splits and floating panes.** Phones show one pane at a time and swipe between them. Tablets show the

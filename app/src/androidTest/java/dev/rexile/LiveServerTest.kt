@@ -93,13 +93,12 @@ class LiveServerTest {
         }
     }
 
-    @Test fun resumesWithoutLosingOutput() = runBlocking {
+    @Test fun losesNoOutputWhenConnectionsDrop() = runBlocking {
         val u = java.net.URI(server)
         val proxy = FlakyProxy(u.host, u.port)
         hub.configure(hub.host.copy(addresses = listOf(proxy.url)))
         withTimeout(10_000) { hub.state.first { it.link == LinkState.Online && it.route?.contains("127.0.0.1") == true } }
         val t = open()
-        val before = t.terminal.value
         t.type("clear; for i in \$(seq 1 400); do echo \"line-\$i ends\"; sleep 0.01; done; echo all-done\n")
         waitFor(t, "line-60 ends")
         repeat(2) {
@@ -110,9 +109,11 @@ class LiveServerTest {
             delay(300)
         }
         waitFor(t, "\nall-done")
-        assertTrue("The stream should resume, not start over", t.terminal.value === before)
-        before!!.selectAll()
-        val lines = before.selectionText().lines().map { it.trim() }.filter { it.matches(Regex("line-\\d+ ends")) }
+        // The server can't resend bytes that were in flight when the connection died. It then refuses the resume,
+        // and the app loads a new snapshot instead. Either way, every line has to be there once.
+        val term = t.terminal.value!!
+        withTimeout(5_000) { while (!term.selectAll()) delay(50) }
+        val lines = term.selectionText().lines().map { it.trim() }.filter { it.matches(Regex("line-\\d+ ends")) }
         assertEquals((1..400).map { "line-$it ends" }, lines)
         t.close()
         proxy.close()
