@@ -126,6 +126,19 @@ class HostHub(
 
     /** Blocks on screen now, which never count as unread. */
     val visibleBlocks = MutableStateFlow<Set<String>>(emptySet())
+    private val viewers = HashMap<String, Int>()
+
+    /** Counts the views of a block, because a new one can arrive before the old one leaves. Call it on the main thread. */
+    fun show(blockId: String, on: Boolean) {
+        val n = (viewers[blockId] ?: 0) + if (on) 1 else -1
+        if (n > 0) viewers[blockId] = n else viewers -= blockId
+        visibleBlocks.value = viewers.keys.toSet()
+    }
+
+    fun hideAll() {
+        viewers.clear()
+        visibleBlocks.value = emptySet()
+    }
 
     val clientId: String? get() = live.value?.conn?.info?.clientId
     val online: Flow<Boolean> = live.map { it != null }

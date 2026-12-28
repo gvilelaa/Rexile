@@ -156,22 +156,31 @@ class TerminalView(context: Context) : View(context) {
 
     // ---- Setup ----
 
-    fun attach(s: TerminalSession?) {
-        if (session === s) return
-        session?.onChange(null)
-        session = s
-        shift = 0f
-        pending = 0f
-        input?.retire()
-        compose = ""
-        finishSelection()
-        s?.onChange {
+    private val watcher = object : TerminalSession.Watcher {
+        override fun onOutput() {
             if (searching) searchUpdates.trySend(Unit)
             if (!changed) {
                 changed = true
                 postInvalidateOnAnimation()
             }
         }
+
+        override fun onTakeOver() {
+            updateGrid()
+            refresh()
+        }
+    }
+
+    fun attach(s: TerminalSession?) {
+        if (session === s) return
+        session?.unwatch(watcher)
+        session = s
+        shift = 0f
+        pending = 0f
+        input?.retire()
+        compose = ""
+        finishSelection()
+        s?.watch(watcher)
         painter = null
         changed = true
         updateGrid()
@@ -1324,7 +1333,7 @@ class TerminalView(context: Context) : View(context) {
         removeCallbacks(gridUpdate)
         magnifier.dismiss()
         actionMode?.finish()
-        session?.onChange(null)
+        session?.unwatch(watcher)
         input?.retire()
         session = null
         drawn.clear()

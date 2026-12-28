@@ -26,7 +26,7 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.concurrent.thread
 
 private const val TAG = "RexileStream"
@@ -55,9 +55,23 @@ class TerminalSession(
     /** How many views show this. While there are any, it stays connected. */
     @Volatile var holders = 0
 
-    /** Called on a background thread after output changes the screen. */
-    private val listener = AtomicReference<(() -> Unit)?>(null)
-    fun onChange(f: (() -> Unit)?) = listener.set(f)
+    /** A view of this terminal. There can be two for a moment, while the screen changes from one layout to another. */
+    interface Watcher {
+        /** Output changed the screen. Called on a background thread. */
+        fun onOutput()
+
+        /** Another view left. It may have set the size, and it took the changes that it drew. Called on the main thread. */
+        fun onTakeOver()
+    }
+
+    private val watchers = CopyOnWriteArraySet<Watcher>()
+    fun watch(w: Watcher) { watchers += w }
+
+    fun unwatch(w: Watcher) {
+        if (!watchers.remove(w) || watchers.isEmpty()) return
+        terminal.value?.invalidate()
+        watchers.forEach { it.onTakeOver() }
+    }
 
     private val grid = MutableStateFlow<GridSize?>(null)
     private val claiming = Mutex()
@@ -192,7 +206,7 @@ class TerminalSession(
                     old?.free()
                 }
                 if (ev and NativeTerminal.EV_BELL != 0) bell.tryEmit(Unit)
-                listener.get()?.invoke()
+                watchers.forEach { it.onOutput() }
             }
             if (terminal.value !== t || closed) t.free()
         }
@@ -320,6 +334,18 @@ class TerminalSession(
         }
     }
 
+    private val sizers = HashSet<Any>()
+
+    /**
+     * Lets one view on this phone decide the size, or stop doing so. When the screen's layout changes, a new view of
+     * a terminal arrives before the old one leaves, so the size goes back only once none of them wants it.
+     */
+    @Synchronized
+    fun hold(who: Any, on: Boolean, graceMs: Long = 0) {
+        if (on) sizers += who else sizers -= who
+        if (on || sizers.isEmpty()) setOwning(on, graceMs)
+    }
+
     /**
      * Takes the terminal's size for this screen, or gives it back to the desktop after [graceMs]. The wait
      * keeps a terminal from reflowing twice when someone looks at another one and returns.
@@ -399,7 +425,7 @@ class TerminalSession(
         if (closed) return
         val wasOwning = owning.value
         closed = true
-        onChange(null)
+        watchers.clear()
         if (wasOwning) hub.post("session.disown_block") {
             put("session_id", sessionId)
             putJsonArray("block_ids") { add(blockId) }

@@ -204,7 +204,7 @@ class Graph(private val app: Application) {
         if (--visibleActivities != 0) return
         foreground.value = false
         hubList.value.forEach { it.background = true }
-        hubList.value.forEach { it.visibleBlocks.value = emptySet() }
+        hubList.value.forEach { it.hideAll() }
         for (session in open.values) {
             session.setOwning(false)
             session.stream(false)

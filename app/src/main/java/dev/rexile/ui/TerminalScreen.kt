@@ -544,15 +544,15 @@ fun PaneView(
         }
     }
     androidx.lifecycle.compose.LifecycleStartEffect(hub, blockId, holding) {
-        if (holding) hub.visibleBlocks.value += blockId
-        onStopOrDispose { if (holding) hub.visibleBlocks.value -= blockId }
+        if (holding) hub.show(blockId, true)
+        onStopOrDispose { if (holding) hub.show(blockId, false) }
     }
     // Hold the size while it's on screen. The desktop gets its layout back a little after leaving, so that a
     // look at the next pane doesn't reflow this one twice, and at once when the app goes away.
     androidx.lifecycle.compose.LifecycleStartEffect(session, fit, holding) {
         val mine = fit && holding
-        if (mine) session.setOwning(true) else session.setOwning(false, 12_000)
-        onStopOrDispose { if (mine) session.setOwning(false, 5_000) }
+        if (mine) session.hold(view, true) else session.hold(view, false, 12_000)
+        onStopOrDispose { if (mine) session.hold(view, false, 5_000) }
     }
     LaunchedEffect(focused, view) { if (focused) { calls.onView(blockId, view); view.requestFocus() } }
     LaunchedEffect(session) { session.bell.collect { view.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT) } }

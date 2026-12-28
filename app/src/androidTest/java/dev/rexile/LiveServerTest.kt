@@ -500,4 +500,27 @@ class LiveServerTest {
         assertNotNull(s.app)
         t.close()
     }
+    @Test fun aSecondViewLeavesTheFirstOneWatching() = runBlocking {
+        val t = open()
+        var first = 0
+        var took = 0
+        val a = object : TerminalSession.Watcher { override fun onOutput() { first++ }; override fun onTakeOver() { took++ } }
+        val b = object : TerminalSession.Watcher { override fun onOutput() {}; override fun onTakeOver() {} }
+        t.watch(a)
+        t.watch(b)
+        t.unwatch(b)
+        assertEquals(1, took)
+        t.type("echo still-watching\n")
+        waitFor(t, "\nstill-watching")
+        assertTrue(first > 0)
+        // The size stays while either of them wants it.
+        t.hold(a, true)
+        t.hold(b, true)
+        t.hold(b, false)
+        delay(400)
+        assertEquals(hub.clientId, hub.state.value.findBlock(t.blockId)?.third?.owner)
+        t.hold(a, false)
+        withTimeout(5_000) { hub.state.first { it.findBlock(t.blockId)?.third?.owner == null } }
+        t.close()
+    }
 }
