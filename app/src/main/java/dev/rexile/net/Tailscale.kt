@@ -1,0 +1,111 @@
+package dev.rexile.net
+
+import android.content.Context
+import android.os.Build
+import dev.rexile.core.RexJson
+import dev.rexile.data.Settings
+import dev.rexile.ts.tsbridge.InterfaceSource
+import dev.rexile.ts.tsbridge.Listener
+import dev.rexile.ts.tsbridge.Tsbridge
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import java.io.File
+import java.net.InetSocketAddress
+import java.net.NetworkInterface
+
+@Serializable
+data class TailPeer(val name: String = "", val dnsName: String = "", val ip: String = "", val os: String = "", val online: Boolean = false, val direct: String = "", val relay: String = "")
+
+@Serializable
+data class TailStatus(
+    val state: String = "Stopped", val dnsName: String = "", val ip: String = "", val user: String = "",
+    val tailnet: String = "", val relay: String = "", val peers: List<TailPeer> = emptyList(),
+)
+
+data class TailState(val running: Boolean = false, val backend: String = "Stopped", val authUrl: String? = null, val error: String? = null, val log: List<String> = emptyList()) {
+    val connected get() = backend == "Running"
+}
+
+/** The embedded Tailscale node. It needs no VPN permission and no Tailscale app. */
+class Tailscale(private val context: Context) {
+    private val lock = Mutex()
+    private val mutable = MutableStateFlow(TailState())
+    val state: StateFlow<TailState> = mutable
+
+    private val listener = object : Listener {
+        override fun onState(s: String) = mutable.update { it.copy(backend = s, authUrl = if (s == "NeedsLogin") it.authUrl else null, error = null) }
+        override fun onAuthURL(url: String) = mutable.update { it.copy(authUrl = url) }
+        override fun onLog(line: String) = mutable.update { it.copy(log = (it.log + line).takeLast(200)) }
+    }
+
+    private val interfaces = object : InterfaceSource {
+        override fun interfacesJSON(): String = buildJsonArray {
+            for (n in NetworkInterface.getNetworkInterfaces()) runCatching {
+                addJsonObject {
+                    put("name", n.name)
+                    put("index", n.index)
+                    put("mtu", n.mtu)
+                    put("up", n.isUp)
+                    put("loopback", n.isLoopback)
+                    put("p2p", n.isPointToPoint)
+                    put("multicast", n.supportsMulticast())
+                    putJsonArray("addrs") {
+                        for (a in n.interfaceAddresses) add("${a.address.hostAddress!!.substringBefore('%')}/${a.networkPrefixLength}")
+                    }
+                }
+            }
+        }.toString()
+    }
+
+    suspend fun start(s: Settings) = lock.withLock {
+        if (mutable.value.running) return@withLock
+        withContext(Dispatchers.IO) {
+            try {
+                val dir = File(context.filesDir, "tailscale").apply { mkdirs() }
+                val name = s.tailscaleHostname.ifBlank { "rexile-" + Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-') }
+                Tsbridge.start(dir.path, name.take(63), s.tailscaleControlUrl.trim(), s.tailscaleLogs, interfaces, listener)
+                mutable.update { it.copy(running = true, error = null) }
+            } catch (e: Exception) {
+                mutable.update { it.copy(running = false, error = e.message) }
+            }
+        }
+    }
+
+    suspend fun stop() = lock.withLock {
+        withContext(Dispatchers.IO) { Tsbridge.stop() }
+        mutable.value = TailState()
+    }
+
+    suspend fun logout() = lock.withLock {
+        withContext(Dispatchers.IO) { runCatching { Tsbridge.logout() } }
+        mutable.value = TailState()
+    }
+
+    suspend fun status(): TailStatus = withContext(Dispatchers.IO) {
+        runCatching { RexJson.decodeFromString(TailStatus.serializer(), Tsbridge.statusJSON()) }.getOrDefault(TailStatus())
+    }
+
+    /** Waits a moment for the node to come up, then returns its proxy. */
+    suspend fun proxy(): SocksEndpoint? {
+        if (!mutable.value.running) return null
+        withTimeoutOrNull(10_000) { state.first { it.connected || it.backend == "NeedsLogin" } }
+        if (!state.value.connected) return null
+        val addr = Tsbridge.proxyAddr().ifEmpty { return null }
+        return SocksEndpoint(
+            InetSocketAddress(addr.substringBeforeLast(':'), addr.substringAfterLast(':').toInt()), "tsnet", Tsbridge.proxyPassword(),
+        )
+    }
+}

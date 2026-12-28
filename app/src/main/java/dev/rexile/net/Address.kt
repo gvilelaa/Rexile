@@ -1,0 +1,104 @@
+package dev.rexile.net
+
+import java.net.URI
+import java.net.URLDecoder
+
+/** One way to reach a server, parsed from what a person typed or scanned. */
+sealed interface Address {
+    data class Web(val https: Boolean, val host: String, val port: Int) : Address {
+        override fun toString() = "${if (https) "https" else "http"}://${hostPart(host)}:$port"
+    }
+
+    data class Ssh(val user: String?, val host: String, val port: Int, val socket: String?) : Address
+
+    companion object {
+        const val REX_PORT = 7297
+
+        private fun hostPart(h: String) = if (':' in h) "[$h]" else h
+
+        /** A bare host name tries HTTPS on 443, HTTPS on 7297, then HTTP on 7297, as the rex CLI does. */
+        fun candidates(text: String): List<Address> {
+            val t = text.trim().trimEnd('/')
+            require(t.isNotEmpty()) { "Enter an address." }
+            if (t.startsWith("ssh://")) return listOf(parseSsh(t))
+            if ("://" in t) {
+                val u = URI(t)
+                val host = u.host?.trim('[', ']') ?: throw IllegalArgumentException("That address has no host name.")
+                return when (u.scheme.lowercase()) {
+                    "https", "wss" -> listOf(Web(true, host, if (u.port > 0) u.port else 443))
+                    "http", "ws" -> listOf(Web(false, host, if (u.port > 0) u.port else 80))
+                    "tailnet" -> listOf(Web(false, host, if (u.port > 0) u.port else REX_PORT))
+                    else -> throw IllegalArgumentException("Rexile can't use ${u.scheme}:// addresses.")
+                }
+            }
+            val u = runCatching { URI("x://$t") }.getOrNull()
+            val host = u?.host?.trim('[', ']') ?: throw IllegalArgumentException("That doesn't look like an address.")
+            if (u.port > 0) return listOf(Web(false, host, u.port), Web(true, host, u.port))
+            return listOf(Web(true, host, 443), Web(true, host, REX_PORT), Web(false, host, REX_PORT))
+        }
+
+        fun parseSsh(t: String): Ssh {
+            val u = URI(t)
+            val host = u.host?.trim('[', ']') ?: throw IllegalArgumentException("That SSH address has no host name.")
+            return Ssh(
+                user = u.userInfo?.substringBefore(':'),
+                host = host,
+                port = if (u.port > 0) u.port else 22,
+                socket = u.path?.takeIf { it.length > 1 },
+            )
+        }
+
+        fun isTailnet(host: String): Boolean {
+            if (host.endsWith(".ts.net")) return true
+            val p = host.split('.').map { it.toIntOrNull() ?: return host.startsWith("fd7a:115c:a1e0:") }
+            return p.size == 4 && p[0] == 100 && p[1] in 64..127
+        }
+    }
+}
+
+/** What a scanned code or an opened link asks for. */
+sealed interface RexLink {
+    data class Server(val address: String, val name: String) : RexLink
+    data class Session(val sessionId: String, val blockId: String?, val hostId: String?) : RexLink
+
+    /** A relay pairing link. The handshake inside its tunnel has no public specification. */
+    data class RelayPairing(val name: String) : RexLink
+
+    companion object {
+        fun parse(raw: String): RexLink? {
+            val t = raw.trim()
+            if (t.startsWith("rex://")) {
+                val u = runCatching { URI(t) }.getOrNull() ?: return null
+                val q = query(u.rawQuery)
+                return when (u.host) {
+                    "pair" -> {
+                        val url = q["url"] ?: q["address"] ?: q["endpoint"]
+                        if (url != null) Server(url, q["n"] ?: q["name"] ?: nameOf(url)) else RelayPairing(q["n"] ?: "that server")
+                    }
+                    "session" -> {
+                        val id = q["session"] ?: q["id"] ?: u.path.trim('/').substringBefore('/').ifEmpty { return null }
+                        Session(prefixed("session", id), q["block"]?.let { prefixed("block", it) }, q["host"])
+                    }
+                    else -> null
+                }
+            }
+            if (t.startsWith("https://") || t.startsWith("http://") || t.startsWith("ssh://")) {
+                return runCatching { Address.candidates(t) }.getOrNull()?.let { Server(t, nameOf(t)) }
+            }
+            return null
+        }
+
+        private fun prefixed(kind: String, id: String) = if (id.startsWith("$kind:")) id else "$kind:$id"
+
+        private fun query(raw: String?): Map<String, String> = raw.orEmpty().split('&').filter { '=' in it }.associate {
+            it.substringBefore('=') to URLDecoder.decode(it.substringAfter('='), "UTF-8")
+        }
+
+        /** A short label from an address, such as "studio" from https://studio-rex.tail1234.ts.net. */
+        fun nameOf(address: String): String {
+            val host = runCatching { URI(if ("://" in address) address else "x://$address").host }.getOrNull() ?: return address
+            if (host.first().isDigit() || ':' in host) return host
+            return host.substringBefore('.').removeSuffix("-rex")
+        }
+    }
+}

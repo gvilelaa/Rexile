@@ -1,0 +1,309 @@
+package dev.rexile.net
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import com.jcraft.jsch.ChannelDirectStreamLocal
+import com.jcraft.jsch.ChannelExec
+import com.jcraft.jsch.HostKey
+import com.jcraft.jsch.HostKeyRepository
+import com.jcraft.jsch.Identity
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.JSchException
+import com.jcraft.jsch.KeyPair
+import com.jcraft.jsch.ProxyHTTP
+import com.jcraft.jsch.ProxySOCKS5
+import com.jcraft.jsch.Session
+import com.jcraft.jsch.SocketFactory
+import com.jcraft.jsch.UserInfo
+import dev.rexile.data.AppStore
+import dev.rexile.data.Host
+import dev.rexile.data.ProxyKind
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.IOException
+import java.math.BigInteger
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.PrivateKey
+import java.security.Signature
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+
+/** A question about an SSH server that a person has to answer before connecting. */
+class HostKeyPrompt(val host: String, val algorithm: String, val fingerprint: String) {
+    val answer = CompletableDeferred<Boolean>()
+}
+
+class SshPrompts {
+    private val queue = MutableStateFlow<List<HostKeyPrompt>>(emptyList())
+    val pending: StateFlow<List<HostKeyPrompt>> = queue
+
+    fun ask(p: HostKeyPrompt): Boolean {
+        queue.update { it + p }
+        try {
+            return runBlocking { withTimeoutOrNull(120_000) { p.answer.await() } } ?: false
+        } finally {
+            queue.update { it - p }
+        }
+    }
+}
+
+private class Wire {
+    val bytes = ByteArrayOutputStream()
+    private val out = DataOutputStream(bytes)
+    fun string(b: ByteArray) = apply { out.writeInt(b.size); out.write(b) }
+    fun string(s: String) = string(s.encodeToByteArray())
+}
+
+/** An ECDSA key that lives in the Android Keystore, in secure hardware where there is some. */
+object DeviceKey {
+    private const val ALIAS = "rexile.ssh"
+    private const val ALG = "ecdsa-sha2-nistp256"
+
+    private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+    fun exists() = store().containsAlias(ALIAS)
+    fun delete() = store().deleteEntry(ALIAS)
+
+    fun create() {
+        KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
+            initialize(
+                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .build(),
+            )
+            generateKeyPair()
+        }
+    }
+
+    private fun publicBlob(): ByteArray {
+        val w = (store().getCertificate(ALIAS).publicKey as ECPublicKey).w
+        fun fixed(b: BigInteger) = b.toByteArray().let { if (it.size > 32) it.copyOfRange(it.size - 32, it.size) else ByteArray(32 - it.size) + it }
+        return Wire().string(ALG).string("nistp256").string(byteArrayOf(4) + fixed(w.affineX) + fixed(w.affineY)).bytes.toByteArray()
+    }
+
+    fun publicLine(): String = "$ALG ${Base64.encodeToString(publicBlob(), Base64.NO_WRAP)} rexile"
+
+    val identity = object : Identity {
+        override fun setPassphrase(passphrase: ByteArray?) = true
+        override fun getPublicKeyBlob() = publicBlob()
+        override fun getAlgName() = ALG
+        override fun getName() = "rexile-device-key"
+        override fun isEncrypted() = false
+        override fun clear() {}
+        override fun getSignature(data: ByteArray): ByteArray {
+            val der = Signature.getInstance("SHA256withECDSA").run {
+                initSign(store().getKey(ALIAS, null) as PrivateKey)
+                update(data)
+                sign()
+            }
+            val (r, s) = derInts(der)
+            return Wire().string(ALG).string(Wire().string(r).string(s).bytes.toByteArray()).bytes.toByteArray()
+        }
+    }
+
+    /** Splits a DER ECDSA signature into its two integers, which are already in mpint form. */
+    internal fun derInts(der: ByteArray): Pair<ByteArray, ByteArray> {
+        var i = if (der[1].toInt() and 0x80 != 0) 3 else 2
+        fun next(): ByteArray {
+            require(der[i] == 2.toByte())
+            val n = der[i + 1].toInt()
+            return der.copyOfRange(i + 2, i + 2 + n).also { i += 2 + n }
+        }
+        return next() to next()
+    }
+}
+
+/** An SSH login to one host, through any jump hosts, used to reach the server's Unix socket. */
+class SshLink(private val host: Host, private val address: Address.Ssh, private val store: AppStore, private val prompts: SshPrompts, private val socks: SocksEndpoint?) {
+    private val sessions = ArrayList<Session>()
+    @Volatile private var socketPath: String? = address.socket
+
+    private val main: Session get() = sessions.lastOrNull()?.takeIf { it.isConnected } ?: throw IOException("The SSH connection dropped.")
+    val connected get() = sessions.isNotEmpty() && sessions.all { it.isConnected }
+
+    /** Blocks. Call it off the main thread. */
+    fun connect() {
+        val jsch = JSch()
+        jsch.hostKeyRepository = Trust()
+        if (host.ssh.useKey) {
+            if (DeviceKey.exists()) jsch.addIdentity(DeviceKey.identity, null)
+            store.secret("ssh-key")?.let { key ->
+                jsch.addIdentity("imported", key.encodeToByteArray(), null, store.secret("ssh-passphrase")?.encodeToByteArray())
+            }
+        }
+        val hops = host.ssh.jumps.filter { it.isNotBlank() }.map { Address.parseSsh("ssh://" + it.trim().removePrefix("ssh://")) } + address
+        try {
+            for ((i, hop) in hops.withIndex()) {
+                val user = hop.user ?: address.user ?: throw IOException("Add a user name to the address, as in ssh://you@${hop.host}.")
+                val s = if (i == 0) {
+                    jsch.getSession(user, hop.host, hop.port).also { applyProxy(it, hop.host) }
+                } else {
+                    // Reach the next hop through the previous one, but check it under its own name.
+                    val local = sessions.last().setPortForwardingL("127.0.0.1", 0, hop.host, hop.port)
+                    jsch.getSession(user, "127.0.0.1", local).apply { hostKeyAlias = if (hop.port == 22) hop.host else "[${hop.host}]:${hop.port}" }
+                }
+                store.secret("ssh-password:${host.id}")?.let(s::setPassword)
+                s.setConfig("StrictHostKeyChecking", "yes")
+                s.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive")
+                s.setConfig("enable_server_sig_algs", "yes")
+                s.userInfo = Answers(store.secret("ssh-password:${host.id}"))
+                s.serverAliveInterval = 30_000
+                s.serverAliveCountMax = 3
+                s.connect(15_000)
+                sessions += s
+            }
+        } catch (e: JSchException) {
+            close()
+            throw IOException(explain(e), e)
+        } catch (e: Exception) {
+            close()
+            throw e
+        }
+    }
+
+    private fun applyProxy(s: Session, target: String) {
+        val o = host.ssh
+        val at = o.proxyAddress
+        when {
+            o.proxy != ProxyKind.None && at.isNotBlank() -> {
+                val h = at.substringBeforeLast(':')
+                val password = store.secret("proxy-password:${host.id}").orEmpty()
+                s.setProxy(
+                    if (o.proxy == ProxyKind.Socks5) {
+                        ProxySOCKS5(h, at.substringAfterLast(':', "1080").toIntOrNull() ?: 1080).apply { if (o.proxyUser.isNotEmpty()) setUserPasswd(o.proxyUser, password) }
+                    } else {
+                        ProxyHTTP(h, at.substringAfterLast(':', "8080").toIntOrNull() ?: 8080).apply { if (o.proxyUser.isNotEmpty()) setUserPasswd(o.proxyUser, password) }
+                    },
+                )
+            }
+            socks != null && Address.isTailnet(target) -> s.setSocketFactory(object : SocketFactory {
+                override fun createSocket(h: String, p: Int): Socket =
+                    SocksSocketFactory(socks).createSocket().apply { connect(InetSocketAddress.createUnresolved(h, p), 15_000) }
+                override fun getInputStream(s: Socket) = s.getInputStream()
+                override fun getOutputStream(s: Socket) = s.getOutputStream()
+            })
+        }
+    }
+
+    private fun explain(e: JSchException): String {
+        val m = e.message.orEmpty()
+        return when {
+            "Auth fail" in m || "Auth cancel" in m -> "The server refused the sign-in. Add this device's public key to authorized_keys there, or set a password."
+            "HostKey has been changed" in m || "changed" in m && "host key" in m.lowercase() ->
+                "The server's host key changed. If you expected that, remove the old key in Settings > Remote Hosts > SSH Key."
+            "UnknownHostKey" in m || "reject HostKey" in m -> "You didn't trust the server's host key."
+            else -> m.substringAfterLast("Exception: ").ifEmpty { "The SSH connection failed." }
+        }
+    }
+
+    private fun exec(command: String): String {
+        val ch = main.openChannel("exec") as ChannelExec
+        ch.setCommand(command)
+        ch.setErrStream(ByteArrayOutputStream(), true)
+        val input = ch.inputStream
+        ch.connect(10_000)
+        return try {
+            input.readBytes().decodeToString()
+        } finally {
+            ch.disconnect()
+        }
+    }
+
+    /** Asks the server where its Rex socket is. A login shell finds rex outside the default PATH. */
+    private fun findSocket(): String {
+        socketPath?.let { return it }
+        val script = "for r in rex \"\$HOME/.local/bin/rex\" /opt/homebrew/bin/rex /usr/local/bin/rex; do o=\$(\$r whoami 2>/dev/null) && echo \"\$o\" && exit 0; done; echo \"endpoint: unix:///run/user/\$(id -u)/rex/server.sock\""
+        val out = exec("sh -lc '" + script.replace("'", "'\\''") + "'")
+        val path = Regex("""endpoint:\s*unix://(\S+)""").find(out)?.groupValues?.get(1)
+            ?: throw IOException("Rex isn't running for that user. Start it with: rex server start")
+        socketPath = path
+        return path
+    }
+
+    fun openSocket(timeoutMs: Int): StreamSocketFactory.Streams {
+        val path = findSocket()
+        val ch = main.openChannel("direct-streamlocal@openssh.com") as ChannelDirectStreamLocal
+        ch.setSocketPath(path)
+        val input = ch.inputStream
+        val output = ch.outputStream
+        try {
+            ch.connect(timeoutMs)
+        } catch (e: JSchException) {
+            throw IOException("Signed in, but couldn't open the Rex socket at $path. Check that the server runs there.", e)
+        }
+        return StreamSocketFactory.Streams(input, output, ch::disconnect)
+    }
+
+    fun close() {
+        sessions.asReversed().forEach { runCatching { it.disconnect() } }
+        sessions.clear()
+    }
+
+    private class Answers(private val password: String?) : UserInfo, com.jcraft.jsch.UIKeyboardInteractive {
+        override fun getPassphrase(): String? = null
+        override fun getPassword(): String? = password
+        override fun promptPassword(message: String?) = password != null
+        override fun promptPassphrase(message: String?) = false
+        override fun promptYesNo(message: String?) = false
+        override fun showMessage(message: String?) {}
+        override fun promptKeyboardInteractive(d: String?, n: String?, i: String?, prompt: Array<String>, echo: BooleanArray): Array<String>? =
+            if (password != null && prompt.size == 1) arrayOf(password) else null
+    }
+
+    /** Trust on first use, with a person's say-so. */
+    private inner class Trust : HostKeyRepository {
+        override fun check(name: String, key: ByteArray): Int {
+            val encoded = Base64.encodeToString(key, Base64.NO_WRAP)
+            val known = store.knownHosts.value[name]
+            if (known != null) return if (known == encoded) HostKeyRepository.OK else HostKeyRepository.CHANGED
+            val print = "SHA256:" + Base64.encodeToString(MessageDigest.getInstance("SHA-256").digest(key), Base64.NO_WRAP or Base64.NO_PADDING)
+            val n = ((key[0].toInt() and 255) shl 24) or ((key[1].toInt() and 255) shl 16) or ((key[2].toInt() and 255) shl 8) or (key[3].toInt() and 255)
+            val alg = if (n in 1..64 && n + 4 <= key.size) String(key, 4, n) else "unknown"
+            if (!prompts.ask(HostKeyPrompt(name, alg, print))) return HostKeyRepository.NOT_INCLUDED
+            store.knownHosts.update { it + (name to encoded) }
+            return HostKeyRepository.OK
+        }
+
+        override fun add(hostkey: HostKey?, ui: UserInfo?) {}
+        override fun remove(host: String?, type: String?) {}
+        override fun remove(host: String?, type: String?, key: ByteArray?) {}
+        override fun getKnownHostsRepositoryID() = "rexile"
+        override fun getHostKey(): Array<HostKey> = emptyArray()
+        override fun getHostKey(host: String?, type: String?): Array<HostKey> = emptyArray()
+    }
+
+    companion object {
+        init {
+            // Android's own providers lack Ed25519 and X25519 on older versions.
+            JSch.setConfig("ssh-ed25519", "com.jcraft.jsch.bc.SignatureEd25519")
+            JSch.setConfig("keypairgen.eddsa", "com.jcraft.jsch.bc.KeyPairGenEdDSA")
+            JSch.setConfig("keypairgen_fromprivate.eddsa", "com.jcraft.jsch.bc.KeyPairGenEdDSA")
+            JSch.setConfig("xdh", "com.jcraft.jsch.bc.XDH")
+        }
+
+        /** Checks an imported private key and returns its public line. Throws with a readable reason. */
+        fun inspectKey(pem: String, passphrase: String?): String {
+            val pair = try {
+                KeyPair.load(JSch(), pem.trim().plus("\n").encodeToByteArray(), null)
+            } catch (e: JSchException) {
+                throw IllegalArgumentException("That isn't a private key Rexile can read.")
+            }
+            require(!pair.isEncrypted || pair.decrypt(passphrase.orEmpty())) { "The passphrase is wrong or missing." }
+            val out = ByteArrayOutputStream()
+            pair.writePublicKey(out, "rexile")
+            pair.dispose()
+            return out.toByteArray().decodeToString().trim()
+        }
+    }
+}
