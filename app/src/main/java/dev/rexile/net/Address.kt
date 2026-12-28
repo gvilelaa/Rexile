@@ -19,7 +19,7 @@ sealed interface Address {
         /** A bare host name tries HTTPS on 443, HTTPS on 7297, then HTTP on 7297, as the rex CLI does. */
         fun candidates(text: String): List<Address> {
             val t = text.trim().trimEnd('/')
-            require(t.isNotEmpty()) { "Enter an address." }
+            require(t.isNotEmpty() && !t.endsWith(":")) { "Enter an address." }
             if (t.startsWith("ssh://")) return listOf(parseSsh(t))
             if ("://" in t) {
                 val u = URI(t)

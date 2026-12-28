@@ -76,6 +76,8 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var shares by mutableStateOf<List<Uri>>(emptyList())
     var sharedText by mutableStateOf<String?>(null)
     var direction by mutableIntStateOf(1)
+    /** Whether the keyboard was up when a terminal was last left. */
+    var keyboardWasUp = false
 
     fun push(s: Screen) {
         direction = 1

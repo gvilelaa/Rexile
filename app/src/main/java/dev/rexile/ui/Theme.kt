@@ -58,7 +58,7 @@ fun RexileTheme(term: TermTheme, dark: Boolean, tint: Boolean, content: @Composa
     CompositionLocalProvider(LocalTermTheme provides term) {
         MaterialTheme(
             colorScheme = tinted(base),
-            shapes = Shapes(small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(30.dp)),
+            shapes = Shapes(extraSmall = RoundedCornerShape(14.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(30.dp)),
         ) { CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground, content = content) }
     }
 }

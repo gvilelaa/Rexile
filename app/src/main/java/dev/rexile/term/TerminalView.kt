@@ -214,7 +214,7 @@ class TerminalView(context: Context) : View(context) {
         if (preview != null) {
             // Keep the end of a tall screen in view, where the prompt is.
             val visible = height / scale
-            val used = (f.cursorY + 2).coerceIn(1, f.rows) * m.cellH
+            val used = (lastRow(f) + 2).coerceIn(1, f.rows) * m.cellH
             canvas.translate(0f, -max(0f, used - visible))
         }
         val first = if (shift > 0 && f.overscanAbove > 0) -1 else 0
@@ -232,6 +232,14 @@ class TerminalView(context: Context) : View(context) {
         }
         canvas.restore()
         drawScrollbar(canvas)
+    }
+
+    private fun lastRow(f: NativeTerminal.Frame): Int {
+        for (y in f.rows - 1 downTo 0) for (x in 0 until f.cols) {
+            val i = f.index(x, y)
+            if (f.cells.get(i) > 0x20 || f.cells.get(i + 2) != 0) return y
+        }
+        return 0
     }
 
     /** The color of a full-screen program's edge, so its picture runs to the edge of the phone. */

@@ -91,7 +91,8 @@ fun CommandPalette(c: Controller) {
         val list = runCatching { p.hub.call("client.keymap") { put("actions", JsonArray(emptyList())) } }.getOrNull()?.arr("actions")?.objects().orEmpty()
         server = list.mapNotNull { a ->
             val name = a.str("name") ?: return@mapNotNull null
-            if (name.startsWith("com.superlogical.terminal.")) return@mapNotNull null
+            // Block methods without a title aren't meant for people, and the terminal's own are listed already.
+            if (name.startsWith("com.superlogical.terminal.") || (a.str("title") == null && '.' in name)) return@mapNotNull null
             Entry(a.str("title") ?: name, a.str("category") ?: "Actions", "${a.str("title")} $name ${a.str("keywords").orEmpty()}") {
                 c.attempt {
                     p.hub.call("client.action", 35_000) {

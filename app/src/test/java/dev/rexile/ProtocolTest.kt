@@ -1,0 +1,128 @@
+package dev.rexile
+
+import dev.rexile.core.ActivityState
+import dev.rexile.core.BlockInfo
+import dev.rexile.core.Handshake
+import dev.rexile.core.KeyInput
+import dev.rexile.core.ProcessInfo
+import dev.rexile.core.ProgramStatus
+import dev.rexile.core.Programs
+import dev.rexile.core.RexJson
+import dev.rexile.core.ago
+import dev.rexile.core.parseProgramStatus
+import dev.rexile.core.parseSessionView
+import dev.rexile.core.shortenHome
+import dev.rexile.core.str
+import kotlinx.serialization.json.JsonObject
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ProtocolTest {
+    private fun json(s: String) = RexJson.parseToJsonElement(s) as JsonObject
+
+    @Test fun buildsHandshakeMessages() {
+        val hello = Handshake.hello("AAECAwQFBgcICQoLDA0ODw")
+        assertEquals(17, hello.size)
+        assertArrayEquals(byteArrayOf(1, 0, 1, 2, 3), hello.copyOf(5))
+        val resume = Handshake.resume(ByteArray(16) { 9 }, 0x0102030405L)
+        assertEquals(25, resume.size)
+        assertEquals(2, resume[0].toInt())
+        assertArrayEquals(byteArrayOf(5, 4, 3, 2, 1, 0, 0, 0), resume.copyOfRange(17, 25))
+    }
+
+    @Test fun readsWelcomeAndReject() {
+        val m = ByteArray(32)
+        m[0] = 0x81.toByte()
+        for (i in 1..16) m[i] = i.toByte()
+        m[20] = 0x60; m[21] = 0xEA.toByte()
+        for (i in 24..31) m[i] = 0xFF.toByte()
+        val w = Handshake.parse(m)
+        assertEquals(60_000L, w.retainMs)
+        // The nonce is unsigned, and the stream spells it in decimal.
+        assertEquals("18446744073709551615", w.nonce.toString())
+        assertEquals(16, w.token.size)
+        val e = assertThrows(Handshake.Rejected::class.java) { Handshake.parse(byteArrayOf(0x82.toByte(), 3)) }
+        assertEquals(3, e.reason)
+        assertThrows(Exception::class.java) { Handshake.parse(ByteArray(5)) }
+    }
+
+    @Test fun readsNestedLayouts() {
+        val v = parseSessionView(
+            json(
+                """{"session_id":"session:a","label":"work","revision":7,"active_window_id":"window:1","future":true,"windows":[{"window_id":"window:1","label":"x","focused_block_id":"block:2",
+                "layers":[{"layer_id":"layer:1","kind":"tiled","bounds":[0,0,1,1],"layout":{"rect":[0,0,1,1],"split_id":"s","split":{"direction":"horizontal","before":{"rect":[0,0,0.5,1],"block_id":"block:1"},"after":{"rect":[0.5,0,0.5,1],"block_id":"block:2"}}},
+                "blocks":[{"block_id":"block:1","label":"a","creator_name":"com.superlogical.terminal"},{"block_id":"block:2","label":"b","creator_name":"com.superlogical.terminal","owner":"client:9"}]},
+                {"layer_id":"layer:2","kind":"floating","bounds":[0.2,0.2,0.5,0.5],"state":"minimized","layout":{"rect":[0,0,1,1],"block_id":"block:3"},"blocks":[{"block_id":"block:3","creator_name":"com.superlogical.terminal"}]}]}]}""",
+            ),
+        )
+        val tab = v.tabs.single()
+        assertEquals(3, tab.panes.size)
+        assertEquals(0.5f, tab.panes[1].rect.x)
+        assertEquals("client:9", tab.panes[1].owner)
+        assertEquals("block:2", tab.primary?.blockId)
+        assertTrue(tab.panes[2].floating && tab.panes[2].minimized)
+        assertEquals(0.2f, tab.panes[2].rect.x)
+    }
+
+    @Test fun blockedBeatsWorking() {
+        fun s(id: String, st: ActivityState, at: Long) = ProgramStatus(id, st, null, null, null, null, null, at)
+        val b = BlockInfo(statuses = mapOf("a" to s("a", ActivityState.Working, 9), "b" to s("b", ActivityState.Blocked, 1), "c" to s("c", ActivityState.Idle, 20)))
+        assertEquals(ActivityState.Blocked, b.status?.state)
+        assertNull(BlockInfo(statuses = mapOf("c" to s("c", ActivityState.Idle, 20))).status)
+    }
+
+    @Test fun readsProgramStatus() {
+        val s = parseProgramStatus(json("""{"state":"blocked","kind":"permission","app":"claude","msg":"Allow?","updated_at":"2026-12-28T03:48:03.314082611-03:00"}"""))
+        assertEquals(ActivityState.Blocked, s.state)
+        assertEquals("Allow?", s.message)
+        assertTrue(s.updatedAt > 1_798_000_000_000)
+        assertEquals(ActivityState.Idle, parseProgramStatus(json("""{"state":"brand-new"}""")).state)
+    }
+
+    @Test fun namesPrograms() {
+        fun p(name: String, script: String? = null) = Programs.find(BlockInfo(process = ProcessInfo(name, "/usr/bin/$name", null, script, null))).name
+        assertEquals("Claude Code", p("claude"))
+        assertEquals("Codex", p("node", "/usr/lib/node_modules/.bin/codex.js"))
+        assertEquals("Node.js", p("node", "/srv/app/server.js"))
+        assertEquals("Shell", p("-zsh"))
+        assertEquals("mytool", p("mytool"))
+    }
+
+    @Test fun encodesKeys() {
+        fun k(s: String) = KeyInput.parse(s)!!.toJson()
+        assertEquals("key_c", k("ctrl+c").str("key"))
+        assertEquals("ctrl", k("ctrl+c").str("mods"))
+        assertEquals("", k("ctrl+c").str("text"))
+        assertEquals("shift", k("shift+tab").str("mods"))
+        assertEquals("tab", k("shift+tab").str("key"))
+        assertEquals("equal", k("ctrl++").str("key"))
+        assertEquals("shift+ctrl", k("ctrl++").str("mods"))
+        assertEquals("f12", k("f12").str("key"))
+        assertNull(KeyInput.parse("hyper+x"))
+        assertNull(KeyInput.parse("nonsense"))
+        val upper = KeyInput.text("A").toJson()
+        assertEquals("shift", upper.str("consumed_mods"))
+        assertEquals("97", upper.str("unshifted_codepoint"))
+        val word = KeyInput.text("ção").toJson()
+        assertEquals("unidentified", word.str("key"))
+        assertEquals("ção", word.str("text"))
+    }
+
+    @Test fun shortensPaths() {
+        assertEquals("~/code", shortenHome("/home/ana/code", "/home/ana"))
+        assertEquals("~", shortenHome("/Users/ana", null))
+        assertEquals("/home/anabel", shortenHome("/home/anabel", "/home/ana"))
+        assertEquals("/etc", shortenHome("/etc", "/home/ana"))
+    }
+
+    @Test fun tellsTime() {
+        assertEquals("now", ago(1_000, 30_000))
+        assertEquals("3m", ago(1_000, 190_000))
+        assertEquals("2h", ago(1_000, 7_300_000))
+        assertEquals("", ago(0, 5))
+    }
+}

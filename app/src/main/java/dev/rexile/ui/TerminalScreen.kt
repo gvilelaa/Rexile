@@ -54,6 +54,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -121,6 +122,18 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         }
     }
     LaunchedEffect(at.blockId) { hub.markRead(at.blockId) }
+    val up by rememberUpdatedState(keyboardUp)
+    val view by rememberUpdatedState(active)
+    DisposableEffect(Unit) {
+        onDispose {
+            c.keyboardWasUp = up
+            view?.hideKeyboard()
+        }
+    }
+    LaunchedEffect(active != null) {
+        if (active != null && c.keyboardWasUp && settings.keepKeyboardOpen && !settings.manualKeyboard) active?.showKeyboard()
+        c.keyboardWasUp = false
+    }
     DisposableEffect(active) {
         c.terminal = object : TerminalActions {
             override fun showKeyboard() { active?.showKeyboard() }
