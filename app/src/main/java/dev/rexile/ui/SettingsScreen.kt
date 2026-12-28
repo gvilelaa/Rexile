@@ -437,9 +437,9 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
     Group("Cursor") {
         SegmentRow("Style", CursorPref.entries.map { it to it.name }, s.cursor) { v -> set { it.copy(cursor = v) } }
         RowDivider()
-        SegmentRow("Blink Speed", BlinkPref.entries.map { it to it.name }, s.cursorBlink) { v -> set { it.copy(cursorBlink = v) } }
+        SegmentRow("Blink Speed, when programs ask for it", BlinkPref.entries.map { it to it.name }, s.cursorBlink) { v -> set { it.copy(cursorBlink = v) } }
         RowDivider()
-        SegmentRow("Trail", CursorTrail.entries.map { it to it.name }, s.cursorTrail) { v -> set { it.copy(cursorTrail = v) } }
+        MenuRow("Cursor Shader", CursorTrail.entries.map { it to it.title }, s.cursorTrail, "A trail behind the cursor as it moves") { v -> set { it.withTrail(v) } }
         RowDivider()
         SliderRow("Thickness", s.cursorThickness, 0.5f..3f, 9, { "%.2g dp".format(it) }) { v -> set { it.copy(cursorThickness = v) } }
         RowDivider()

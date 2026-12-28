@@ -266,4 +266,14 @@ class NativeTerminalTest {
         t.free()
     }
 
+    @Test fun cursorBlinksOnlyWhenAsked() {
+        val t = open(20, 4)
+        val f = NativeTerminal.Frame()
+        for ((code, blinks) in listOf("5" to true, "2" to false, "1" to true, "6" to false)) {
+            t.writeLocal("\u001b[$code q".encodeToByteArray())
+            t.update(f)
+            assertEquals("DECSCUSR $code", blinks, f.cursorBlinking)
+        }
+        t.free()
+    }
 }

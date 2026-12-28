@@ -56,6 +56,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -389,6 +390,21 @@ fun <T> ChoiceRows(options: List<Pair<T, String>>, selected: T, onSelect: (T) ->
     if (i > 0) RowDivider()
     SettingRow(label, onClick = { onSelect(v) }, chevron = false) {
         if (v == selected) Icon(Glyphs.Check, "Selected", Modifier.size(19.dp), tint = rx.accent)
+    }
+}
+
+/** Choices that are too many for a line. The row shows the current one, and a tap lists them all. */
+@Composable
+fun <T> MenuRow(title: String, options: List<Pair<T, String>>, selected: T, subtitle: String? = null, onSelect: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    SettingRow(title, subtitle, onClick = { open = true }, chevron = false) {
+        Box {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(options.firstOrNull { it.first == selected }?.second.orEmpty(), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1)
+                Icon(Glyphs.UpDown, null, Modifier.padding(start = 6.dp).size(14.dp), tint = rx.tertiary)
+            }
+            Menu(open, { open = false }) { options.forEach { (v, label) -> item(label, if (v == selected) Glyphs.Check else null) { onSelect(v) } } }
+        }
     }
 }
 

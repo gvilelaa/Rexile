@@ -50,7 +50,11 @@ enum class BlinkPref(val periodMs: Long) { Off(0), Slow(900), Normal(600), Fast(
 enum class BoldBrightPref { Off, Always, LightThemes, DarkThemes }
 
 @Serializable
-enum class CursorTrail { Off, Warp, Comet, Blaze }
+enum class CursorTrail(val title: String) {
+    Off("Off"), Warp("Warp"), Sweep("Sweep"), Comet("Comet"), Blaze("Blaze"), BlazeTapered("Blaze Tapered"), BlazeNoTrail("Blaze No Trail"),
+    Rainbow("Rainbow"), Gradient("Gradient"), Frozen("Frozen"),
+}
+
 
 /** What two fingers do on a terminal. */
 @Serializable
@@ -100,6 +104,8 @@ data class Settings(
     val cursorSmooth: Boolean = true,
     val cursorForce: Boolean = false,
     val cursorTrail: CursorTrail = CursorTrail.Off,
+    /** The trail to go back to when trails are turned on again. */
+    val lastTrail: CursorTrail = CursorTrail.Warp,
     val smoothScroll: Boolean = true,
     val pinch: PinchPref = PinchPref.TextSize,
     val resizeOnOpen: Boolean = true,
@@ -139,6 +145,8 @@ data class Settings(
     /** Actions run from the palette, newest first. */
     val recentActions: List<String> = emptyList(),
 ) {
+    fun withTrail(t: CursorTrail) = copy(cursorTrail = t, lastTrail = if (t == CursorTrail.Off) lastTrail else t)
+
     companion object {
         val defaultBarKeys = listOf("esc", "ctrl", "alt", "shift", "tab", "joystick", "paste", "shortcuts", "characters", "home", "end", "pgup", "pgdn")
 
