@@ -29,10 +29,25 @@ it sends an empty message at once and reads until the close.
 
 - A drop while output is flowing often makes the server refuse the RESUME with reason `0x03`, because it doesn't resend
   bytes that were in flight. Get a new ticket and start over. The new snapshot has everything.
+- A RESUME works while the old connection still looks open to the server, and replaces it. A HELLO doesn't: it's refused
+  with reason `0x02` until the server notices that the old one is gone, which can take minutes. So after a silent drop,
+  resume first.
+- The socket can be opened before there's a ticket, as long as the HELLO follows within 5 seconds.
 - The snapshot decoder reads ahead, so take the bytes past `SOURCE_OFFSET` and feed them to the terminal.
 - Rex's APC messages can be split across WebSocket messages. Hold back any tail that could start one.
 - `client.key` with `key` set to `unidentified` types `text` of any length, in order with other keys.
   `com.superlogical.terminal.write` doesn't keep that order.
+
+## Connecting in few trips
+
+- `session.bootstrap` returns the layout of every session in `attach_session_ids`, and with `data_tickets` a ticket for
+  each of their terminals. One trip replaces four.
+- `client.set_label` with the label that the client has already does nothing and answers with `{}`, which makes it the
+  cheapest way to see whether the server is there.
+- There's no way to leave out a kind of block event. An agent that animates its title sends about one a second.
+  `rex.on` has no effect in `client.set_script`.
+- `format` returns the whole history, and fails when it's over 1 MiB. With `max_bytes` it returns an `id` and the
+  `total`, and `blob_read` can then read only the end.
 
 ## Status and progress
 

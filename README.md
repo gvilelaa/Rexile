@@ -25,8 +25,10 @@ reporting, and it connects only to the servers you add.
   waiting on you, working, done. Drag the **+** onto a session to open a tab there.
 - **Notifications** when an agent needs approval or finishes. A tap opens that pane, and an alert goes away once you've
   answered on another device.
-- **Reconnection.** After a drop, streams resume where they stopped or reload from the server's snapshot.
-  Rexile makes up to two automatic retries. Use **Try again** or the host's **Reconnect** action after that.
+- **Reconnection.** After a drop, streams resume where they stopped or reload from the server's snapshot. Rexile
+  notices a change of network at once and a silent connection within half a minute. It says when a server is out of
+  reach, and goes on trying further and further apart, so it comes back by itself. What you type during an outage of a
+  few seconds is sent once the connection is back.
 - **Input for phones.** A key bar you can rearrange, with an arrow joystick, modifiers that lock on a double tap, second
   keys on a slide up, and a row of keys that suits the program on screen. A composer floats over the terminal for long
   prompts, stays open after sending, and takes recent photos, the camera or files. Paste a picture and it's uploaded, with
@@ -81,11 +83,13 @@ and **Keep Connected**. Keep Connected is off by default. With it off, the app g
 20 seconds to switch back before disconnecting.
 
 When you leave, Rexile pauses terminal output and preview requests. Your programs continue on the server. With Keep
-Connected on, the control connection still receives agent events. The ongoing notification lets you disconnect.
-Returning to a paused terminal loads a fresh snapshot, which can take a moment on slow networks.
+Connected on, the control connection still receives agent events. Only those that need you do anything: the rest waits
+until you look. The ongoing notification lets you disconnect. If you're back within about a minute, a terminal goes on
+where it was. After that, or if a lot was printed meanwhile, it loads a fresh snapshot.
 
 If the connection drops, Rexile checks the latest agent state for known panes when it reconnects. A brief status that
-changed again while offline may be missed. Alerts depend on the connection and on Android keeping the service alive.
+changed again while offline may be missed. While the phone sleeps, Rexile checks the connection about every 15 minutes.
+Alerts depend on the connection and on Android keeping the service alive.
 
 ### Not supported yet
 
@@ -145,6 +149,12 @@ For the notification test, use an empty debug install with notification permissi
 `-Pandroid.testInstrumentationRunnerArguments.testAlerts=true` to the connected test command. It opens and closes
 the debug activity, checks a waiting alert, then disconnects the observer and checks that a completion is reported
 on reconnect.
+
+`NetworkCostTest` and `RenderCostTest` measure what connecting over a bad network and drawing a frame cost. They write
+the numbers to the log: `adb logcat -s COST`.
+
+`scripts/baseline-profile.sh` records which code the app runs, for Android to compile when it installs the app. Run it
+again after big changes.
 
 ## Layout
 
