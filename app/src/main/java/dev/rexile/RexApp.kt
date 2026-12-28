@@ -75,7 +75,6 @@ class Graph(private val app: Application) {
 
     /** Requests from other clients and links, for the UI to carry out. */
     val performs = MutableSharedFlow<Pair<HostHub, HubSignal.Perform>>(extraBufferCapacity = 16)
-    val openUrls = MutableSharedFlow<Pair<HostHub, HubSignal.OpenUrl>>(extraBufferCapacity = 8)
 
     val foreground = MutableStateFlow(false)
     private var stopper: Job? = null
@@ -192,7 +191,6 @@ class Graph(private val app: Application) {
                     }
                     is HubSignal.Notification -> if (!(foreground.value && s.blockId in hub.visibleBlocks.value)) notifier.message(hub, s)
                     is HubSignal.Clipboard -> if (s.blockId in hub.visibleBlocks.value && foreground.value) launch { receiveClipboard(hub, s) }
-                    is HubSignal.OpenUrl -> if (s.blockId in hub.visibleBlocks.value) openUrls.emit(hub to s)
                     is HubSignal.Prompt -> prompts.update { it + PendingPrompt(hub, s) }
                     is HubSignal.PromptEnded -> prompts.update { l -> l.filterNot { it.hub === hub && it.request.callId == s.callId } }
                     is HubSignal.Perform -> perform(hub, s)

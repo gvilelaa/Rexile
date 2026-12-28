@@ -139,7 +139,6 @@ private fun Root(c: Controller) {
 
     LaunchedEffect(theme, settings.boldBright, settings.forcePalette, settings.improveContrast) { graph.restyle() }
     LaunchedEffect(Unit) { graph.performs.collect { (hub, p) -> c.perform(hub, p) } }
-    LaunchedEffect(Unit) { graph.openUrls.collect { (hub, u) -> c.openLink(hub, u.url) } }
     ShakeToUndo(c)
     RecentShortcuts(c)
     AskForNotifications(c)

@@ -394,11 +394,16 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                 val dark = graph.isDark()
                 set { it.copy(colorScheme = if (dark) ColorSchemePref.Light else ColorSchemePref.Dark) }
             },
+            // What "rex open" on the server asks an app to do.
+            Action("client.url.open", "Open URL", "App", "", { false }) { a -> anyHub()?.let { h -> a?.str("url")?.let { openLink(h, it) } } },
             Action("settings.open", "Settings", "App", "preferences options") { push(Screen.Settings()) },
             Action("settings.themes", "Choose a Theme…", "App", "colors") { push(Screen.Settings("themes")) },
             Action("settings.keyboard", "Keyboard Settings", "App", "key bar shortcuts") { push(Screen.Settings("keyboard")) },
         )
     }
+
+    /** Actions that take an argument, so the palette leaves them out. */
+    private val remoteOnly = setOf("terminal.send", "client.url.open")
 
     /** Performs an action that another client asked for. */
     fun perform(hub: HostHub, p: HubSignal.Perform) {
@@ -416,7 +421,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             }
             open(hub, found.first.id, block)
         }
-        if (!a.enabled() && a.name != "terminal.send") {
+        if (!a.enabled() && a.name !in remoteOnly) {
             hub.reply(p.callId, errorCode = "refused", message = "${a.title} isn't available on the screen that's showing.")
             return
         }
