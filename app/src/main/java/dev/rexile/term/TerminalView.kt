@@ -123,7 +123,7 @@ class TerminalView(context: Context) : View(context) {
 
     /** How far the picture is shifted down, in pixels, below one line. */
     private var shift = 0f
-    private val slide get() = if (settings.smoothScroll) round(shift) else 0f
+    private val slide get() = if (settings.smoothScroll) round(shift) else (metrics?.cellH ?: 1).let { floor(shift / it) * it }
     private var scale = 1f
 
     /** Where the first row starts, above the view when the grid is taller than it. */
@@ -316,6 +316,8 @@ class TerminalView(context: Context) : View(context) {
             else -> min(1f, min(room / gridW, height.toFloat() / gridH))
         }
         gridTop = restTop(f, m)
+        // What was scrolled down into view goes back once the view is tall enough for all of it.
+        if (f.overscanAbove == 0 && shift > hiddenAbove(m)) shift = hiddenAbove(m)
         canvas.save()
         if (zoom != 1f) canvas.scale(zoom, zoom, 0f, zoomY)
         canvas.translate(pad.toFloat(), gridTop)
@@ -367,6 +369,9 @@ class TerminalView(context: Context) : View(context) {
             else -> 0f
         }
     }
+
+    /** Height of the rows that [restTop] puts above the view, in the grid's own pixels. */
+    private fun hiddenAbove(m: CellMetrics) = max(0f, -restTop(frame, m)) / scale
 
     private var wasAtEnd = true
     private var wasPassword = false
@@ -1071,11 +1076,20 @@ class TerminalView(context: Context) : View(context) {
     /** Nothing lies past either end, so what's left of a scroll there stretches the edge instead. */
     private fun limitScroll(m: CellMetrics, asked: Int, went: Int) {
         val over = when {
-            frame.overscanAbove == 0 && (shift > 0 || asked < went) -> shift + (went - asked) * m.cellH
+            frame.overscanAbove == 0 && (shift > 0 || asked < went) -> {
+                // Under the composer the first rows start above the view. The oldest ones can still come down into it.
+                val all = shift + (went - asked) * m.cellH
+                val hidden = hiddenAbove(m)
+                if (all <= hidden) {
+                    shift = all
+                    return
+                }
+                all - hidden
+            }
             asked > went && frame.atBottom -> shift + (went - asked) * m.cellH
             else -> return
         }
-        shift = 0f
+        shift = if (over > 0) hiddenAbove(m) else 0f
         if (over == 0f) return
         val edge = if (over > 0) edgeTop else edgeEnd
         if (dragging) {
