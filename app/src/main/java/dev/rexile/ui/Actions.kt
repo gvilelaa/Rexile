@@ -1,26 +1,8 @@
 package dev.rexile.ui
 
 import dev.rexile.core.str
-import dev.rexile.data.BlinkPref
-import dev.rexile.data.BoldBrightPref
-import dev.rexile.data.CloseLastTab
-import dev.rexile.data.ColorSchemePref
-import dev.rexile.data.CursorPref
-import dev.rexile.data.CursorTrail
-import dev.rexile.data.EdgeColor
-import dev.rexile.data.EdgeMotion
-import dev.rexile.data.PaneMotion
-import dev.rexile.data.Settings
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.booleanOrNull
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.doubleOrNull
-import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.putJsonObject
+import dev.rexile.data.*
+import kotlinx.serialization.json.*
 
 /** One argument of an action, as key bindings, scripts and rex do pass it. */
 data class Arg(val name: String, val type: Type, val required: Boolean = false, val choices: List<String> = emptyList(), val about: String = "") {

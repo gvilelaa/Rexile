@@ -3,12 +3,7 @@ package dev.rexile.ui
 import dev.rexile.core.Binding
 import dev.rexile.core.KeySpec
 import dev.rexile.core.Keymap
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.add
-import kotlinx.serialization.json.addJsonObject
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.*
 
 /**
  * The keys that do something before anyone changes them. Rex on the Mac uses Command, which Android often

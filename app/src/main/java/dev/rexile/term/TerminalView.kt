@@ -43,11 +43,7 @@ import androidx.core.widget.EdgeEffectCompat
 import dev.rexile.core.GridSize
 import dev.rexile.core.KeyInput
 import dev.rexile.core.TerminalSession
-import dev.rexile.data.BlinkPref
-import dev.rexile.data.CursorPref
-import dev.rexile.data.CursorTrail
-import dev.rexile.data.PinchPref
-import dev.rexile.data.Settings
+import dev.rexile.data.*
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.floor

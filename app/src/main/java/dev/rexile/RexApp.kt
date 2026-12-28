@@ -9,18 +9,7 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
-import dev.rexile.core.ActivityState
-import dev.rexile.core.ClientInfo
-import dev.rexile.core.HostHub
-import dev.rexile.core.HubSignal
-import dev.rexile.core.LinkState
-import dev.rexile.core.PortForwarder
-import dev.rexile.core.Programs
-import dev.rexile.core.TerminalSession
-import dev.rexile.core.lastReply
-import dev.rexile.core.str
-import dev.rexile.core.long
-import dev.rexile.core.readTheme
+import dev.rexile.core.*
 import dev.rexile.data.AppStore
 import dev.rexile.data.BoldBrightPref
 import dev.rexile.data.ColorSchemePref
@@ -32,23 +21,9 @@ import dev.rexile.net.Tailscale
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
-import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.put
 
 class RexApp : Application() {
