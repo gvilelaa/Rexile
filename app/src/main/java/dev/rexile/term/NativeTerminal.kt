@@ -69,6 +69,10 @@ class NativeTerminal {
     fun selectAll() = alive(false) { nSelect(it, 2, 0, 0) }
     fun clearSelection() = alive(false) { nSelect(it, 3, 0, 0) }
     fun dragSelection(end: Boolean, x: Int, y: Int) = alive(Unit) { nSelectDrag(it, if (end) 1 else 0, x, y) }
+
+    /** Starts a selection at one cell, for a mouse to stretch with [stretchSelection]. */
+    fun startSelection(x: Int, y: Int, rectangle: Boolean) = alive(false) { nSelect(it, if (rectangle) 5 else 4, x, y) }
+    fun stretchSelection(x: Int, y: Int) = alive(Unit) { nSelectDrag(it, 2, x, y) }
     fun selectionBounds(out: IntArray) = alive(false) { nSelectionBounds(it, out) }
     fun selectionText(): String = alive(null) { nSelectionText(it) }?.decodeToString().orEmpty()
     fun hyperlink(x: Int, y: Int): String? = alive(null) { nHyperlink(it, x, y) }?.decodeToString()

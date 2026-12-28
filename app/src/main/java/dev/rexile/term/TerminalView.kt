@@ -3,6 +3,7 @@ package dev.rexile.term
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BlendMode
 import android.graphics.Canvas
@@ -802,7 +803,7 @@ class TerminalView(context: Context) : View(context) {
                 override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
                     menu.clear()
                     val text = term?.selectionText().orEmpty().trim()
-                    menu.add(0, 1, 0, "Copy")
+                    if (text.isNotEmpty() || menuAt == null) menu.add(0, 1, 0, "Copy")
                     if (session != null) menu.add(0, 2, 1, "Paste")
                     if (Links.isUrl(text)) menu.add(0, 4, 2, "Open")
                     if (Links.isPath(text)) menu.add(0, 5, 2, "Download")
@@ -837,7 +838,8 @@ class TerminalView(context: Context) : View(context) {
 
                 override fun onDestroyActionMode(mode: ActionMode) {
                     actionMode = null
-                    if (dragHandle < 0) {
+                    menuAt = null
+                    if (dragHandle < 0 && !stretching) {
                         term?.clearSelection()
                         refresh()
                     }
@@ -845,7 +847,10 @@ class TerminalView(context: Context) : View(context) {
 
                 override fun onGetContentRect(mode: ActionMode, view: View, out: Rect) {
                     val m = metrics ?: return
-                    if (term?.selectionBounds(bounds) != true) return
+                    if (term?.selectionBounds(bounds) != true) {
+                        menuAt?.let { (x, y) -> out.set(x.toInt(), y.toInt(), x.toInt() + 1, y.toInt() + 1) }
+                        return
+                    }
                     val above = (gridTop + bounds[1].coerceIn(0, frame.rows) * m.cellH * scale).toInt()
                     val below = (gridTop + (bounds[3] + 1).coerceIn(0, frame.rows) * m.cellH * scale).toInt()
                     val oneLine = bounds[1] == bounds[3]
@@ -1022,9 +1027,138 @@ class TerminalView(context: Context) : View(context) {
         return true
     }
 
+    // ---- Mouse ----
+
+    /** Where a right click asked for the menu, when nothing is selected. */
+    private var menuAt: Pair<Float, Float>? = null
+    private var pressed = 0
+    private var anchor: Pair<Int, Int>? = null
+    private var stretching = false
+    private var clicks = 0
+    private var lastPress = 0L
+    private var lastCell = -1 to -1
+    private var hovered = -1 to -1
+
+    /** A mouse selects text by dragging, as on a desktop, unless the program wants the mouse. Shift takes it back from the program. */
+    private fun onMouse(e: MotionEvent): Boolean {
+        if (session == null) return true
+        val shift = e.metaState and KeyEvent.META_SHIFT_ON != 0
+        val at = cell(e.x, e.y)
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                parent?.requestDisallowInterceptTouchEvent(true)
+                val moving = !scroller.isFinished
+                scroller.forceFinished(true)
+                requestFocus()
+                val button = if (e.buttonState and MotionEvent.BUTTON_SECONDARY != 0) 2 else if (e.buttonState and MotionEvent.BUTTON_TERTIARY != 0) 3 else 1
+                if (frame.mouseTracking && !shift) {
+                    pressed = button
+                    mouse(0, button, e.x, e.y)
+                    return true
+                }
+                pressed = 0
+                anchor = null
+                if (button == 2) {
+                    menuAt = e.x to e.y
+                    startSelectionMode()
+                    return true
+                }
+                if (button != 1 || moving) return true
+                clicks = if (e.eventTime - lastPress < 400 && at == lastCell) clicks % 3 + 1 else 1
+                lastPress = e.eventTime
+                lastCell = at
+                when {
+                    shift && frame.hasSelection -> {
+                        stretching = true
+                        term?.stretchSelection(at.first, at.second)
+                    }
+                    clicks == 2 -> term?.selectWord(at.first, at.second)
+                    clicks == 3 -> term?.selectLine(at.first, at.second)
+                    else -> anchor = at
+                }
+                refresh()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (pressed != 0) {
+                    mouse(2, pressed, e.x, e.y)
+                    return true
+                }
+                val from = anchor
+                if (from != null && !stretching && at != from) {
+                    stretching = true
+                    actionMode?.finish()
+                    term?.startSelection(from.first, from.second, rectangle = e.metaState and KeyEvent.META_ALT_ON != 0)
+                }
+                if (stretching) {
+                    term?.stretchSelection(at.first, at.second)
+                    followEdge(e.x, e.y)
+                    refresh()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(edgeScroll)
+                if (pressed != 0) {
+                    mouse(1, pressed, e.x, e.y)
+                    pressed = 0
+                    return true
+                }
+                val still = anchor != null && !stretching
+                anchor = null
+                if (still) {
+                    if (frame.hasSelection || actionMode != null) finishSelection()
+                    else if (!openLinkAt(at.first, at.second) && !settings.manualKeyboard && resources.configuration.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_NO) showKeyboard()
+                    performClick()
+                } else if (stretching || clicks > 1) {
+                    if (term?.selectionText().isNullOrEmpty()) finishSelection() else startSelectionMode()
+                }
+                stretching = false
+            }
+        }
+        return true
+    }
+
+    override fun onHoverEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_HOVER_MOVE && session != null && metrics != null && frame.mouseTracking) {
+            val at = cell(e.x, e.y)
+            // The engine knows whether the program asked for motion without a button.
+            if (at != hovered) {
+                hovered = at
+                mouse(2, 0, e.x, e.y)
+            }
+            return true
+        }
+        return super.onHoverEvent(e)
+    }
+
+    private var edgeX = 0f
+    private var edgeY = 0f
+
+    /** While a selection is held at the top or the bottom, brings in more text, faster the further out it's held. */
+    private val edgeScroll = object : Runnable {
+        override fun run() {
+            val m = metrics ?: return
+            if (dragHandle < 0 && !stretching) return
+            val zone = 28 * density
+            val out = if (edgeY < zone) zone - edgeY else if (edgeY > height - zone) height - zone - edgeY else return
+            scrollBy(out.coerceIn(-zone * 3, zone * 3) / zone * m.cellH * 0.6f * scale, edgeX, edgeY)
+            val (x, y) = cell(edgeX, edgeY.coerceIn(0f, height.toFloat()))
+            if (stretching) term?.stretchSelection(x, y) else term?.dragSelection(dragHandle == 1, x, y)
+            refresh()
+            postDelayed(this, 32)
+        }
+    }
+
+    private fun followEdge(x: Float, y: Float) {
+        edgeX = x
+        edgeY = y
+        removeCallbacks(edgeScroll)
+        if (y < 28 * density || y > height - 28 * density) post(edgeScroll)
+    }
+
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (preview != null) return false
+        if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && metrics != null) return onMouse(e)
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
             scaling = false
             dragging = false
@@ -1059,14 +1193,13 @@ class TerminalView(context: Context) : View(context) {
                     val lift = if (e.eventTime - e.downTime > 0 && actionMode != null) metrics!!.cellH * scale else 0f
                     val (x, y) = cell(e.x, e.y - lift)
                     term?.dragSelection(dragHandle == 1, x, y)
-                    // Dragging to an edge brings more history into the selection.
-                    if (e.y < 24 * density) scrollBy(metrics!!.cellH / 2f, e.x, e.y)
-                    if (e.y > height - 24 * density) scrollBy(-metrics!!.cellH / 2f, e.x, e.y)
+                    followEdge(e.x, e.y)
                     refresh()
                     magnifier.show(e.x, gridTop + (y + 0.5f) * metrics!!.cellH * scale)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     dragHandle = -1
+                    removeCallbacks(edgeScroll)
                     magnifier.dismiss()
                     startSelectionMode()
                     // Lets the detector see the end of a long press.
@@ -1427,6 +1560,7 @@ class TerminalView(context: Context) : View(context) {
         removeCallbacks(repeater)
         removeCallbacks(blinkTick)
         removeCallbacks(gridUpdate)
+        removeCallbacks(edgeScroll)
         removeCallbacks(imageTick)
         placements = emptyList()
         pictures.clear()

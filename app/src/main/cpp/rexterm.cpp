@@ -944,7 +944,7 @@ JNI(void, nInvalidate)(JNIEnv*, jobject, jlong h) {
   T(h)->forceFull = true;
 }
 
-// kind: 0 word at the point, 1 line at the point, 2 everything, 3 clear.
+// kind: 0 word at the point, 1 line at the point, 2 everything, 3 clear, 4 only the cell at the point, 5 a rectangle from it.
 JNI(jboolean, nSelect)(JNIEnv*, jobject, jlong h, jint kind, jint x, jint y) {
   auto* t = T(h);
   std::lock_guard<std::mutex> l(t->mu);
@@ -960,7 +960,11 @@ JNI(jboolean, nSelect)(JNIEnv*, jobject, jlong h, jint kind, jint x, jint y) {
   } else {
     GhosttyGridRef ref{};
     if (!t->refAt(x, y, &ref)) return false;
-    if (kind == 0) {
+    if (kind >= 4) {
+      s.start = s.end = ref;
+      s.rectangle = kind == 5;
+      r = GHOSTTY_SUCCESS;
+    } else if (kind == 0) {
       GhosttyTerminalSelectWordOptions o = GHOSTTY_INIT_SIZED(GhosttyTerminalSelectWordOptions);
       o.ref = ref;
       r = ghostty_terminal_select_word(t->term, &o, &s);
@@ -979,7 +983,8 @@ JNI(jboolean, nSelect)(JNIEnv*, jobject, jlong h, jint kind, jint x, jint y) {
   return true;
 }
 
-// Moves the start (0) or the end (1) of the selection to a viewport cell.
+// Moves the start (0) or the end (1) of the selection to a viewport cell. A mouse (2) moves the end that isn't where
+// it was pressed, even past the other one.
 JNI(void, nSelectDrag)(JNIEnv*, jobject, jlong h, jint which, jint x, jint y) {
   auto* t = T(h);
   std::lock_guard<std::mutex> l(t->mu);
@@ -987,7 +992,7 @@ JNI(void, nSelectDrag)(JNIEnv*, jobject, jlong h, jint which, jint x, jint y) {
   GhosttyGridRef ref{};
   if (!t->refAt(x, y, &ref)) return;
   if (ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SELECTION, &s) != GHOSTTY_SUCCESS) return;
-  if (ghostty_terminal_selection_ordered(t->term, &s, GHOSTTY_SELECTION_ORDER_FORWARD, &o) != GHOSTTY_SUCCESS) o = s;
+  if (which == 2 || ghostty_terminal_selection_ordered(t->term, &s, GHOSTTY_SELECTION_ORDER_FORWARD, &o) != GHOSTTY_SUCCESS) o = s;
   (which == 0 ? o.start : o.end) = ref;
   t->select(&o);
 }
@@ -1045,7 +1050,7 @@ JNI(jbyteArray, nHyperlink)(JNIEnv* env, jobject, jlong h, jint x, jint y) {
   return bytes(env, buf, n);
 }
 
-// action: 0 press, 1 release, 2 motion. button: 1 left, 4 wheel up, 5 wheel down.
+// action: 0 press, 1 release, 2 motion. button: 0 none, 1 left, 2 right, 3 middle, 4 wheel up, 5 wheel down.
 JNI(jbyteArray, nEncodeMouse)(JNIEnv* env, jobject, jlong h, jint action, jint button, jfloat px, jfloat py, jint cellW,
                               jint cellH, jint screenW, jint screenH) {
   auto* t = T(h);
@@ -1065,9 +1070,15 @@ JNI(jbyteArray, nEncodeMouse)(JNIEnv* env, jobject, jlong h, jint action, jint b
     ghostty_mouse_event_set_action(ev, action == 0   ? GHOSTTY_MOUSE_ACTION_PRESS
                                        : action == 1 ? GHOSTTY_MOUSE_ACTION_RELEASE
                                                      : GHOSTTY_MOUSE_ACTION_MOTION);
-    ghostty_mouse_event_set_button(ev, button == 4   ? GHOSTTY_MOUSE_BUTTON_FOUR
-                                       : button == 5 ? GHOSTTY_MOUSE_BUTTON_FIVE
-                                                     : GHOSTTY_MOUSE_BUTTON_LEFT);
+    if (button == 0) {
+      ghostty_mouse_event_clear_button(ev);
+    } else {
+      ghostty_mouse_event_set_button(ev, button == 4   ? GHOSTTY_MOUSE_BUTTON_FOUR
+                                         : button == 5 ? GHOSTTY_MOUSE_BUTTON_FIVE
+                                         : button == 2 ? GHOSTTY_MOUSE_BUTTON_RIGHT
+                                         : button == 3 ? GHOSTTY_MOUSE_BUTTON_MIDDLE
+                                                       : GHOSTTY_MOUSE_BUTTON_LEFT);
+    }
     ghostty_mouse_event_set_position(ev, GhosttyMousePosition{px, py});
     uint8_t buf[128];
     size_t n = 0;

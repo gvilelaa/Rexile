@@ -250,4 +250,20 @@ class NativeTerminalTest {
         t.free()
     }
 
+    @Test fun mouseSelectionKeepsItsAnchor() {
+        val t = open(20, 4, "abcdef\r\nghijkl\r\nmnopqr")
+        val f = NativeTerminal.Frame()
+        t.update(f)
+        t.startSelection(3, 1, rectangle = false)
+        t.stretchSelection(5, 1)
+        assertEquals("jkl", t.selectionText())
+        t.stretchSelection(2, 0)
+        t.stretchSelection(4, 0)
+        assertEquals("ef\nghij", t.selectionText())
+        t.startSelection(1, 0, rectangle = true)
+        t.stretchSelection(2, 2)
+        assertEquals("bc\nhi\nno", t.selectionText())
+        t.free()
+    }
+
 }

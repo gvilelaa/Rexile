@@ -527,6 +527,51 @@ class LiveServerTest {
         t.close()
     }
 
+    @Test fun mouseSelectsAndImagesArrive() = runBlocking {
+        val t = open()
+        // Four by four pixels of blue, as a program on the server would send them.
+        val blue = android.util.Base64.encodeToString(ByteArray(48) { if (it % 3 == 2) -1 else 0 }, android.util.Base64.NO_WRAP)
+        t.type("clear; printf '\\033_Ga=T,f=24,s=4,v=4,c=6,r=3;$blue\\033\\\\'; echo; echo; echo; echo select-me\n")
+        waitFor(t, "\nselect-me")
+        val term = t.terminal.value!!
+        withTimeout(5_000) { while (frame(t).imageChanges == 0) delay(50) }
+        val p = term.placements(10, 20).single()
+        assertEquals(60f, p.width)
+        assertEquals(0xFF0000FF.toInt(), term.image(p.id, p.generation)!!.getPixel(0, 0))
+        val s = dev.rexile.data.Settings()
+        lateinit var view: dev.rexile.term.TerminalView
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            view = dev.rexile.term.TerminalView(context)
+            view.configure(s, Themes.builtIn[0], dev.rexile.term.Fonts.load(context, context.cacheDir, s.font))
+            view.attach(t)
+            view.layout(0, 0, 900, 1400)
+        }
+        // The view asked for a size of its own, and a resize ends a selection.
+        withTimeout(5_000) { while (frame(t).cols == 60) delay(50) }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val canvas = android.graphics.Canvas(android.graphics.Bitmap.createBitmap(900, 1400, android.graphics.Bitmap.Config.ARGB_8888))
+            view.draw(canvas)
+            val f = NativeTerminal.Frame()
+            term.invalidate()
+            term.update(f)
+            val y = (0 until f.rows).first { r -> f.cells.get(f.index(0, r)) == 's'.code && f.cells.get(f.index(6, r)) == '-'.code }
+            val m = dev.rexile.term.CellMetrics(dev.rexile.term.Fonts.load(context, context.cacheDir, s.font), s.fontSize * context.resources.displayMetrics.scaledDensity, s.lineHeight)
+            val density = context.resources.displayMetrics.density
+            val scale = minOf(1f, (900 - 2 * (6 * density).toInt()) / (f.cols * m.cellW).toFloat())
+            fun send(action: Int, col: Int) {
+                val at = android.os.SystemClock.uptimeMillis()
+                val prop = arrayOf(android.view.MotionEvent.PointerProperties().apply { id = 0; toolType = android.view.MotionEvent.TOOL_TYPE_MOUSE })
+                val place = arrayOf(android.view.MotionEvent.PointerCoords().apply { x = (6 * density).toInt() + (col + 0.5f) * m.cellW * scale; this.y = (y + 0.5f) * m.cellH * scale })
+                view.onTouchEvent(android.view.MotionEvent.obtain(at, at, action, 1, prop, place, 0, android.view.MotionEvent.BUTTON_PRIMARY, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_MOUSE, 0))
+            }
+            send(android.view.MotionEvent.ACTION_DOWN, 0)
+            send(android.view.MotionEvent.ACTION_MOVE, 3)
+            send(android.view.MotionEvent.ACTION_MOVE, 5)
+            assertEquals("select", term.selectionText())
+        }
+        t.close()
+    }
+
     /** A picture from the keyboard goes to the server as a file, and its path is typed into the terminal. */
     @Test fun pastedPicturesAreUploaded() = runBlocking {
         val t = open()
