@@ -37,6 +37,7 @@ const colors = {
   'llama-cpp':['#fefefe','#000000'], maki:['#f8dcec','#6b5068'], mastra:['#050505'], meta:['#ffffff','#0089f7'],
   micro:['#312f87'], minimal:['#f7f4ef','#000000'], mise:['#fffcf7','#970440'],
   mistral:['#ff5802'], modal:['#111111','#33bc61'], mole:['#224930'], nano:['#dbd0c3','#655c58'],
+  pi:['#ffffff','#000000'],
 };
 
 function render(id, raw, work) {
