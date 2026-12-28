@@ -114,6 +114,12 @@ keyAlias=rexile
 keyPassword=…
 ```
 
+Then `scripts/release.sh` tests, builds and signs the APKs, and puts them in `dist/` with their checksums.
+
+Android only installs an update that has the key of the installed app. To change keys, make a lineage with
+`apksigner rotate` and add its path as `lineage=…`. Keep the keystore, its password and the lineage backed up away from
+this folder, because nobody can update the app without them.
+
 ### Program icons
 
 Rexile matches process and agent metadata to bundled icons, including program icons from Superlogical.
