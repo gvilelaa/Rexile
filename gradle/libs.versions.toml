@@ -41,6 +41,7 @@ jsch = { module = "com.github.mwiede:jsch", version.ref = "jsch" }
 bouncycastle = { module = "org.bouncycastle:bcprov-jdk18on", version.ref = "bouncycastle" }
 junit = { module = "junit:junit", version.ref = "junit" }
 test-runner = { module = "androidx.test:runner", version.ref = "testRunner" }
+test-core = { module = "androidx.test:core", version.ref = "testRunner" }
 test-ext = { module = "androidx.test.ext:junit", version.ref = "testExt" }
 
 [plugins]

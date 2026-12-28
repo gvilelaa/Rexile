@@ -98,10 +98,11 @@ fun OverviewScreen(c: Controller, at: Screen.Overview) {
             }
             DropdownMenu(pick, { pick = false }) {
                 hubs.forEach { h ->
+                    val other by h.state.collectAsStateWithLifecycle()
                     DropdownMenuItem({ Text(h.host.name) }, {
                         pick = false
-                        h.state.value.order.firstOrNull()?.let { c.stack[c.stack.lastIndex] = Screen.Overview(h.host.id, it) }
-                    }, enabled = h.state.value.order.isNotEmpty())
+                        other.order.firstOrNull()?.let { c.stack[c.stack.lastIndex] = Screen.Overview(h.host.id, it) }
+                    }, enabled = other.order.isNotEmpty())
                 }
             }
         }

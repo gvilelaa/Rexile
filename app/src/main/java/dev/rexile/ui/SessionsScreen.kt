@@ -165,7 +165,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
                 for ((hub, st) in states) {
                     if (onlyHost != null && hub.host.id != onlyHost) continue
                     item(key = "h:${hub.host.id}") { HostHeader(c, hub, st) }
-                    if (st.views.isEmpty()) item(key = "e:${hub.host.id}") { EmptyHost(c, hub, st) }
+                    if (st.views.isEmpty()) item(key = "e:${hub.host.id}") { EmptyHost(c, hub, st, settings) }
                     for (s in st.sessions) {
                         val rows = s.tabs.map { TabRow(it, st, settings.generatedTitles) }.filter {
                             it.matches(query, s.label) && when (show) {
@@ -176,7 +176,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
                             }
                         }
                         if (rows.isEmpty() && (query.isNotBlank() || show != Show.All)) continue
-                        item(key = "s:${s.id}") { SessionBlock(c, hub, s, rows, settings, now, selected, forceOpen = query.isNotBlank()) }
+                        item(key = "s:${s.id}") { SessionBlock(c, hub, st, s, rows, settings, now, selected, forceOpen = query.isNotBlank()) }
                     }
                 }
             }
@@ -235,7 +235,7 @@ private fun HostHeader(c: Controller, hub: HostHub, st: HostState) {
 }
 
 @Composable
-private fun EmptyHost(c: Controller, hub: HostHub, st: HostState) = Column(
+private fun EmptyHost(c: Controller, hub: HostHub, st: HostState, settings: Settings) = Column(
     Modifier.fillMaxWidth().padding(top = 6.dp).clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(18.dp),
 ) {
     val failed = st.link == LinkState.Failed || st.error != null
@@ -254,7 +254,7 @@ private fun EmptyHost(c: Controller, hub: HostHub, st: HostState) = Column(
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 TextButton({ hub.restart() }, contentPadding = PaddingValues(0.dp)) { Text("Try again") }
                 TextButton({ c.push(Screen.HostEditor(hub.host.id)) }, contentPadding = PaddingValues(0.dp)) { Text("Edit host") }
-                if (hub.host.addresses.any(c.graph::needsTailscale) && !c.graph.settings.value.tailscaleEnabled) {
+                if (hub.host.addresses.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) {
                     TextButton({ c.push(Screen.Settings("tailscale")) }, contentPadding = PaddingValues(0.dp)) { Text("Tailscale") }
                 }
             }
@@ -264,7 +264,7 @@ private fun EmptyHost(c: Controller, hub: HostHub, st: HostState) = Column(
 }
 
 @Composable
-private fun SessionBlock(c: Controller, hub: HostHub, s: SessionView, rows: List<TabRow>, settings: Settings, now: Long, selected: String?, forceOpen: Boolean) {
+private fun SessionBlock(c: Controller, hub: HostHub, st: HostState, s: SessionView, rows: List<TabRow>, settings: Settings, now: Long, selected: String?, forceOpen: Boolean) {
     val collapsed = s.id in settings.collapsed && !forceOpen
     var menu by remember { mutableStateOf(false) }
     fun toggle() = c.graph.store.updateSettings { it.copy(collapsed = if (s.id in it.collapsed) it.collapsed - s.id else it.collapsed + s.id) }
@@ -280,7 +280,7 @@ private fun SessionBlock(c: Controller, hub: HostHub, s: SessionView, rows: List
             }
             IconButton(::toggle) { Icon(Icons.Rounded.ExpandMore, if (collapsed) "Expand" else "Collapse", Modifier.size(22.dp).rotate(if (collapsed) -90f else 0f), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
             DropdownMenu(menu, { menu = false }) {
-                val all = hub.state.value.order
+                val all = st.order
                 val i = all.indexOf(s.id)
                 DropdownMenuItem({ Text("Rename…") }, { menu = false; c.rename = RenameRequest(hub, LabelKind.Session, s.id, s.id, s.label) })
                 if (i > 0) DropdownMenuItem({ Text("Move up") }, { menu = false; c.attempt { hub.moveSession(s.id, all[i - 1]) } })
@@ -360,14 +360,14 @@ private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, a
         DropdownMenu(menu, { menu = false }) {
             val i = s.tabs.indexOfFirst { it.id == r.tab.id }
             r.tab.panes.filter { r.tab.panes.size > 1 && it.isTerminal }.forEach { p ->
-                val info = hub.state.value.blocks[p.blockId]
+                val info = r.st.blocks[p.blockId]
                 DropdownMenuItem({ Text(Programs.find(info).name.ifEmpty { p.label }) }, { menu = false; c.open(hub, s.id, p.blockId) }, leadingIcon = { ProgramTile(Programs.find(info), 22.dp) })
             }
             if (r.tab.panes.size > 1) HorizontalDivider()
             DropdownMenuItem({ Text("Rename…") }, { menu = false; c.rename = RenameRequest(hub, LabelKind.Tab, s.id, r.tab.id, r.tab.label) })
             if (i > 0) DropdownMenuItem({ Text("Move up") }, { menu = false; c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs[i - 1].id) } })
             if (i < s.tabs.lastIndex) DropdownMenuItem({ Text("Move down") }, { menu = false; c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs.getOrNull(i + 2)?.id) } })
-            hub.state.value.sessions.filter { it.id != s.id }.take(6).forEach { o ->
+            r.st.sessions.filter { it.id != s.id }.take(6).forEach { o ->
                 DropdownMenuItem({ Text("Move to ${o.label}") }, { menu = false; c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } })
             }
             HorizontalDivider()
