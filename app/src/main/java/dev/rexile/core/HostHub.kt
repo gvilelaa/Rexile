@@ -1,0 +1,533 @@
+package dev.rexile.core
+
+import dev.rexile.data.Host
+import dev.rexile.net.Address
+import dev.rexile.net.Route
+import dev.rexile.net.Router
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonObjectBuilder
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import java.util.UUID
+
+enum class LinkState { Off, Connecting, Online, Reconnecting, Failed }
+
+data class HostState(
+    val link: LinkState = LinkState.Off,
+    val error: String? = null,
+    val route: String? = null,
+    val serverVersion: String? = null,
+    val serverHostId: String? = null,
+    val order: List<String> = emptyList(),
+    val views: Map<String, SessionView> = emptyMap(),
+    val blocks: Map<String, BlockInfo> = emptyMap(),
+    val connectedAt: Long = 0,
+    val drops: Int = 0,
+) {
+    val sessions: List<SessionView> get() = order.mapNotNull(views::get)
+    fun findBlock(blockId: String): Triple<SessionView, Tab, Pane>? {
+        for (s in views.values) for (t in s.tabs) for (p in t.panes) if (p.blockId == blockId) return Triple(s, t, p)
+        return null
+    }
+}
+
+/** Something the server asked this app to do or show. */
+sealed interface HubSignal {
+    data class Perform(val callId: String, val action: String, val args: JsonObject?, val sessionId: String?, val blockId: String?, val requester: String) : HubSignal
+    data class Prompt(val callId: String, val prompt: JsonObject, val timeoutMs: Long) : HubSignal
+    data class PromptEnded(val callId: String) : HubSignal
+    data class Status(val sessionId: String, val blockId: String, val status: ProgramStatus) : HubSignal
+    data class Clipboard(val blockId: String, val sessionId: String, val text: String?, val id: Long?) : HubSignal
+    data class Notification(val sessionId: String, val blockId: String, val title: String, val body: String) : HubSignal
+    data class OpenUrl(val blockId: String, val url: String) : HubSignal
+}
+
+/**
+ * Everything the app knows about one server, kept live over one control
+ * connection. Reconnects on its own, and resumes its client when it can.
+ */
+class HostHub(
+    host: Host,
+    private val router: Router,
+    private val clientInfo: () -> ClientInfo,
+    private val scope: CoroutineScope,
+) {
+    @Volatile var host: Host = host
+        private set
+
+    private val mutable = MutableStateFlow(HostState())
+    val state: StateFlow<HostState> = mutable
+    private val signalFlow = MutableSharedFlow<HubSignal>(extraBufferCapacity = 64)
+    val signals: SharedFlow<HubSignal> = signalFlow
+
+    private class Live(val conn: ControlConnection, val route: Route)
+
+    private val live = MutableStateFlow<Live?>(null)
+    private var runner: Job? = null
+    private val wake = Channel<Unit>(Channel.CONFLATED)
+    private var reconnectToken: String? = null
+    private var lastGood: Address? = null
+    private val attached = HashSet<String>()
+    private val attachLock = Mutex()
+    private val refreshing = HashSet<String>()
+
+    /** Blocks on screen now, which never count as unread. */
+    val visibleBlocks = MutableStateFlow<Set<String>>(emptySet())
+
+    val clientId: String? get() = live.value?.conn?.info?.clientId
+    val online: Flow<Boolean> = live.map { it != null }
+
+    fun configure(h: Host) {
+        val changed = h.addresses != host.addresses || h.ssh != host.ssh
+        host = h
+        if (changed) {
+            lastGood = null
+            if (runner != null) restart()
+        }
+    }
+
+    fun start() {
+        if (runner?.isActive == true) {
+            wake.trySend(Unit)
+            return
+        }
+        runner = scope.launch { run() }
+    }
+
+    /** Leaves the server. A clean stop ends the client there; otherwise it's held for a minute. */
+    fun stop(clean: Boolean) {
+        val job = runner ?: return
+        runner = null
+        val l = live.value
+        live.value = null
+        l?.conn?.close(clean)
+        scope.launch(Dispatchers.IO) {
+            job.cancelAndJoin()
+            l?.route?.close()
+        }
+        if (clean) reconnectToken = null
+        mutable.update { it.copy(link = LinkState.Off) }
+    }
+
+    fun restart() {
+        stop(clean = true)
+        mutable.update { it.copy(error = null) }
+        start()
+    }
+
+    /** Skips the current backoff, such as when the network came back. */
+    fun nudge() {
+        wake.trySend(Unit)
+    }
+
+    private suspend fun run() {
+        var attempt = 0
+        while (true) {
+            mutable.update { it.copy(link = if (it.views.isEmpty() && it.connectedAt == 0L) LinkState.Connecting else LinkState.Reconnecting) }
+            val started = System.currentTimeMillis()
+            val error = try {
+                session()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                e
+            }
+            if (System.currentTimeMillis() - started > 20_000) attempt = 0
+            attempt++
+            val fatal = error is RexException && error.code == "forbidden"
+            mutable.update {
+                it.copy(
+                    link = if (attempt >= 3 || fatal || it.connectedAt == 0L) LinkState.Failed else LinkState.Reconnecting,
+                    error = readable(error), route = null, drops = it.drops + 1,
+                )
+            }
+            val wait = if (fatal) 60_000L else minOf(500L shl minOf(attempt - 1, 5), 15_000L)
+            withTimeoutOrNull(wait) { wake.receive() }
+        }
+    }
+
+    private fun readable(e: Throwable): String = when (e) {
+        is java.net.UnknownHostException -> "Can't find ${host.name}. If it's on a tailnet, turn on Tailscale."
+        is java.net.ConnectException, is java.net.NoRouteToHostException -> "Nothing answered at that address."
+        is java.net.SocketTimeoutException, is kotlinx.coroutines.TimeoutCancellationException -> "The server took too long to answer."
+        is javax.net.ssl.SSLException -> "The server's certificate isn't valid for that address."
+        else -> e.message ?: e.javaClass.simpleName
+    }
+
+    /** Connects, stays until the connection ends, and returns why it did. */
+    private suspend fun session(): Throwable {
+        val all = router.candidates(host)
+        if (all.isEmpty()) return IllegalArgumentException("This host has no address.")
+        val ordered = listOfNotNull(lastGood) + all.filter { it != lastGood }
+        var firstError: Throwable? = null
+        for (address in ordered) {
+            var route: Route? = null
+            try {
+                route = router.open(host, address)
+                val conn = ControlConnection.open(route.url, route.http, clientInfo(), reconnectToken)
+                lastGood = address
+                try {
+                    return serve(Live(conn, route))
+                } finally {
+                    live.value = null
+                    conn.close(clean = false)
+                }
+            } catch (e: CancellationException) {
+                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                firstError = firstError ?: e
+            } catch (e: Throwable) {
+                // The first address says the most: later ones are usually guesses.
+                firstError = firstError ?: e
+                if (e is RexException && e.code == "forbidden") return e
+            } finally {
+                route?.close()
+            }
+        }
+        return firstError ?: IllegalStateException("Couldn't connect.")
+    }
+
+    private suspend fun serve(l: Live): Throwable = coroutineScope {
+        val conn = l.conn
+        if (!conn.info.resumed) attachLock.withLock { attached.clear() }
+        reconnectToken = conn.info.reconnectToken ?: reconnectToken
+        val boot = conn.call("session.bootstrap") {
+            put("event_scope", "all")
+            putJsonArray("attach_session_ids") { attached.forEach { add(it) } }
+        }
+        val status = boot.obj("server_status")
+        val sessions = boot.obj("attach_all")?.arr("sessions")?.objects().orEmpty().mapNotNull { it.str("session_id") }
+        mutable.update { it.copy(serverHostId = status?.str("host_id"), route = l.route.description) }
+        loadAll(conn, sessions)
+        mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
+        live.value = l
+        launch { runCatching { conn.call("server.version") }.getOrNull()?.let { v -> mutable.update { it.copy(serverVersion = v.str("version")) } } }
+        val pump = launch { for (e in conn.events) handle(conn, e, this@coroutineScope) }
+        val reason = conn.closed.await()
+        pump.cancel()
+        coroutineContextCancelChildren()
+        reason
+    }
+
+    private fun CoroutineScope.coroutineContextCancelChildren() = coroutineContext[Job]?.children?.forEach { it.cancel() }
+
+    private suspend fun loadAll(conn: ControlConnection, ids: List<String>) = coroutineScope {
+        val views = ids.map { id -> async { runCatching { parseSessionView(conn.call("session.view") { put("session_id", id) }) }.getOrNull() } }.awaitAll().filterNotNull()
+        mutable.update { s ->
+            val present = views.flatMap { it.tabs }.flatMap { it.panes }.map { it.blockId }.toSet()
+            s.copy(order = ids, views = views.associateBy { it.id }, blocks = s.blocks.filterKeys { it in present })
+        }
+        views.map { v -> async { loadBlocks(conn, v, force = true) } }.awaitAll()
+    }
+
+    private suspend fun loadBlocks(conn: ControlConnection, v: SessionView, force: Boolean) = coroutineScope {
+        v.tabs.flatMap { it.panes }.filter { it.isTerminal && (force || it.blockId !in mutable.value.blocks) }.forEach { p ->
+            launch {
+                fun get(m: String) = conn.send("$TERMINAL.$m", blockArgs(v.id, p.blockId))
+                val process = get("process")
+                val title = get("title")
+                val status = get("program_status")
+                val pr = runCatching { process.await() }.getOrNull()
+                val ti = runCatching { title.await() }.getOrNull()
+                val st = runCatching { status.await() }.getOrNull()
+                editBlock(p.blockId) { b ->
+                    b.copy(
+                        process = (pr?.obj("foreground") ?: pr?.obj("child"))?.let(::parseProcess) ?: b.process,
+                        home = pr?.str("home") ?: b.home,
+                        title = ti?.str("title") ?: b.title,
+                        exited = pr?.obj("last_exit") != null && pr.obj("child") == null,
+                        statuses = st?.arr("records")?.objects()?.map(::parseProgramStatus)?.associateBy { it.id } ?: b.statuses,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun editBlock(id: String, f: (BlockInfo) -> BlockInfo) =
+        mutable.update { it.copy(blocks = it.blocks + (id to f(it.blocks[id] ?: BlockInfo()))) }
+
+    fun markRead(blockId: String) {
+        if (mutable.value.blocks[blockId]?.unread == true) editBlock(blockId) { it.copy(unread = false) }
+    }
+
+    private suspend fun handle(conn: ControlConnection, e: RexEvent, scope: CoroutineScope) {
+        val p = e.payload
+        when (e.type) {
+            "session_created", "session_destroyed", "session_moved" -> scope.launch { refreshSessions(conn) }
+            "session_event" -> {
+                val sid = p.str("session_id") ?: return
+                val ev = p.obj("event") ?: return
+                val body = ev.obj("payload") ?: JsonObject(emptyMap())
+                when (ev.str("type")) {
+                    "session_view_changed" -> if ((body.long("revision") ?: Long.MAX_VALUE) > (mutable.value.views[sid]?.revision ?: -1)) refreshView(conn, sid, scope)
+                    "session_label_changed", "window_label_changed", "block_owner_changed" -> refreshView(conn, sid, scope)
+                    "block_closed" -> body.str("block_id")?.let { id -> mutable.update { it.copy(blocks = it.blocks - id) } }
+                    "block_event" -> blockEvent(sid, body)
+                }
+            }
+            "client_perform_requested" -> signalFlow.emit(
+                HubSignal.Perform(
+                    p.str("call_id") ?: return, p.str("action").orEmpty(), p.obj("args"), p.str("session_id"), p.str("block_id"),
+                    p.obj("requester")?.let { r -> r.obj("info")?.str("label") ?: r.obj("principal")?.str("display") } ?: "Another client",
+                ),
+            )
+            "client_prompt_requested" -> signalFlow.emit(HubSignal.Prompt(p.str("call_id") ?: return, p.obj("prompt") ?: return, p.long("timeout_ms") ?: 60_000))
+            "client_prompt_ended" -> signalFlow.emit(HubSignal.PromptEnded(p.str("call_id") ?: return))
+        }
+    }
+
+    private suspend fun blockEvent(sessionId: String, e: JsonObject) {
+        if (e.str("creator_name") != TERMINAL) return
+        val id = e.str("block_id") ?: return
+        val p = e.obj("payload") ?: JsonObject(emptyMap())
+        when (e.str("name")) {
+            "title_changed" -> editBlock(id) { it.copy(title = p.str("title")) }
+            "pwd_changed" -> editBlock(id) { it.copy(pwd = p.str("pwd")) }
+            "process_changed" -> p.obj("foreground")?.let { f -> editBlock(id) { it.copy(process = parseProcess(f)) } }
+            "child_exited" -> editBlock(id) { it.copy(exited = true) }
+            "ports_changed" -> editBlock(id) { b -> b.copy(ports = p.arr("ports").objects().mapNotNull { it.int("port") }.distinct()) }
+            "program_status_changed" -> {
+                val st = parseProgramStatus(p.obj("record") ?: return).copy(id = p.str("id").orEmpty())
+                val notable = st.state == ActivityState.Done || st.state == ActivityState.Blocked || st.state == ActivityState.Error
+                editBlock(id) { it.copy(statuses = it.statuses + (st.id to st), unread = if (id in visibleBlocks.value) false else notable) }
+                if (notable) signalFlow.emit(HubSignal.Status(sessionId, id, st))
+            }
+            "program_status_removed" -> {
+                val gone = p.arr("ids").mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
+                editBlock(id) { it.copy(statuses = it.statuses - gone) }
+            }
+            "clipboard_written" -> signalFlow.emit(HubSignal.Clipboard(id, sessionId, p.str("text"), p.long("id")))
+            "desktop_notification" -> signalFlow.emit(HubSignal.Notification(sessionId, id, p.str("title").orEmpty(), p.str("body").orEmpty()))
+            "url_clicked" -> p.str("url")?.let { signalFlow.emit(HubSignal.OpenUrl(id, it)) }
+        }
+    }
+
+    private suspend fun refreshSessions(conn: ControlConnection) {
+        val ids = runCatching { conn.call("session.list") }.getOrNull()?.arr("sessions")?.objects()?.mapNotNull { it.str("session_id") } ?: return
+        mutable.update { s -> s.copy(order = ids, views = s.views.filterKeys { it in ids }) }
+        for (id in ids) if (id !in mutable.value.views) fetchView(conn, id)
+    }
+
+    /** Coalesces a burst of layout changes into one or two reads. */
+    private fun refreshView(conn: ControlConnection, id: String, scope: CoroutineScope) {
+        synchronized(refreshing) { if (!refreshing.add(id)) return }
+        scope.launch {
+            delay(40)
+            synchronized(refreshing) { refreshing.remove(id) }
+            fetchView(conn, id)
+        }
+    }
+
+    private suspend fun fetchView(conn: ControlConnection, id: String) {
+        val v = runCatching { parseSessionView(conn.call("session.view") { put("session_id", id) }) }.getOrNull() ?: return
+        mutable.update { s ->
+            if ((s.views[id]?.revision ?: -1) > v.revision) s else s.copy(views = s.views + (id to v), order = if (id in s.order) s.order else s.order + id)
+        }
+        loadBlocks(conn, v, force = false)
+    }
+
+    // ---- Calls ----
+
+    private suspend fun awaitLive(timeoutMs: Long = 20_000): Live =
+        withTimeoutOrNull(timeoutMs) { live.first { it != null } } ?: throw RexException("offline", "${host.name} isn't connected.")
+
+    suspend fun route(): Route = awaitLive().route
+
+    suspend fun call(method: String, timeoutMs: Long = 15_000, build: JsonObjectBuilder.() -> Unit = {}): JsonObject =
+        awaitLive().conn.call(method, timeoutMs, build)
+
+    suspend fun terminal(sessionId: String, blockId: String, method: String, timeoutMs: Long = 15_000, args: JsonObjectBuilder.() -> Unit = {}): JsonObject =
+        call("$TERMINAL.$method", timeoutMs) {
+            put("session_id", sessionId)
+            put("block_id", blockId)
+            putJsonObject("args", args)
+        }
+
+    /** Sends without waiting, and keeps the order of calls. Typing goes this way. False when offline. */
+    fun post(method: String, build: JsonObjectBuilder.() -> Unit): Boolean {
+        val conn = live.value?.conn ?: return false
+        conn.send(method, buildJsonObject(build))
+        return true
+    }
+
+    /** Data streams and ownership need a real attachment, which attach_all isn't. */
+    suspend fun ensureAttached(sessionId: String) = attachLock.withLock {
+        if (sessionId !in attached) {
+            call("session.attach") { put("session_id", sessionId) }
+            attached += sessionId
+        }
+    }
+
+    suspend fun ticket(sessionId: String, blockId: String, ref: String, protocol: String): String = call("data.connect") {
+        put("session_id", sessionId)
+        put("block_id", blockId)
+        put("data_ref_id", ref)
+        put("subprotocol", protocol)
+    }.str("ticket") ?: throw RexException("internal", "The server gave no ticket.")
+
+    fun reply(callId: String, result: JsonElement? = null, errorCode: String? = null, message: String? = null) {
+        post("client.reply") {
+            put("call_id", callId)
+            if (errorCode != null) putJsonObject("error") {
+                put("code", errorCode)
+                put("message", message.orEmpty())
+            } else {
+                put("result", result ?: JsonObject(emptyMap()))
+            }
+        }
+    }
+
+    private fun JsonObjectBuilder.shellBlock(cwd: String?, command: String?) {
+        putJsonObject("block") {
+            put("flavor", SHELL_FLAVOR)
+            putJsonObject("options") {
+                if (!cwd.isNullOrEmpty()) put("cwd", cwd)
+                if (host.shell.isNotBlank()) put("shell", host.shell.trim())
+                val run = command ?: host.startupCommand.ifBlank { null }
+                if (run != null) put("initial_input", run + "\n")
+            }
+        }
+    }
+
+    /** Returns the new session and its first block. */
+    suspend fun newSession(label: String, cwd: String? = null, command: String? = null): Pair<String, String> {
+        val r = call("session.create") {
+            if (label.isNotBlank()) put("label", label)
+            putJsonArray("initial_windows") { addJsonObject { putJsonObject("layout") { shellBlock(cwd, command) } } }
+            put("idempotency_key", UUID.randomUUID().toString())
+        }
+        val block = r.arr("initial_windows").objects().firstOrNull()?.arr("block_ids")?.firstString().orEmpty()
+        return r.str("session_id").orEmpty() to block
+    }
+
+    suspend fun newTab(sessionId: String, cwd: String? = null, command: String? = null): String = call("session.new_window") {
+        put("session_id", sessionId)
+        putJsonObject("layout") { shellBlock(cwd, command) }
+        put("idempotency_key", UUID.randomUUID().toString())
+    }.arr("block_ids").firstString().orEmpty()
+
+    suspend fun split(sessionId: String, blockId: String, horizontal: Boolean, before: Boolean = false, cwd: String? = null): String = call("session.new_split") {
+        put("session_id", sessionId)
+        put("anchor_id", blockId)
+        put("direction", if (horizontal) "horizontal" else "vertical")
+        put("side", if (before) "before" else "after")
+        putJsonObject("layout") { shellBlock(cwd, null) }
+        put("focus", true)
+    }.arr("block_ids").firstString().orEmpty()
+
+    suspend fun newFloating(sessionId: String, tabId: String): String = call("session.new_layer") {
+        put("session_id", sessionId)
+        put("window_id", tabId)
+        putJsonArray("bounds") { listOf(0.15, 0.15, 0.7, 0.7).forEach { add(it) } }
+        putJsonObject("layout") { shellBlock(null, null) }
+        put("focus", true)
+    }.arr("block_ids").firstString().orEmpty()
+
+    suspend fun closePane(sessionId: String, blockId: String) = call("block.close") {
+        put("session_id", sessionId)
+        put("block_id", blockId)
+        put("undoable", true)
+    }
+
+    suspend fun closeTab(sessionId: String, tabId: String) = call("session.close_window") {
+        put("session_id", sessionId)
+        put("window_id", tabId)
+        put("undoable", true)
+    }
+
+    suspend fun closeSession(sessionId: String) = call("session.destroy") {
+        put("session_id", sessionId)
+        put("undoable", true)
+    }
+
+    suspend fun undoClose() = call("client.undo_close")
+
+    suspend fun setLabel(kind: LabelKind, sessionId: String, id: String, label: String) = when (kind) {
+        LabelKind.Session -> call("session.set_label") { put("session_id", sessionId); put("label", label) }
+        LabelKind.Tab -> call("session.set_window_label") { put("session_id", sessionId); put("window_id", id); put("label", label) }
+        LabelKind.Pane -> call("session.set_block_label") { put("session_id", sessionId); put("block_id", id); put("label", label) }
+    }
+
+    suspend fun focusBlock(sessionId: String, blockId: String) = call("session.focus_block") { put("session_id", sessionId); put("block_id", blockId) }
+
+    suspend fun zoom(sessionId: String, blockId: String, on: Boolean) =
+        call("session.zoom_block") { put("session_id", sessionId); put("block_id", blockId); put("zoom", on) }
+
+    suspend fun swap(sessionId: String, a: String, b: String) =
+        call("session.swap_blocks") { put("session_id", sessionId); put("block_id", a); put("other_block_id", b) }
+
+    suspend fun floatPane(sessionId: String, blockId: String) = call("session.float_block") {
+        put("session_id", sessionId)
+        put("block_id", blockId)
+        putJsonArray("bounds") { listOf(0.15, 0.15, 0.7, 0.7).forEach { add(it) } }
+    }
+
+    suspend fun moveSession(sessionId: String, before: String?) =
+        call("session.move") { put("session_id", sessionId); if (before != null) put("before_session_id", before) }
+
+    suspend fun moveTab(sessionId: String, tabId: String, before: String?) =
+        call("session.move_window") { put("session_id", sessionId); put("window_id", tabId); if (before != null) put("before_window_id", before) }
+
+    suspend fun transferTab(sessionId: String, tabId: String, to: String) =
+        call("session.transfer_window") { put("session_id", sessionId); put("window_id", tabId); put("to_session_id", to) }
+
+    /** The screen as escape sequences, for previews of terminals that aren't open. */
+    suspend fun preview(sessionId: String, blockId: String): String? =
+        runCatching { terminal(sessionId, blockId, "format") { put("format", "vt") }.str("content") }.getOrNull()
+
+    data class PeerClient(val id: String, val name: String, val kind: String?, val platform: String?)
+
+    suspend fun clients(): List<PeerClient> = call("client.list").arr("clients").objects().mapNotNull { c ->
+        val info = c.obj("info") ?: c
+        val id = c.str("client_id") ?: return@mapNotNull null
+        PeerClient(id, info.str("label") ?: info.str("name") ?: "Client", info.str("kind"), info.str("platform"))
+    }
+
+    /** Asks another app, such as Rex on the Mac, to show a pane. */
+    suspend fun handoff(clientId: String, sessionId: String, blockId: String, action: String, args: JsonObject?) = call("client.perform") {
+        put("client_id", clientId)
+        put("action", action)
+        if (args != null) put("args", args)
+        put("session_id", sessionId)
+        put("block_id", blockId)
+    }
+
+    companion object {
+        fun blockArgs(sessionId: String, blockId: String, args: JsonObject? = null): JsonObject = buildJsonObject {
+            put("session_id", sessionId)
+            put("block_id", blockId)
+            put("args", args ?: JsonObject(emptyMap()))
+        }
+    }
+}
+
+enum class LabelKind { Session, Tab, Pane }
+
+private fun JsonArray.firstString(): String? = (firstOrNull() as? kotlinx.serialization.json.JsonPrimitive)?.content

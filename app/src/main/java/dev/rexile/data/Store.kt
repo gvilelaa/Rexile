@@ -1,0 +1,120 @@
+package dev.rexile.data
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import android.util.Base64
+import dev.rexile.core.RexJson
+import dev.rexile.term.TermTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** A value kept in memory and written to its own JSON file shortly after it changes. */
+@OptIn(FlowPreview::class)
+class JsonStore<T>(private val file: File, private val serializer: KSerializer<T>, default: T, scope: CoroutineScope) {
+    private val atomic = AtomicFile(file)
+    private val state = MutableStateFlow(load() ?: default)
+    val flow: StateFlow<T> = state
+    val value: T get() = state.value
+
+    init {
+        state.drop(1).debounce(150).onEach { save(it) }.launchIn(scope)
+    }
+
+    private fun load(): T? = try {
+        if (file.exists()) RexJson.decodeFromString(serializer, atomic.readFully().decodeToString()) else null
+    } catch (e: Exception) {
+        // Keep a file we can't read, so that a bad update doesn't destroy someone's setup.
+        file.copyTo(File(file.path + ".bad"), overwrite = true)
+        null
+    }
+
+    private fun save(v: T) {
+        val out = atomic.startWrite()
+        try {
+            out.write(RexJson.encodeToString(serializer, v).encodeToByteArray())
+            atomic.finishWrite(out)
+        } catch (e: Exception) {
+            atomic.failWrite(out)
+        }
+    }
+
+    fun update(f: (T) -> T) = state.update(f)
+}
+
+class AppStore(context: Context) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val dir = File(context.filesDir, "store").apply { mkdirs() }
+
+    val hosts = JsonStore(File(dir, "hosts.json"), ListSerializer(Host.serializer()), emptyList(), scope)
+    val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), Settings(), scope)
+    val themes = JsonStore(File(dir, "themes.json"), ListSerializer(TermTheme.serializer()), emptyList(), scope)
+    val knownHosts = JsonStore(File(dir, "known_hosts.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope)
+    private val sealed = JsonStore(File(dir, "secrets.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope)
+
+    val fontDir = File(context.filesDir, "fonts").apply { mkdirs() }
+
+    fun secret(name: String): String? = sealed.value[name]?.let { runCatching { SecretBox.open(it) }.getOrNull() }
+    fun setSecret(name: String, value: String?) = sealed.update {
+        if (value.isNullOrEmpty()) it - name else it + (name to SecretBox.seal(value))
+    }
+
+    fun updateSettings(f: (Settings) -> Settings) = settings.update(f)
+    fun putHost(h: Host) = hosts.update { list -> if (list.any { it.id == h.id }) list.map { if (it.id == h.id) h else it } else list + h }
+    fun removeHost(id: String) {
+        hosts.update { l -> l.filterNot { it.id == id } }
+        setSecret("ssh-password:$id", null)
+        setSecret("proxy-password:$id", null)
+    }
+}
+
+/** Encrypts secrets with a key that never leaves the Android Keystore. */
+object SecretBox {
+    private const val ALIAS = "rexile.secrets"
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(
+                KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build(),
+            )
+            generateKey()
+        }
+    }
+
+    fun seal(s: String): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key()) }
+        return Base64.encodeToString(c.iv + c.doFinal(s.encodeToByteArray()), Base64.NO_WRAP)
+    }
+
+    fun open(s: String): String {
+        val raw = Base64.decode(s, Base64.NO_WRAP)
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, raw, 0, 12)) }
+        return c.doFinal(raw, 12, raw.size - 12).decodeToString()
+    }
+}

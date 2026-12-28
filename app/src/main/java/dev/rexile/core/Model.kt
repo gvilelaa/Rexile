@@ -1,0 +1,180 @@
+package dev.rexile.core
+
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+
+const val TERMINAL = "com.superlogical.terminal"
+const val SHELL_FLAVOR = "com.superlogical.terminal.shell"
+const val TUNNEL_DIAL = "com.superlogical.tunnel.dial"
+
+/** A fraction of the window: x, y, width, height. */
+data class Rect4(val x: Float, val y: Float, val w: Float, val h: Float) {
+    companion object {
+        val Full = Rect4(0f, 0f, 1f, 1f)
+        fun of(a: JsonArray): Rect4 =
+            if (a.size < 4) Full
+            else Rect4(a[0].double().toFloat(), a[1].double().toFloat(), a[2].double().toFloat(), a[3].double().toFloat())
+    }
+}
+
+data class Pane(
+    val blockId: String,
+    val label: String,
+    val creator: String,
+    val owner: String?,
+    val rect: Rect4,
+    val layerId: String,
+    val floating: Boolean,
+    val minimized: Boolean,
+) {
+    val isTerminal get() = creator == TERMINAL
+}
+
+data class Tab(
+    val id: String,
+    val label: String,
+    val focusedBlock: String?,
+    val zoomedBlock: String?,
+    val panes: List<Pane>,
+) {
+    /** The pane to open first: the focused one, else the first terminal. */
+    val primary: Pane? get() = panes.firstOrNull { it.blockId == focusedBlock } ?: panes.firstOrNull { it.isTerminal } ?: panes.firstOrNull()
+}
+
+data class SessionView(
+    val id: String,
+    val label: String,
+    val revision: Long,
+    val activeTab: String?,
+    val tabs: List<Tab>,
+)
+
+fun parseSessionView(o: JsonObject): SessionView = SessionView(
+    id = o.str("session_id").orEmpty(),
+    label = o.str("label").orEmpty(),
+    revision = o.long("revision") ?: 0,
+    activeTab = o.str("active_window_id"),
+    tabs = o.arr("windows").objects().map(::parseTab),
+)
+
+private fun parseTab(w: JsonObject): Tab {
+    val panes = w.arr("layers").objects().flatMap { layer ->
+        val bounds = Rect4.of(layer.arr("bounds"))
+        val floating = layer.str("kind") != "tiled"
+        val rects = HashMap<String, Rect4>()
+        layer.obj("layout")?.let { collectRects(it, rects) }
+        layer.arr("blocks").objects().map { b ->
+            val id = b.str("block_id").orEmpty()
+            val r = rects[id] ?: Rect4.Full
+            Pane(
+                blockId = id,
+                label = b.str("label").orEmpty(),
+                creator = b.str("creator_name").orEmpty(),
+                owner = b.str("owner"),
+                rect = Rect4(bounds.x + r.x * bounds.w, bounds.y + r.y * bounds.h, r.w * bounds.w, r.h * bounds.h),
+                layerId = layer.str("layer_id").orEmpty(),
+                floating = floating,
+                minimized = layer.str("state") == "minimized",
+            )
+        }
+    }
+    return Tab(
+        id = w.str("window_id").orEmpty(),
+        label = w.str("label").orEmpty(),
+        focusedBlock = w.str("focused_block_id"),
+        zoomedBlock = w.str("zoomed_block_id"),
+        panes = panes,
+    )
+}
+
+/** Leaves carry a block_id and a rect. Walks any nesting, so new split shapes still work. */
+private fun collectRects(node: JsonObject, out: MutableMap<String, Rect4>) {
+    val id = node.str("block_id")
+    if (id != null) {
+        out[id] = Rect4.of(node.arr("rect"))
+        return
+    }
+    for (child in node.values) when (child) {
+        is JsonObject -> collectRects(child, out)
+        is JsonArray -> child.objects().forEach { collectRects(it, out) }
+        else -> {}
+    }
+}
+
+enum class ActivityState { Idle, Working, Done, Blocked, Error }
+
+data class ProgramStatus(
+    val id: String,
+    val state: ActivityState,
+    val kind: String?,
+    val app: String?,
+    val title: String?,
+    val message: String?,
+    val progress: Int?,
+    val updatedAt: Long,
+)
+
+fun parseProgramStatus(o: JsonObject): ProgramStatus = ProgramStatus(
+    id = o.str("id").orEmpty(),
+    state = when (o.str("state")) {
+        "working" -> ActivityState.Working
+        "done" -> ActivityState.Done
+        "blocked" -> ActivityState.Blocked
+        "error" -> ActivityState.Error
+        else -> ActivityState.Idle
+    },
+    kind = o.str("kind"),
+    app = o.str("effective_app") ?: o.str("app"),
+    title = o.str("title"),
+    message = o.str("msg"),
+    progress = o.int("progress"),
+    updatedAt = parseTime(o.str("updated_at")),
+)
+
+fun parseTime(s: String?): Long =
+    s?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0L
+
+data class ProcessInfo(val name: String, val path: String, val argv0: String?, val script: String?, val cwd: String?)
+
+fun parseProcess(o: JsonObject) = ProcessInfo(
+    name = o.str("name").orEmpty(),
+    path = o.str("path").orEmpty(),
+    argv0 = o.str("argv0"),
+    script = o.str("script"),
+    cwd = o.str("cwd"),
+)
+
+/** What the app knows about one block beyond the layout. */
+data class BlockInfo(
+    val title: String? = null,
+    val process: ProcessInfo? = null,
+    val pwd: String? = null,
+    val home: String? = null,
+    val statuses: Map<String, ProgramStatus> = emptyMap(),
+    val ports: List<Int> = emptyList(),
+    val exited: Boolean = false,
+    /** True after something finished or asked for input while the block wasn't on screen. */
+    val unread: Boolean = false,
+) {
+    /** The status that matters most, so that a blocked agent is never hidden by a working one. */
+    val status: ProgramStatus?
+        get() = statuses.values.filter { it.state != ActivityState.Idle }
+            .maxWithOrNull(compareBy({ rank(it.state) }, { it.updatedAt }))
+
+    val cwd: String? get() = (process?.cwd ?: pwd)?.let { shortenHome(it, home) }
+
+    private fun rank(s: ActivityState) = when (s) {
+        ActivityState.Blocked -> 4
+        ActivityState.Error -> 3
+        ActivityState.Working -> 2
+        ActivityState.Done -> 1
+        ActivityState.Idle -> 0
+    }
+}
+
+fun shortenHome(path: String, home: String?): String = when {
+    home.isNullOrEmpty() -> path.replace(Regex("^(/home/|/Users/)[^/]+"), "~")
+    path == home -> "~"
+    path.startsWith("$home/") -> "~" + path.removePrefix(home)
+    else -> path
+}
