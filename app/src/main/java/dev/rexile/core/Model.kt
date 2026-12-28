@@ -143,12 +143,13 @@ fun parseProgramStatus(o: JsonObject): ProgramStatus = ProgramStatus(
 fun parseTime(s: String?): Long =
     s?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0L
 
-data class ProcessInfo(val name: String, val path: String, val argv0: String?, val script: String?, val cwd: String?)
+data class ProcessInfo(val name: String, val path: String, val argv0: String?, val script: String?, val cwd: String?, val invokedPath: String? = null)
 
 fun parseProcess(o: JsonObject) = ProcessInfo(
     name = o.str("name").orEmpty(),
     path = o.str("path").orEmpty(),
     argv0 = o.str("argv0"),
+    invokedPath = o.str("invoked_path"),
     script = o.str("script"),
     cwd = o.str("cwd"),
 )

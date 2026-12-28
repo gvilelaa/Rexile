@@ -10,8 +10,8 @@ Rexile is only a client, so you need a Rex server on another machine. It has no 
 reporting, and it connects only to the servers you add.
 
 > Rexile is an independent project. Superlogical didn't make it and doesn't endorse it. It's written against the
-> API guide that every Rex server publishes at `/llms.txt`, and contains no code, art or icons from Rex, though its
-> look and action names follow Rex's on purpose. Rex's
+> API guide that every Rex server publishes at `/llms.txt`. Its interface follows Rex's conventions and uses
+> third-party program artwork (see [Program icons](#program-icons)). Rex's
 > [license](https://superlogical.com/terms) restricts using Rex to develop competing products (section 2.2), so read it
 > before you share builds of this app.
 
@@ -100,6 +100,15 @@ storePassword=…
 keyAlias=rexile
 keyPassword=…
 ```
+
+### Program icons
+
+Rexile matches process and agent metadata to bundled icons, including program icons from Superlogical.
+No icon downloads are needed at runtime. See the [artwork credits](app/src/main/assets/licenses/program-icons.txt)
+and check the terms for these assets before redistributing builds.
+
+To regenerate the WebP tiles, run `node scripts/render-program-icons.mjs /path/to/superlogical` with
+`rsvg-convert` and ImageMagick installed.
 
 ## Test
 

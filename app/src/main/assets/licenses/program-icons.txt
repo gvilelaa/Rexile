@@ -1,0 +1,4 @@
+Program icons from Superlogical.
+Rexile renders the SVG tiles to lossless WebP with sRGB color conversion, alpha masks and selected palette adjustments.
+The catalog and the logos remain the property of their respective owners. No affiliation or endorsement is implied.
+Additional monochrome program marks from Simple Icons 16.42.0 (CC0-1.0, https://simpleicons.org/) and local drawings.

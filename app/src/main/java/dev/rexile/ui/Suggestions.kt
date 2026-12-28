@@ -43,8 +43,8 @@ object Suggestions {
         p.name == "Claude Code" -> claude
         p.agent -> agent
         p.name in setOf("Neovim", "Vim") -> vim
-        p.name in setOf("Pager", "Git") -> pager
-        p.name in setOf("Monitor", "htop") -> monitor
+        p.name in setOf("Pager", "Git", "Bat", "Delta") -> pager
+        p.name in setOf("Monitor", "htop", "top", "btop") -> monitor
         p.name == "tmux" -> tmux
         else -> shell
     }

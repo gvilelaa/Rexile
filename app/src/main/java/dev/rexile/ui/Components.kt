@@ -116,37 +116,44 @@ fun animated(): Boolean = LocalMotion.current
 @Composable
 fun ProgramTile(p: Program, size: Dp = 30.dp, stacked: List<Program> = emptyList(), dot: Boolean = false, modifier: Modifier = Modifier, behind: Color = rx.card) {
     val t = rx
-    val shape = RoundedCornerShape(size * 0.27f)
-    Box(modifier.size(size)) {
-        val depth = minOf(2, stacked.size)
-        stacked.take(2).reversed().forEachIndexed { i, q ->
-            val back = depth - i
-            Box(
-                Modifier.size(size).offset(y = -(size * 0.11f) * back).padding(horizontal = size * 0.07f * back)
-                    .clip(shape).background(behind).padding(top = 1.dp, start = 1.dp, end = 1.dp).clip(shape)
-                    .background(Brush.verticalGradient(listOf(Color(q.from), Color(q.to)))),
-            )
-        }
-        Box(
-            Modifier.size(size).clip(shape).background(behind).padding(if (stacked.isEmpty()) 0.dp else 1.dp).clip(shape)
-                .background(Brush.verticalGradient(listOf(Color(p.from), Color(p.to))))
-                .border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.06f))), shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            val logo = p.logo?.let(Logos::of)
-            if (logo != null) Icon(logo, null, Modifier.size(size * 0.56f), tint = Color.White)
-            else if (p.glyph == "❯") Icon(Glyphs.Prompt, null, Modifier.size(size * 0.58f), tint = Color.White)
-            else Text(
-                p.glyph.ifEmpty { "▪" }, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1,
-                fontSize = (size.value * if (p.glyph.length > 1) 0.38f else 0.5f).sp, lineHeight = (size.value * 0.6f).sp,
-            )
+    val depth = minOf(2, stacked.size)
+    val tileWidth = size * (1f - depth * 0.09f)
+    val tileHeight = tileWidth * 0.79f
+    Box(modifier.size(size), contentAlignment = Alignment.CenterStart) {
+        for (back in depth downTo 0) {
+            val program = if (back == 0) p else stacked[back - 1]
+            val face = Modifier.offset(x = size * 0.09f * back).size(tileWidth, tileHeight * (1f - 0.06f * back))
+                .then(if (depth > 0 && back == 0) Modifier.graphicsLayer { rotationZ = -4f } else Modifier)
+            if (program.tile != null) {
+                Image(painterResource(program.tile), null, face)
+            } else {
+                ProgramMark(program, tileHeight, face)
+            }
         }
         if (dot) {
             Box(
-                Modifier.align(Alignment.TopEnd).offset(x = size * 0.12f, y = -(size * 0.12f)).size(size * 0.38f).clip(CircleShape)
+                Modifier.align(Alignment.TopStart).offset(x = tileWidth - size * 0.24f).size(size * 0.34f).clip(CircleShape)
                     .background(behind).padding(1.5.dp).clip(CircleShape).background(t.accent),
             )
         }
+    }
+}
+
+/** Programs outside the Superlogical catalog use a bundled vector or their initial. */
+@Composable
+private fun ProgramMark(p: Program, height: Dp, modifier: Modifier) {
+    val shape = RoundedCornerShape(height * 0.29f)
+    Box(
+        modifier.clip(shape).background(Brush.verticalGradient(listOf(Color(p.from), Color(p.to))))
+            .border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.Black.copy(alpha = 0.12f))), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        val logo = p.logo?.let(Logos::of)
+        if (logo != null) Icon(logo, null, Modifier.size(height * 0.64f), tint = Color.White)
+        else Text(
+            p.glyph.ifEmpty { "▪" }, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1,
+            fontSize = (height.value * 0.62f).sp, lineHeight = (height.value * 0.75f).sp,
+        )
     }
 }
 
