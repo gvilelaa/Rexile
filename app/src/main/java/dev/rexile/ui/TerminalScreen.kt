@@ -528,7 +528,7 @@ fun PaneView(
     VisibleEffect(session, typing, stream) {
         while (typing && stream == StreamState.Live) {
             // Echo off with whole lines read is a password prompt. Full-screen programs turn both off.
-            runCatching { hub.terminal(sessionId, blockId, "input_mode") }.onSuccess { view.hidden = !(it.bool("echo") ?: true) && it.bool("canonical") == true }
+            runCatching { hub.terminal(sessionId, blockId, "input_mode") }.onSuccess { view.hidden = !it.bool("echo") && it.bool("canonical") }
             delay(600)
         }
         view.hidden = false

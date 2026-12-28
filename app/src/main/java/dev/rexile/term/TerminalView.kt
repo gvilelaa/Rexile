@@ -27,7 +27,6 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -163,6 +162,7 @@ class TerminalView(context: Context) : View(context) {
         session = s
         shift = 0f
         pending = 0f
+        input?.retire()
         compose = ""
         finishSelection()
         s?.onChange {
@@ -371,6 +371,7 @@ class TerminalView(context: Context) : View(context) {
             post { host?.onAtEnd(end) }
         }
         if (frame.passwordInput != wasPassword) {
+            input?.retire()
             wasPassword = frame.passwordInput
             // So that the keyboard neither suggests nor remembers what's typed into a password prompt.
             post { inputMethods.restartInput(this) }
@@ -557,7 +558,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private fun drawCompose(c: Canvas, m: CellMetrics) {
-        if (compose.isEmpty() || frame.cursorX < 0) return
+        if (compose.isEmpty() || frame.cursorX < 0 || hidden || frame.passwordInput) return
         val p = m.paint(0)
         val w = p.measureText(compose)
         val x = min(frame.cursorX * m.cellW.toFloat(), max(0f, frame.cols * m.cellW - w))
@@ -1144,6 +1145,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     /** Text an input method is still working on, such as pinyin before a choice. */
+    private var input: TerminalInput? = null
     private var compose = ""
 
     /**
@@ -1151,6 +1153,7 @@ class TerminalView(context: Context) : View(context) {
      * The keyboard is told to start over, or it would send the word again.
      */
     fun commitTyping() {
+        input?.reset()
         if (compose.isEmpty()) return
         val word = compose
         setCompose("")
@@ -1214,43 +1217,27 @@ class TerminalView(context: Context) : View(context) {
             if (secret || settings.incognito) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
         out.initialSelStart = 0
         out.initialSelEnd = 0
-        return object : BaseInputConnection(this, false) {
-            override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
-                setCompose("")
-                typeText(text.toString())
-                return true
-            }
-
-            override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
-                setCompose(text.toString())
-                // A letter for Ctrl, Alt or a key sequence can't wait for the word to end.
+        input?.retire()
+        val pending = compose
+        return object : TerminalInput(
+            this, !secret && settings.autocorrect, ::typeText,
+            { jumpIfScrolled(); session?.key(KeyInput(it)) },
+            { word ->
+                setCompose(word)
                 if (mods.any || host?.inSequence == true) commitTyping()
-                return true
-            }
-
-            override fun finishComposingText(): Boolean {
-                val t = compose
-                setCompose("")
-                if (t.isNotEmpty()) typeText(t)
-                return true
-            }
-
-            override fun deleteSurroundingText(before: Int, after: Int): Boolean {
-                repeat(before.coerceAtMost(200)) { send(KeyInput("backspace")) }
-                repeat(after.coerceAtMost(200)) { send(KeyInput("delete")) }
-                return true
-            }
-
-            override fun deleteSurroundingTextInCodePoints(before: Int, after: Int) = deleteSurroundingText(before, after)
-            override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence = ""
-            override fun getTextAfterCursor(n: Int, flags: Int): CharSequence = ""
-
+            },
+            { a, b, start, end -> inputMethods.updateSelection(this, a, b, start, end) },
+        ) {
             override fun performEditorAction(actionCode: Int): Boolean {
                 send(KeyInput("enter"))
                 return true
             }
 
             override fun sendKeyEvent(e: KeyEvent): Boolean {
+                if (e.keyCode == KeyEvent.KEYCODE_DEL && !mods.any && compose.isEmpty() && !editable.isNullOrEmpty()) {
+                    if (e.action == KeyEvent.ACTION_DOWN) deleteSurroundingTextInCodePoints(1, 0)
+                    return true
+                }
                 if (e.action == KeyEvent.ACTION_DOWN) onKeyDown(e.keyCode, e) else onKeyUp(e.keyCode, e)
                 return true
             }
@@ -1264,6 +1251,9 @@ class TerminalView(context: Context) : View(context) {
                 }
                 return true
             }
+        }.also {
+            input = it
+            if (pending.isNotEmpty()) it.setComposingText(pending, 1)
         }
     }
 
@@ -1289,6 +1279,7 @@ class TerminalView(context: Context) : View(context) {
         if (code == KeyEvent.KEYCODE_BACK) return super.onKeyDown(code, e)
         val hardware = e.device?.isVirtual == false
         val k = HardwareKeys.translate(code, e) ?: return super.onKeyDown(code, e)
+        commitTyping()
         val (c, a, s) = mods.take()
         val sent = k.copy(ctrl = k.ctrl || c, alt = k.alt || a, shift = k.shift || s)
         if (host?.onKey(sent) == true) return true
@@ -1334,6 +1325,7 @@ class TerminalView(context: Context) : View(context) {
         magnifier.dismiss()
         actionMode?.finish()
         session?.onChange(null)
+        input?.retire()
         session = null
         drawn.clear()
         shown.clear()

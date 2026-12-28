@@ -203,7 +203,7 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                             if (it.isFocused) opening = false
                         },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content), cursorBrush = SolidColor(rx.accent),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
                     maxLines = if (open) Int.MAX_VALUE else 1,
                     decorationBox = { inner ->
                         Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.TopStart) {

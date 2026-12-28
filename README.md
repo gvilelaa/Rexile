@@ -51,6 +51,10 @@ Without Tailscale, add the host as `ssh://you@host`. Rexile finds the Rex socket
 While a fitted terminal is visible on the phone, Rexile takes its size back if another client opens it.
 Leave the terminal or put Rexile in the background to give the computer control again.
 
+With **Autocorrect** enabled, the keyboard can correct recently typed text on the same line. Rexile keeps
+up to 512 UTF-16 units of committed text in memory for this. It clears the context when you send a separate
+terminal key and disables suggestions at detected password prompts.
+
 ### Background alerts
 
 On the welcome screen, choose **Get started** to set up agent alerts, or **Skip to connection** to pair right away.

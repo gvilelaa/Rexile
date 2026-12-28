@@ -178,6 +178,24 @@ class LiveServerTest {
         return t
     }
 
+    @Test fun correctionReachesShellInOrder() = runBlocking {
+        val t = open()
+        try {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                val view = dev.rexile.term.TerminalView(context)
+                view.attach(t)
+                val input = requireNotNull(view.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+                input.commitText("echo mndo ", 1)
+                input.setComposingRegion(5, 9)
+                input.commitText("mundo", 1)
+                input.performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
+            }
+            waitFor(t, "\nmundo")
+        } finally {
+            t.close()
+        }
+    }
+
     @Test fun phoneRegainsVisiblePane() = runBlocking {
         val t = open()
         hub.visibleBlocks.value = setOf(t.blockId)

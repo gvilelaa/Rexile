@@ -15,7 +15,7 @@ data class Suggestion(val label: String, val steps: List<Step>, val note: String
     fun send(v: TerminalView) = steps.forEach { s ->
         when (s) {
             is Press -> KeyInput.parse(s.key)?.let(v::send)
-            is Type -> v.session()?.type(s.text)
+            is Type -> { v.commitTyping(); v.session()?.type(s.text) }
         }
     }
 }
