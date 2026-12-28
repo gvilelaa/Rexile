@@ -291,12 +291,12 @@ class TerminalView(context: Context) : View(context) {
             watchState()
         }
         if (lines != null) limitScroll(m, lines, f.scrollOffset - before)
-        if (f.background != lastBackground) {
-            lastBackground = f.background
-            val bg = edgeColor()
-            post { onBackground?.invoke(bg) }
+        val edge = edgeColor()
+        if (edge != lastBackground) {
+            lastBackground = edge
+            post { onBackground?.invoke(edge) }
         }
-        canvas.drawColor(if (settings.matchProgramBackground) edgeColor() else f.background)
+        canvas.drawColor(edge)
 
         val gridW = f.cols * m.cellW
         val gridH = f.rows * m.cellH
@@ -311,6 +311,13 @@ class TerminalView(context: Context) : View(context) {
         if (zoom != 1f) canvas.scale(zoom, zoom, 0f, zoomY)
         canvas.translate(pad.toFloat(), gridTop)
         canvas.scale(scale, scale)
+        // A highlighted status bar may reach both corners. Its color belongs
+        // in the margins only, never under transparent cells in the grid.
+        if (edge != f.background) {
+            fill.color = f.background
+            fill.style = Paint.Style.FILL
+            canvas.drawRect(0f, 0f, gridW.toFloat(), gridH.toFloat(), fill)
+        }
         if (preview != null) {
             // Keep the end of a tall screen in view, where the prompt is.
             canvas.translate(0f, -max(0f, min(f.rows, f.used() + 1) * m.cellH - height / scale))
@@ -842,7 +849,7 @@ class TerminalView(context: Context) : View(context) {
             }
 
             override fun onLongPress(e: MotionEvent) {
-                if (session == null || scaling || stopped) return
+                if (session == null || scaling || stopped || dragging || swiping) return
                 val (x, y) = cell(e.x, e.y)
                 if (term?.selectWord(x, y) == true) {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -853,7 +860,7 @@ class TerminalView(context: Context) : View(context) {
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
-                if (session == null || frame.mouseTracking) return false
+                if (session == null || frame.mouseTracking || stopped || !scroller.isFinished) return false
                 val (x, y) = cell(e.x, e.y)
                 term?.selectLine(x, y)
                 refresh()
@@ -868,6 +875,7 @@ class TerminalView(context: Context) : View(context) {
                     val ty = abs(e2.y - (e1?.y ?: e2.y))
                     if (tx > ty * 1.3f) swiping = true
                     else {
+                        if (frame.hasSelection) finishSelection()
                         dragging = true
                         // From here on the finger scrolls, however far it strays sideways.
                         parent?.requestDisallowInterceptTouchEvent(true)

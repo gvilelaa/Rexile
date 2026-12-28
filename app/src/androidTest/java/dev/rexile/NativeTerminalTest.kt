@@ -1,6 +1,12 @@
 package dev.rexile
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import dev.rexile.data.Settings
+import dev.rexile.term.Fonts
+import dev.rexile.term.TerminalView
 import dev.rexile.term.Links
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.Themes
@@ -102,6 +108,28 @@ class NativeTerminalTest {
         t.update(f)
         assertNotEquals("A selection changes how a row looks", before[0], f.hash(0))
         t.free()
+    }
+
+    @Test fun scrollingHighlightStaysInItsRow() {
+        val run = InstrumentationRegistry.getInstrumentation()
+        run.runOnMainSync {
+            val context = run.targetContext
+            val theme = Themes.builtIn.first()
+            val t = open(20, 8, "\u001b[?1049h\u001b[2;1H\u001b[7m" + " ".repeat(20) + "\u001b[0m\u001b[8;1H\n")
+            try {
+                val view = TerminalView(context)
+                val settings = Settings()
+                view.configure(settings, theme, Fonts.load(context, context.cacheDir, settings.font))
+                view.showPreview(t)
+                view.layout(0, 0, 480, 500)
+                val image = Bitmap.createBitmap(480, 500, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(image))
+                assertEquals(theme.foreground, image.getPixel(240, 8))
+                assertEquals(theme.background, image.getPixel(240, 150))
+            } finally {
+                t.free()
+            }
+        }
     }
 
     @Test fun countsRowsInUse() {
