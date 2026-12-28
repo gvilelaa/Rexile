@@ -393,8 +393,13 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         val offline = st.link != LinkState.Online
+                        val network by c.graph.network.collectAsStateWithLifecycle()
                         Text(
-                            if (offline) "Reconnecting to ${hub.host.name}…" else listOfNotNull(s?.label, hub.host.name.takeIf { hosts.size > 1 }).joinToString(" · "),
+                            if (offline) when {
+                                !network -> "No internet connection"
+                                st.link == LinkState.Failed -> "Can't reach ${hub.host.name}"
+                                else -> "Reconnecting to ${hub.host.name}…"
+                            } else listOfNotNull(s?.label, hub.host.name.takeIf { hosts.size > 1 }).joinToString(" · "),
                             Modifier.weight(1f, fill = false), color = if (offline) rx.warning else ink.soft, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         Icon(Glyphs.ChevronDown, null, Modifier.padding(start = 2.dp, top = 1.dp).size(14.dp), tint = ink.soft)
@@ -606,6 +611,7 @@ fun PaneView(
             }
         }
         val failed = stream == StreamState.Failed || st.link == LinkState.Failed
+        val network by c.graph.network.collectAsStateWithLifecycle()
         val waiting = stream != StreamState.Live || failed
         AnimatedVisibility(waiting, Modifier.align(Alignment.Center), enter = fadeIn(tween(250, delayMillis = 450)), exit = fadeOut()) {
             Floating(shape = RoundedCornerShape(22.dp), elevation = 12.dp) {
@@ -618,6 +624,7 @@ fun PaneView(
                         if (!failed) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(16.dp), strokeWidth = 2.dp)
                         Text(
                             when {
+                                !network && st.link != LinkState.Online -> "No internet connection"
                                 failed -> "Can't show this terminal"
                                 st.link != LinkState.Online -> "Reconnecting to ${hub.host.name}…"
                                 else -> "Opening…"

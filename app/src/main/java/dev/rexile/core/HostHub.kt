@@ -577,6 +577,15 @@ class HostHub(
 
     suspend fun undoClose(): Reopened = call("client.undo_close").let { Reopened(it.str("session_id"), it.str("block_id")) }
 
+    /** Another server that this one's list names, for a person to add here. */
+    data class ListedHost(val label: String, val endpoints: List<String>, val hostId: String?)
+
+    suspend fun listedHosts(): List<ListedHost> = call("hosts.list").arr("hosts").objects().map { h ->
+        ListedHost(h.str("label").orEmpty(), h.arr("endpoints").mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }, h.str("host_id"))
+    }
+
+    /** Gives this device another name on the server, without a new connection. */
+    fun setClientLabel(label: String) = post("client.set_label") { put("label", plainText(label).take(40).let { if (it.encodeToByteArray().size > 64) it.take(16) else it }) }
 
     suspend fun setLabel(kind: LabelKind, sessionId: String, id: String, label: String) = when (kind) {
         LabelKind.Session -> call("session.set_label") { put("session_id", sessionId); put("label", label) }

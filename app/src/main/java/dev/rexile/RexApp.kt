@@ -37,6 +37,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -63,6 +65,7 @@ val Context.graph: Graph get() = (applicationContext as RexApp).graph
 data class PendingPrompt(val hub: HostHub, val request: HubSignal.Prompt)
 
 /** The app's long-lived objects, and the rules for when to be connected. */
+@OptIn(kotlinx.coroutines.FlowPreview::class)
 class Graph(private val app: Application) {
     private val errors = CoroutineExceptionHandler { _, e -> android.util.Log.w("Rexile", "Background task failed", e) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors)
@@ -123,6 +126,10 @@ class Graph(private val app: Application) {
             store.settings.flow.map { Triple(it.tailscaleEnabled, it.keepConnected, it.deviceLabel) }.distinctUntilChanged().collect { (ts, _, _) ->
                 if (ts && foreground.value) tailscale.start(settings.value) else if (!ts) tailscale.stop()
             }
+        }
+        scope.launch {
+            // Typed a letter at a time, so wait for the end of the name.
+            store.settings.flow.map { it.deviceLabel }.distinctUntilChanged().drop(1).debounce(900).collect { hubList.value.forEach { h -> h.setClientLabel(clientInfo().label) } }
         }
         scope.launch {
             // A tailnet that just came up can make waiting hosts reachable.

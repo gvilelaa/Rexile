@@ -68,7 +68,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.BuildConfig
 import dev.rexile.R
 import dev.rexile.core.KeyInput
+import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
+import dev.rexile.net.Address
 import dev.rexile.data.BlinkPref
 import dev.rexile.data.BoldBrightPref
 import dev.rexile.data.CloseLastTab
@@ -177,7 +179,7 @@ private fun ColumnScope.Home(c: Controller, s: Settings, go: (String) -> Unit) {
 private fun General(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     var label by rememberSaveable { mutableStateOf(s.deviceLabel) }
     Field("Label", label, { label = it.take(40); set { o -> o.copy(deviceLabel = label.trim()) } }, Build.MODEL ?: "Android")
-    Group(footer = "The label is how this phone appears to Rex servers. A new one applies the next time it connects.") {
+    Group(footer = "The label is how this phone appears to Rex servers and in rex client ls.") {
         ToggleRow("Remote Control", s.remoteControl, "Let your other Rex clients run actions in this app, as with rex do") { v -> set { it.copy(remoteControl = v) } }
     }
     val notifications = rememberNotificationAccess(c)
@@ -672,7 +674,30 @@ private fun HostsPage(c: Controller, go: (String) -> Unit) {
         }
     }
     Group { SettingRow("Connect to a host…", chevron = false, onClick = { c.pairing = true }) }
+    hubs.forEach { h -> androidx.compose.runtime.key(h.host.id) { ListedHosts(c, h, hubs) } }
     Group { SettingRow("SSH Key", "The key for ssh:// hosts, and the servers you trust", icon = { Icon(Glyphs.Lock, null, Modifier.size(22.dp), tint = rx.secondary) }, onClick = { go("ssh") }) }
+}
+
+/** The servers that a connected one knows about and this phone doesn't, such as those its init.lua declares. */
+@Composable
+private fun ListedHosts(c: Controller, hub: HostHub, all: List<HostHub>) {
+    val st by hub.state.collectAsStateWithLifecycle()
+    var listed by remember { mutableStateOf<List<HostHub.ListedHost>>(emptyList()) }
+    LaunchedEffect(st.link) { if (st.link == LinkState.Online) listed = runCatching { hub.listedHosts() }.getOrDefault(emptyList()) }
+    fun plain(a: String) = a.trim().trimEnd('/').substringAfter("://").substringBefore(':').lowercase()
+    val mine = all.flatMap { it.host.addresses }.map(::plain).toSet()
+    val ids = all.mapNotNull { it.state.value.serverHostId }.toSet()
+    val new = listed.mapNotNull { l ->
+        // A socket's path only means something on the computer that has it.
+        val usable = l.endpoints.filter { a -> !a.startsWith("unix:") && runCatching { Address.candidates(a) }.isSuccess }
+        if (usable.isEmpty() || l.hostId in ids || usable.any { plain(it) in mine }) null else l.label to usable
+    }
+    if (new.isNotEmpty()) Group("Also known to ${hub.host.name}", "Tap one to add it here.") {
+        new.forEachIndexed { i, (label, addresses) ->
+            if (i > 0) RowDivider()
+            SettingRow(label, addresses.first(), onClick = { c.push(Screen.HostEditor(null, addresses.joinToString("\n"), label)) })
+        }
+    }
 }
 
 @Composable
@@ -764,9 +789,26 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
                 Text("Sign in to add this phone to your tailnet.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                 BigButton("Sign in to Tailscale", { CustomTabsIntent.Builder().build().launchUrl(c.context, Uri.parse(url)) }, Modifier.fillMaxWidth().padding(bottom = 22.dp))
             }
-            else -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text("Starting…", Modifier.padding(start = 12.dp), color = rx.secondary)
+            ts.backend == "NeedsMachineAuth" -> Group(footer = "An admin of the tailnet approves new devices in the Tailscale admin console. Rexile connects on its own after that.") {
+                SettingRow("Needs approval", "This phone signed in, but the tailnet hasn't let it join yet.")
+                RowDivider()
+                SettingRow("Open the admin console", onClick = { c.visit("https://login.tailscale.com/admin/machines") })
+            }
+            else -> {
+                var slow by remember { mutableStateOf(false) }
+                LaunchedEffect(ts.backend) { slow = false; delay(15_000); slow = true }
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(if (ts.backend == "Starting") "Connecting to your tailnet…" else "Starting…", Modifier.padding(start = 12.dp), color = rx.secondary)
+                }
+                if (slow) {
+                    val network by c.graph.network.collectAsStateWithLifecycle()
+                    Group {
+                        SettingRow("This is taking a while", if (!network) "The phone has no internet connection." else ts.log.lastOrNull() ?: "Tailscale hasn't said why.")
+                        RowDivider()
+                        SettingRow("Diagnostics", onClick = { c.push(Screen.Settings("diagnostics")) })
+                    }
+                }
             }
         }
     }
