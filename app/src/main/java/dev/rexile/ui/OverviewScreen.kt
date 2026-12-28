@@ -38,7 +38,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -254,6 +253,8 @@ private fun TabCard(c: Controller, hub: HostHub, s: SessionView, r: TabRow, curr
     }
 }
 
+private val bareNewline = Regex("(?<!\r)\n")
+
 /** Draws a terminal's screen without attaching to it, refreshed every few seconds. */
 @Composable
 private fun Preview(c: Controller, hub: HostHub, sessionId: String, blockId: String) {
@@ -262,25 +263,33 @@ private fun Preview(c: Controller, hub: HostHub, sessionId: String, blockId: Str
     val theme = LocalTermTheme.current
     val fonts = remember(settings.font) { Fonts.load(context, c.graph.store.fontDir, settings.font) }
     var term by remember(blockId) { mutableStateOf<NativeTerminal?>(null) }
-    LaunchedEffect(blockId, theme) {
+    VisibleEffect(hub, sessionId, blockId, theme) {
         var last: String? = null
+        var interval = 3_000L
         while (true) {
-            val size = runCatching { hub.terminal(sessionId, blockId, "size") }.getOrNull()
             val text = hub.preview(sessionId, blockId)
-            val cols = size?.int("columns") ?: 80
-            val rows = size?.int("rows") ?: 24
             if (text != null && text != last) {
-                last = text
+                val size = runCatching { hub.terminal(sessionId, blockId, "size") }.getOrNull()
+                val cols = size?.int("columns") ?: 80
+                val rows = size?.int("rows") ?: 24
                 val t = NativeTerminal()
-                t.openLocal(cols, rows)
-                t.setTheme(theme)
-                // The blank lines under a prompt would push it out of a miniature that shows the end.
-                t.writeLocal(text.trimEnd('\r', '\n').replace(Regex("(?<!\r)\n"), "\r\n").encodeToByteArray())
+                try {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        t.openLocal(cols, rows)
+                        t.setTheme(theme)
+                        t.writeLocal(text.trimEnd('\r', '\n').replace(bareNewline, "\r\n").encodeToByteArray())
+                    }
+                } catch (e: Throwable) {
+                    t.free()
+                    throw e
+                }
                 val old = term
                 term = t
                 old?.free()
-            }
-            delay(3_000)
+                last = text
+                interval = 3_000L
+            } else interval = minOf(interval * 2, 15_000L)
+            delay(interval)
         }
     }
     DisposableEffect(blockId) { onDispose { term?.free(); term = null } }

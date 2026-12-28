@@ -97,6 +97,8 @@ fun HostIcon.vector(): ImageVector = when (this) {
     HostIcon.Terminal -> Glyphs.Terminal
 }
 
+private val generatedLabel = Regex("Window [0-9a-f]{8}")
+
 private enum class Show(val label: String) { All("All"), Waiting("Waiting on you"), Working("Working"), Done("Done") }
 
 /** What one row of the list shows: a tab, summed up by the pane that matters most. */
@@ -119,7 +121,7 @@ class TabRow(val tab: Tab, val st: HostState, generated: Boolean) {
     val state get() = status?.state ?: ActivityState.Idle
 
     /** Rex labels an unnamed tab "Window 1a2b3c4d", which says nothing to a person. */
-    private val named = tab.label.takeIf { it.isNotBlank() && !Regex("Window [0-9a-f]{8}").matches(it) }
+    private val named = tab.label.takeIf { it.isNotBlank() && !generatedLabel.matches(it) }
     val title: String = named ?: info?.title?.takeIf { !generated && it.isNotBlank() } ?: program.name.ifEmpty { "Terminal" }
     val detail: String = info?.cwd.orEmpty()
 
@@ -129,10 +131,10 @@ class TabRow(val tab: Tab, val st: HostState, generated: Boolean) {
 @Composable
 fun rememberNow(): Long {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) {
+    VisibleEffect(Unit) {
         while (true) {
-            delay(15_000)
             now = System.currentTimeMillis()
+            delay(15_000)
         }
     }
     return now
@@ -146,7 +148,6 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
     var query by rememberSaveable { mutableStateOf("") }
     var show by rememberSaveable { mutableStateOf(Show.All) }
     var onlyHost by rememberSaveable { mutableStateOf<String?>(null) }
-    val now = rememberNow()
     val list = rememberLazyListState()
     val drag = remember { NewDrag() }
     var origin by remember { mutableStateOf(Offset.Zero) }
@@ -171,16 +172,24 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
             Welcome(c)
             return@Box
         }
-        val states = hubs.map { it to it.state.collectAsStateWithLifecycle().value }
+        val now = rememberNow()
+        val states = hubs.map { hub ->
+            val state by hub.state.collectAsStateWithLifecycle()
+            remember(hub, state, settings.generatedTitles) {
+                SessionRows(hub, state, state.sessions.map { session ->
+                    session to session.tabs.map { TabRow(it, state, settings.generatedTitles) }
+                })
+            }
+        }
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val end = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        val waiting = states.sumOf { (_, st) -> st.blocks.values.count { it.status?.state == ActivityState.Blocked || it.unread } }
+        val waiting = states.any { (_, st) -> st.blocks.values.any { it.status?.state == ActivityState.Blocked || it.unread } }
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = end + 110.dp)) {
             var any = false
             if (settings.activityView) {
                 // Every tab with an agent in it, from every host, grouped by what the agent is doing.
-                val agents = states.filter { (hub, _) -> onlyHost == null || hub.host.id == onlyHost }.flatMap { (hub, st) ->
-                    st.sessions.flatMap { s -> s.tabs.map { TabRow(it, st, settings.generatedTitles) }.filter { it.status != null && it.matches(query, s.label) }.map { Agent(hub, s, it) } }
+                val agents = states.filter { (hub, _) -> onlyHost == null || hub.host.id == onlyHost }.flatMap { (hub, _, sessions) ->
+                    sessions.flatMap { (s, tabs) -> tabs.filter { it.status != null && it.matches(query, s.label) }.map { Agent(hub, s, it) } }
                 }.sortedByDescending { it.row.status?.updatedAt }
                 for (group in listOf(Show.Waiting, Show.Working, Show.Done)) {
                     if (show != Show.All && show != group) continue
@@ -193,14 +202,14 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
                     Text(if (query.isNotBlank()) "Nothing matches “$query”." else "No agent has anything to report.", Modifier.fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
                 }
             } else {
-                for ((hub, st) in states) {
+                for ((hub, st, sessions) in states) {
                     if (onlyHost != null && hub.host.id != onlyHost) continue
                     item(key = "h:${hub.host.id}") {
                         HostHeader(c, hub, st, Modifier.animateItem().then(if (st.link == LinkState.Online) Modifier.dropTarget(drag, "h:${hub.host.id}") { c.newSessionOn = hub } else Modifier), drag.over == "h:${hub.host.id}")
                     }
                     if (st.views.isEmpty()) item(key = "e:${hub.host.id}") { EmptyHost(c, hub, st, settings, Modifier.animateItem()) }
-                    for (s in st.sessions) {
-                        val rows = s.tabs.map { TabRow(it, st, settings.generatedTitles) }.filter {
+                    for ((s, tabs) in sessions) {
+                        val rows = if (query.isBlank() && show == Show.All) tabs else tabs.filter {
                             it.matches(query, s.label) && (show == Show.All || it.status != null && groupOf(it.state) == show)
                         }
                         if (rows.isEmpty() && (query.isNotBlank() || show != Show.All)) continue
@@ -221,13 +230,15 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
         Fade(top + 10.dp, Modifier.align(Alignment.TopCenter), down = false)
         Fade(end + 96.dp, Modifier.align(Alignment.BottomCenter))
         BottomBar(
-            c, settings, drag, searching, query, show, onlyHost, hubs, waiting > 0,
+            c, settings, drag, searching, query, show, onlyHost, hubs, waiting,
             onSearch = { searching = it; if (!it) query = "" }, onQuery = { query = it }, onShow = { show = it }, onHost = { onlyHost = it },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
         Carried(drag, origin)
     }
 }
+
+private data class SessionRows(val hub: HostHub, val state: HostState, val sessions: List<Pair<SessionView, List<TabRow>>>)
 
 private class Agent(val hub: HostHub, val session: SessionView, val row: TabRow)
 

@@ -45,13 +45,17 @@ fun FindBar(view: TerminalView?, blockId: String, ink: Ink, onClose: () -> Unit)
     var at by remember { mutableStateOf(-1) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    LaunchedEffect(view, blockId, query) {
-        val v = view ?: return@LaunchedEffect
+    androidx.compose.runtime.DisposableEffect(view, blockId) {
+        onDispose { view?.find("") }
+    }
+    VisibleEffect(view, blockId, query) {
+        val v = view ?: return@VisibleEffect
         delay(60)
+        var terminal = v.session()?.terminal?.value
         v.find(query)
         total = 0
         at = -1
-        if (query.isEmpty()) return@LaunchedEffect
+        if (query.isEmpty()) return@VisibleEffect
         val out = IntArray(2)
         var chosen = false
         while (true) {
@@ -62,8 +66,18 @@ fun FindBar(view: TerminalView?, blockId: String, ink: Ink, onClose: () -> Unit)
                 chosen = true
                 v.findStep(older = true)
             }
-            // Output that arrives later may hold matches too, so it looks again now and then.
-            delay(if (more) 4 else 500)
+            if (more) {
+                delay(4)
+            } else {
+                v.awaitSearchUpdate()
+                delay(100)
+                val current = v.session()?.terminal?.value
+                if (current !== terminal || total == 0) {
+                    terminal = current
+                    v.find(query)
+                    chosen = false
+                }
+            }
         }
     }
     fun step(older: Boolean) { view?.findStep(older); val out = IntArray(2); view?.findMore(out); total = out[0]; at = out[1] }

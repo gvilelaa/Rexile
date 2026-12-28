@@ -166,8 +166,11 @@ class TerminalView(context: Context) : View(context) {
         compose = ""
         finishSelection()
         s?.onChange {
-            changed = true
-            postInvalidateOnAnimation()
+            if (searching) searchUpdates.trySend(Unit)
+            if (!changed) {
+                changed = true
+                postInvalidateOnAnimation()
+            }
         }
         painter = null
         changed = true
@@ -178,6 +181,7 @@ class TerminalView(context: Context) : View(context) {
 
     /** Shows a still terminal, scaled to fit. It takes no input. */
     fun showPreview(t: NativeTerminal?) {
+        if (preview === t && !isFocusable) return
         preview = t
         painter = null
         changed = true
@@ -186,6 +190,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     fun configure(s: Settings, t: TermTheme, faces: TermTypefaces) {
+        if (metrics?.faces === faces && settings == s && theme == t) return
         val rebuild = metrics == null || s.font != settings.font || s.fontSize != settings.fontSize || s.lineHeight != settings.lineHeight || metrics?.faces !== faces
         val imeChanged = s.autocorrect != settings.autocorrect || s.incognito != settings.incognito
         settings = s
@@ -277,10 +282,12 @@ class TerminalView(context: Context) : View(context) {
         val lines = takeScroll(t, m)
         if (changed) {
             changed = false
-            val size = f.cols to f.rows
+            val cols = f.cols
+            val rows = f.rows
             if (!t.update(f)) return
-            if (size != f.cols to f.rows) curX = -1f
-            record(canvas, m)
+            val resized = cols != f.cols || rows != f.rows
+            if (resized) curX = -1f
+            if (resized || f.meta[2] != 0 || shown.isEmpty()) record(canvas, m)
             watchState()
         }
         if (lines != null) limitScroll(m, lines, f.scrollOffset - before)
@@ -391,7 +398,7 @@ class TerminalView(context: Context) : View(context) {
             if (!node.hasDisplayList()) paint(node, y, w, m.cellH)
             shown += node
         }
-        val spare = drawn.size - max(200, f.rows * 4)
+        val spare = drawn.size - max(96, f.rows * 2)
         if (spare > 0) drawn.entries.iterator().let { i -> repeat(spare) { i.next(); i.remove() } }
     }
 
@@ -762,8 +769,14 @@ class TerminalView(context: Context) : View(context) {
 
     // ---- Search ----
 
+    private val searchUpdates = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    @Volatile private var searching = false
+
+    suspend fun awaitSearchUpdate() = searchUpdates.receive()
+
     /** Looks for [text] in the history. Call [findMore] until it returns false to get through all of it. */
     fun find(text: String) {
+        searching = text.isNotEmpty()
         term?.find(text)
         refresh()
     }

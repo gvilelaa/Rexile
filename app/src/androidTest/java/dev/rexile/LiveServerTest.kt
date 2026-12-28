@@ -302,6 +302,74 @@ class LiveServerTest {
         t.close()
     }
 
+    @Test fun receivesAgentEventsWhileTerminalIsPausedAndRestoresOutput() = runBlocking {
+        val t = open()
+        try {
+            val first = t.terminal.value
+            t.stream(false)
+            delay(500)
+            t.type("echo background-output\n")
+            t.type("printf '\\033]7501;state=blocked:kind=permission:app=claude:msg=QWxsb3c/\\033\\\\'\n")
+            val state = withTimeout(5_000) { hub.state.first { it.blocks[t.blockId]?.status != null } }
+            assertEquals("Allow?", state.blocks[t.blockId]?.status?.message)
+            assertTrue("background-output" !in text(t))
+            t.stream(true)
+            withTimeout(10_000) { t.terminal.first { it != null && it !== first } }
+            waitFor(t, "background-output")
+        } finally {
+            t.close()
+        }
+    }
+
+    /** Opt in only on an empty test install with notification permission. */
+    @Test fun backgroundServicePostsAgentAlert() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("testAlerts") == "true")
+        val graph = context.graph
+        assumeTrue(graph.store.hosts.value.isEmpty())
+        val original = graph.settings.value
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        assertTrue(manager.areNotificationsEnabled())
+        val host = hub.host
+        val t = open()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val intent = android.content.Intent(context, MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        val activity = instrumentation.startActivitySync(intent)
+        try {
+            graph.store.updateSettings { it.copy(keepConnected = true, notifyActivity = true) }
+            graph.store.hosts.update { listOf(host) }
+            val observer = withTimeout(5_000) { graph.hubs.first { it.isNotEmpty() }.first() }
+            withTimeout(10_000) { observer.state.first { it.link == LinkState.Online } }
+            instrumentation.runOnMainSync { activity.finish() }
+            withTimeout(5_000) { while (!ConnectionService.running) delay(50) }
+            t.type("printf '\\033]7501;state=blocked:kind=permission:app=claude:msg=QWxsb3c/\\033\\\\'\n")
+            withTimeout(5_000) {
+                while (manager.activeNotifications.none {
+                    it.tag == "${host.id}/${t.blockId}" && it.notification.channelId == Notifier.WAITING
+                }) delay(50)
+            }
+            // While disconnected the server advances to Done. Bootstrap must
+            // recover that change even if no further events arrive.
+            observer.stop(clean = true)
+            manager.cancel("${host.id}/${t.blockId}", 0)
+            t.type("printf '\\033]7501;state=done:app=claude:msg=RG9uZQ==\\033\\\\'\n")
+            withTimeout(5_000) { hub.state.first { it.blocks[t.blockId]?.status?.state == dev.rexile.core.ActivityState.Done } }
+            observer.start()
+            withTimeout(10_000) {
+                while (manager.activeNotifications.none {
+                    it.tag == "${host.id}/${t.blockId}" && it.notification.channelId == Notifier.DONE
+                }) delay(50)
+            }
+        } finally {
+            instrumentation.runOnMainSync { activity.finish(); ConnectionService.stop(context) }
+            graph.store.hosts.update { emptyList() }
+            graph.store.updateSettings { original }
+            manager.cancel("${host.id}/${t.blockId}", 0)
+            t.close()
+            delay(300)
+        }
+    }
+
     @Test fun reportsProgramStatus() = runBlocking {
         val t = open()
         t.type("printf '\\033]7501;state=blocked:kind=permission:app=claude:msg=QWxsb3c/\\033\\\\'\n")

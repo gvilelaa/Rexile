@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
@@ -37,6 +39,11 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.util.UUID
+
+internal fun reconnectDelay(attempt: Int, fatal: Boolean, background: Boolean): Long {
+    if (fatal) return if (background) 300_000L else 60_000L
+    return minOf(500L shl (attempt - 1).coerceIn(0, 8), if (background) 120_000L else 15_000L)
+}
 
 enum class LinkState { Off, Connecting, Online, Reconnecting, Failed }
 
@@ -108,6 +115,7 @@ class HostHub(
     private val attached = HashSet<String>()
     private val attachLock = Mutex()
     private val refreshing = HashSet<String>()
+    private val blockReads = Semaphore(12)
 
     /** Blocks on screen now, which never count as unread. */
     val visibleBlocks = MutableStateFlow<Set<String>>(emptySet())
@@ -124,9 +132,11 @@ class HostHub(
         }
     }
 
+    @Volatile var background = false
+
     fun start() {
         if (runner?.isActive == true) {
-            wake.trySend(Unit)
+            if (live.value == null) wake.trySend(Unit)
             return
         }
         runner = scope.launch { run() }
@@ -170,7 +180,8 @@ class HostHub(
             } catch (e: Throwable) {
                 e
             }
-            if (System.currentTimeMillis() - started > 20_000) attempt = 0
+            val connectedAt = mutable.value.connectedAt
+            if (connectedAt >= started && System.currentTimeMillis() - connectedAt > 20_000) attempt = 0
             attempt++
             val fatal = error is RexException && error.code == "forbidden"
             mutable.update {
@@ -179,7 +190,7 @@ class HostHub(
                     error = readable(error), route = null, drops = it.drops + 1,
                 )
             }
-            val wait = if (fatal) 60_000L else minOf(500L shl minOf(attempt - 1, 5), 15_000L)
+            val wait = reconnectDelay(attempt, fatal, background)
             withTimeoutOrNull(wait) { wake.receive() }
         }
     }
@@ -257,34 +268,56 @@ class HostHub(
             val present = views.flatMap { it.tabs }.flatMap { it.panes }.map { it.blockId }.toSet()
             s.copy(order = ids, views = views.associateBy { it.id }, blocks = s.blocks.filterKeys { it in present })
         }
-        views.map { v -> async { loadBlocks(conn, v, force = true) } }.awaitAll()
-    }
-
-    private suspend fun loadBlocks(conn: ControlConnection, v: SessionView, force: Boolean) = coroutineScope {
-        v.tabs.flatMap { it.panes }.filter { it.isTerminal && (force || it.blockId !in mutable.value.blocks) }.forEach { p ->
-            launch {
-                fun get(m: String) = conn.send("$TERMINAL.$m", blockArgs(v.id, p.blockId))
-                val process = get("process")
-                val title = get("title")
-                val status = get("program_status")
-                val pr = runCatching { process.await() }.getOrNull()
-                val ti = runCatching { title.await() }.getOrNull()
-                val st = runCatching { status.await() }.getOrNull()
-                editBlock(p.blockId) { b ->
-                    b.copy(
-                        process = (pr?.obj("foreground") ?: pr?.obj("child"))?.let(::parseProcess) ?: b.process,
-                        home = pr?.str("home") ?: b.home,
-                        title = ti?.str("title") ?: b.title,
-                        exited = pr?.obj("last_exit") != null && pr.obj("child") == null,
-                        statuses = st?.arr("records")?.objects()?.map(::parseProgramStatus)?.associateBy { it.id } ?: b.statuses,
-                    )
-                }
+        // During bootstrap the event pump hasn't started. Publish once, avoiding
+        // a copy of the full map and a screen update for every individual pane.
+        val before = mutable.value.blocks
+        val requests = views.flatMap { v ->
+            v.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { pane ->
+                async { readBlock(conn, v.id, pane.blockId, before[pane.blockId] ?: BlockInfo()) }
+            }
+        }
+        val loaded = requests.awaitAll().associate { (id, info) -> id to info }
+        mutable.update { state ->
+            state.copy(blocks = loaded.mapValues { (id, info) ->
+                if (info.unread && state.blocks[id]?.unread == false) info.copy(unread = false) else info
+            })
+        }
+        // A live connection may have missed the transition while the network was down.
+        if (background) for (v in views) for (tab in v.tabs) for (pane in tab.panes) {
+            val id = pane.blockId
+            val old = before[id] ?: continue
+            val current = loaded[id]?.status ?: continue
+            if (current.needsAlertAfter(old.statuses[current.id])) {
+                editBlock(id) { it.copy(unread = true) }
+                signalFlow.emit(HubSignal.Status(v.id, id, current))
             }
         }
     }
 
+    private suspend fun readBlock(conn: ControlConnection, sessionId: String, id: String, old: BlockInfo): Pair<String, BlockInfo> = coroutineScope {
+        val args = blockArgs(sessionId, id)
+        fun get(method: String) = async {
+            blockReads.withPermit { runCatching { conn.call("$TERMINAL.$method", args) }.getOrNull() }
+        }
+        val process = get("process")
+        val title = get("title")
+        val status = get("program_status")
+        val pr = process.await()
+        id to old.copy(
+            process = (pr?.obj("foreground") ?: pr?.obj("child"))?.let(::parseProcess) ?: old.process,
+            home = pr?.str("home") ?: old.home,
+            title = title.await()?.str("title") ?: old.title,
+            exited = pr?.obj("last_exit") != null && pr.obj("child") == null,
+            statuses = status.await()?.arr("records")?.objects()?.map(::parseProgramStatus)?.associateBy { it.id } ?: old.statuses,
+        )
+    }
+
     private fun editBlock(id: String, f: (BlockInfo) -> BlockInfo) =
-        mutable.update { it.copy(blocks = it.blocks + (id to f(it.blocks[id] ?: BlockInfo()))) }
+        mutable.update { state ->
+            val old = state.blocks[id]
+            val next = f(old ?: BlockInfo())
+            if (next == old) state else state.copy(blocks = state.blocks + (id to next))
+        }
 
     fun markRead(blockId: String) {
         if (mutable.value.blocks[blockId]?.unread == true) editBlock(blockId) { it.copy(unread = false) }
@@ -329,9 +362,10 @@ class HostHub(
             "ports_changed" -> editBlock(id) { b -> b.copy(ports = p.arr("ports").objects().mapNotNull { it.int("port") }.distinct()) }
             "program_status_changed" -> {
                 val st = parseProgramStatus(p.obj("record") ?: return).copy(id = p.str("id").orEmpty())
-                val notable = st.state == ActivityState.Done || st.state == ActivityState.Blocked || st.state == ActivityState.Error
+                val notable = st.notable
+                val previous = mutable.value.blocks[id]
                 editBlock(id) { it.copy(statuses = it.statuses + (st.id to st), unread = if (id in visibleBlocks.value) false else notable) }
-                if (notable) signalFlow.emit(HubSignal.Status(sessionId, id, st))
+                if (notable && (previous?.unread != true || previous.statuses[st.id] != st)) signalFlow.emit(HubSignal.Status(sessionId, id, st))
             }
             "program_status_removed" -> {
                 val gone = p.arr("ids").mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
@@ -352,8 +386,11 @@ class HostHub(
     private fun refreshView(conn: ControlConnection, id: String, scope: CoroutineScope) {
         synchronized(refreshing) { if (!refreshing.add(id)) return }
         scope.launch {
-            delay(40)
-            synchronized(refreshing) { refreshing.remove(id) }
+            try {
+                delay(40)
+            } finally {
+                synchronized(refreshing) { refreshing.remove(id) }
+            }
             fetchView(conn, id)
         }
     }
@@ -363,7 +400,23 @@ class HostHub(
         mutable.update { s ->
             if ((s.views[id]?.revision ?: -1) > v.revision) s else s.copy(views = s.views + (id to v), order = if (id in s.order) s.order else s.order + id)
         }
-        loadBlocks(conn, v, force = false)
+        coroutineScope {
+            for (tab in v.tabs) for (pane in tab.panes) {
+                if (!pane.isTerminal || pane.blockId in mutable.value.blocks) continue
+                launch {
+                    val (id, info) = readBlock(conn, v.id, pane.blockId, BlockInfo())
+                    editBlock(id) { current ->
+                        info.copy(
+                            title = current.title ?: info.title,
+                            process = current.process ?: info.process,
+                            statuses = info.statuses + current.statuses,
+                            unread = current.unread, pwd = current.pwd, ports = current.ports,
+                            exited = current.exited || info.exited,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     // ---- Calls ----

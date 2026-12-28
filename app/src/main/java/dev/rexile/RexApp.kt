@@ -7,9 +7,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Build
-import androidx.lifecycle.DefaultLifecycleObserver
-import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.ProcessLifecycleOwner
 import dev.rexile.core.ClientInfo
 import dev.rexile.core.HostHub
 import dev.rexile.core.HubSignal
@@ -47,6 +44,11 @@ import kotlinx.serialization.json.put
 class RexApp : Application() {
     lateinit var graph: Graph
         private set
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        graph.trimIdle()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -116,12 +118,6 @@ class Graph(private val app: Application) {
             // A tailnet that just came up can make waiting hosts reachable.
             tailscale.state.map { it.connected }.distinctUntilChanged().collect { if (it) nudge() }
         }
-        ProcessLifecycleOwner.get().lifecycle.addObserver(
-            object : DefaultLifecycleObserver {
-                override fun onStart(owner: LifecycleOwner) = enterForeground()
-                override fun onStop(owner: LifecycleOwner) = leaveForeground()
-            },
-        )
         app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
@@ -155,8 +151,13 @@ class Graph(private val app: Application) {
         syncForwards()
     }
 
-    private fun enterForeground() {
+    private var visibleActivities = 0
+
+    fun enterForeground() {
+        if (++visibleActivities != 1) return
+        open.values.forEach { if (it.holders > 0) it.stream(true) }
         foreground.value = true
+        hubList.value.forEach { it.background = false }
         stopper?.cancel()
         notifier.clearSeen()
         scope.launch {
@@ -166,9 +167,17 @@ class Graph(private val app: Application) {
         ConnectionService.stop(app)
     }
 
-    private fun leaveForeground() {
+    fun leaveForeground() {
+        if (--visibleActivities != 0) return
         foreground.value = false
-        if (settings.value.keepConnected && hubList.value.any { it.state.value.link == LinkState.Online }) {
+        hubList.value.forEach { it.background = true }
+        hubList.value.forEach { it.visibleBlocks.value = emptySet() }
+        for (session in open.values) {
+            session.setOwning(false)
+            session.stream(false)
+        }
+        trimIdle()
+        if (settings.value.keepConnected && hubList.value.any { it.host.enabled }) {
             if (ConnectionService.start(app)) return
         }
         stopper = scope.launch {
@@ -243,11 +252,20 @@ class Graph(private val app: Application) {
     fun terminal(hub: HostHub, sessionId: String, blockId: String): TerminalSession {
         val key = hub.host.id to blockId
         open[key]?.let { return it }
-        val t = TerminalSession(hub, sessionId, blockId, ::theme, ::applyText, CoroutineScope(scope.coroutineContext + Dispatchers.Default))
+        val t = TerminalSession(hub, sessionId, blockId, ::theme, ::applyText, CoroutineScope(scope.coroutineContext + Dispatchers.Default), initiallyActive = false)
         open[key] = t
         val spare = open.entries.filter { (k, v) -> k != key && v.holders == 0 }.map { it.key }
         spare.take((open.size - 6).coerceAtLeast(0)).forEach { open.remove(it)?.close() }
         return t
+    }
+
+    fun trimIdle() {
+        open.entries.removeAll { (_, session) ->
+            if (session.holders != 0) false else {
+                session.close()
+                true
+            }
+        }
     }
 
     fun closeTerminal(blockId: String) = open.keys.filter { it.second == blockId }.forEach { open.remove(it)?.close() }

@@ -697,7 +697,7 @@ private fun SshPage(c: Controller) {
 private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     val ts by c.graph.tailscale.state.collectAsStateWithLifecycle()
     var status by remember { mutableStateOf(TailStatus()) }
-    LaunchedEffect(ts.connected) { while (ts.connected) { status = c.graph.tailscale.status(); delay(4_000) } }
+    VisibleEffect(ts.connected) { while (ts.connected) { status = c.graph.tailscale.status(); delay(4_000) } }
     Group(footer = "Rexile joins your tailnet on its own, without the Tailscale app and without a VPN. Only Rexile's connections use it. If the Tailscale app already runs on this phone, you don't need this.") {
         ToggleRow("Use Built-in Tailscale", s.tailscaleEnabled) { v -> set { it.copy(tailscaleEnabled = v) } }
     }

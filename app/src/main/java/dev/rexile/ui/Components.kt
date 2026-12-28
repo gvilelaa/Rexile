@@ -87,12 +87,30 @@ import dev.rexile.R
 import dev.rexile.core.KeySpec
 import dev.rexile.core.Program
 
-/** False when someone turned animations off for the whole phone. */
+internal val LocalMotion = androidx.compose.runtime.compositionLocalOf { true }
+
 @Composable
-fun animated(): Boolean {
-    val c = LocalContext.current
-    return remember { android.provider.Settings.Global.getFloat(c.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
+internal fun motionEnabled(): Boolean {
+    val context = LocalContext.current
+    val power = remember(context) { context.getSystemService(android.os.PowerManager::class.java) }
+    var enabled by remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleStartEffect(context) {
+        fun update() {
+            enabled = !power.isPowerSaveMode &&
+                android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        }
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, intent: android.content.Intent) = update()
+        }
+        context.registerReceiver(receiver, android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        update()
+        onStopOrDispose { context.unregisterReceiver(receiver) }
+    }
+    return enabled
 }
+
+@Composable
+fun animated(): Boolean = LocalMotion.current
 
 /** A program's tile. The tiles of a tab's other panes peek out behind it, like cards in a stack. */
 @Composable
@@ -135,7 +153,7 @@ fun ProgramTile(p: Program, size: Dp = 30.dp, stacked: List<Program> = emptyList
 /** Rexile's dinosaur. It bobs where it greets someone, and loses its color when there's no connection. */
 @Composable
 fun Mascot(size: Dp, modifier: Modifier = Modifier, lively: Boolean = false, asleep: Boolean = false) {
-    val bob = if (lively) {
+    val bob = if (lively && animated()) {
         rememberInfiniteTransition(label = "mascot").animateFloat(-1f, 1f, infiniteRepeatable(tween(1_900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bob")
     } else null
     Image(
@@ -153,14 +171,14 @@ fun Mascot(size: Dp, modifier: Modifier = Modifier, lively: Boolean = false, asl
 /** Three dots that breathe while a program works. */
 @Composable
 fun WorkingDots(color: Color = rx.tertiary) {
-    val t = rememberInfiniteTransition(label = "working")
+    val t = if (animated()) rememberInfiniteTransition(label = "working") else null
     Row(Modifier.semantics { contentDescription = "Working" }, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
         repeat(3) { i ->
-            val a = t.animateFloat(
+            val a = t?.animateFloat(
                 0.3f, 1f,
                 infiniteRepeatable(tween(560, delayMillis = i * 150, easing = LinearEasing), RepeatMode.Reverse), label = "dot$i",
             )
-            Box(Modifier.size(5.dp).graphicsLayer { alpha = a.value }.clip(CircleShape).background(color))
+            Box(Modifier.size(5.dp).graphicsLayer { alpha = a?.value ?: 1f }.clip(CircleShape).background(color))
         }
     }
 }

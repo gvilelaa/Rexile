@@ -495,7 +495,7 @@ private fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: Session
     }
     val lean by animateDpAsState(with(LocalDensity.current) { (pull * 0.45f).toDp() }, if (pull > 0) spring(1f, Spring.StiffnessHigh) else spring(0.8f, Spring.StiffnessMediumLow), label = "pull")
     HorizontalPager(
-        pager, Modifier.fillMaxSize().nestedScroll(back).graphicsLayer { translationX = lean.toPx() }, beyondViewportPageCount = 1, pageSpacing = 12.dp, key = { ids.getOrNull(it) ?: it },
+        pager, Modifier.fillMaxSize().nestedScroll(back).graphicsLayer { translationX = lean.toPx() }, beyondViewportPageCount = 0, pageSpacing = 12.dp, key = { ids.getOrNull(it) ?: it },
         flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.32f),
     ) { page ->
         val p = panes.getOrNull(page) ?: return@HorizontalPager
@@ -517,7 +517,6 @@ fun PaneView(
     val native by session.terminal.collectAsStateWithLifecycle()
     val error by session.error.collectAsStateWithLifecycle()
     val st by hub.state.collectAsStateWithLifecycle()
-    val foreground by c.graph.foreground.collectAsStateWithLifecycle()
     val fonts = remember(settings.font) { Fonts.load(context, c.graph.store.fontDir, settings.font) }
     var fit by remember(blockId) { mutableStateOf(settings.resizeOnOpen) }
     val owner = st.findBlock(blockId)?.third?.owner
@@ -526,7 +525,7 @@ fun PaneView(
     val covered = LocalCovered.current
     // Only the server knows that echo is off, so it's asked for as long as the keyboard could be learning.
     val typing = focused && settings.autocorrect && WindowInsets.isImeVisible
-    LaunchedEffect(session, typing, stream) {
+    VisibleEffect(session, typing, stream) {
         while (typing && stream == StreamState.Live) {
             // Echo off with whole lines read is a password prompt. Full-screen programs turn both off.
             runCatching { hub.terminal(sessionId, blockId, "input_mode") }.onSuccess { view.hidden = !(it.bool("echo") ?: true) && it.bool("canonical") == true }
@@ -539,18 +538,21 @@ fun PaneView(
 
     DisposableEffect(session) {
         session.holders++
-        onDispose { session.holders-- }
+        session.stream(c.graph.foreground.value)
+        onDispose {
+            if (--session.holders == 0) session.stream(false, if (c.graph.foreground.value) 5_000 else 0)
+        }
     }
-    DisposableEffect(blockId, holding) {
+    androidx.lifecycle.compose.LifecycleStartEffect(hub, blockId, holding) {
         if (holding) hub.visibleBlocks.value += blockId
-        onDispose { hub.visibleBlocks.value -= blockId }
+        onStopOrDispose { if (holding) hub.visibleBlocks.value -= blockId }
     }
     // Hold the size while it's on screen. The desktop gets its layout back a little after leaving, so that a
     // look at the next pane doesn't reflow this one twice, and at once when the app goes away.
-    DisposableEffect(blockId, fit, foreground, holding) {
-        val mine = fit && foreground && holding
-        if (mine) session.setOwning(true) else session.setOwning(false, if (foreground) 12_000 else 0)
-        onDispose { if (mine) session.setOwning(false, 5_000) }
+    androidx.lifecycle.compose.LifecycleStartEffect(session, fit, holding) {
+        val mine = fit && holding
+        if (mine) session.setOwning(true) else session.setOwning(false, 12_000)
+        onStopOrDispose { if (mine) session.setOwning(false, 5_000) }
     }
     LaunchedEffect(focused, view) { if (focused) { calls.onView(blockId, view); view.requestFocus() } }
     LaunchedEffect(session) { session.bell.collect { view.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT) } }

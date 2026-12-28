@@ -10,7 +10,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -87,11 +87,16 @@ private fun DrawScope.plainField(dark: Boolean) {
 @Composable
 fun Aurora(dark: Boolean, modifier: Modifier = Modifier, moving: Boolean = true) {
     var time by remember { mutableFloatStateOf(0f) }
-    if (moving) LaunchedEffect(Unit) {
-        val start = withFrameNanos { it }
-        while (true) withFrameNanos { time = (it - start) / 1e9f }
-    }
     if (Build.VERSION.SDK_INT >= 33) {
+        if (moving && animated()) VisibleEffect(Unit) {
+            val base = time
+            val start = withFrameNanos { it }
+            // Slow background drift doesn't need the panel's full refresh rate.
+            while (true) {
+                delay(48)
+                withFrameNanos { time = base + (it - start) / 1e9f }
+            }
+        }
         val field = remember(dark) { Field(dark) }
         Canvas(modifier) { drawRect(field.brush(size.width, size.height, time + 2f)) }
     } else {

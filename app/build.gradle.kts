@@ -94,7 +94,6 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
     implementation(libs.lifecycle.runtime.compose)
-    implementation(libs.lifecycle.process)
     implementation(libs.core.ktx)
     implementation(libs.browser)
     implementation(libs.camera.camera2)

@@ -25,12 +25,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Tells you when an agent needs you, while the app is away. */
 class Notifier(private val app: Context) {
     private val manager = app.getSystemService(NotificationManager::class.java)
-    private val shown = HashSet<Int>()
+    private val shown = HashSet<String>()
 
     init {
         manager.createNotificationChannels(
@@ -61,10 +66,10 @@ class Notifier(private val app: Context) {
 
     private fun post(hub: HostHub, sessionId: String, blockId: String, channel: String, title: String, text: String, sub: String) {
         if (!allowed()) return
-        val id = blockId.hashCode()
+        val id = "${hub.host.id}/$blockId"
         shown += id
         manager.notify(
-            id,
+            id, 0,
             NotificationCompat.Builder(app, channel)
                 .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(title)
@@ -81,7 +86,7 @@ class Notifier(private val app: Context) {
     }
 
     fun clearSeen() {
-        shown.forEach(manager::cancel)
+        shown.forEach { manager.cancel(it, 0) }
         shown.clear()
     }
 
@@ -107,37 +112,66 @@ class ConnectionService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == STOP) {
+        if (intent?.action == STOP || graph.foreground.value || !graph.settings.value.keepConnected) {
             stopSelf()
             return START_NOT_STICKY
         }
+        if (running) return START_NOT_STICKY
         running = true
+        var last = summary(graph.hubs.value)
         runCatching {
-            ServiceCompat.startForeground(this, 1, build(), if (android.os.Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
+            ServiceCompat.startForeground(this, 1, build(last), if (android.os.Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
         }.onFailure {
             stopSelf()
             return START_NOT_STICKY
         }
-        scope.launch {
-            while (true) {
-                delay(30_000)
-                getSystemService(NotificationManager::class.java).notify(1, build())
+        scope.launch(Dispatchers.Default) {
+            graph.hubs.collectLatest { hubs ->
+                if (hubs.none { it.host.enabled }) {
+                    stopSelf()
+                    return@collectLatest
+                }
+                // Coalesce bursts, and never wake the service for an unchanged summary.
+                combine(hubs.map { it.state }) { Unit }.conflate()
+                    .map { summary(hubs) }.distinctUntilChanged().collect { next ->
+                        if (next != last) {
+                            last = next
+                            getSystemService(NotificationManager::class.java).notify(1, build(next))
+                            delay(2_000)
+                        }
+                    }
             }
         }
         return START_NOT_STICKY
     }
 
-    private fun build(): Notification {
-        val on = graph.hubs.value.filter { it.state.value.link == LinkState.Online }
-        val waiting = on.sumOf { h -> h.state.value.blocks.values.count { it.status?.state == ActivityState.Blocked } }
-        val working = on.sumOf { h -> h.state.value.blocks.values.count { it.status?.state == ActivityState.Working } }
+    private data class Summary(val title: String, val text: String)
+
+    private fun summary(hubs: List<HostHub>): Summary {
+        val names = mutableListOf<String>()
+        var waiting = 0
+        var working = 0
+        for (hub in hubs) {
+            val state = hub.state.value
+            if (state.link != LinkState.Online) continue
+            names += hub.host.name
+            for (block in state.blocks.values) when (block.status?.state) {
+                ActivityState.Blocked -> waiting++
+                ActivityState.Working -> working++
+                else -> Unit
+            }
+        }
         val text = listOfNotNull(
             "$waiting waiting".takeIf { waiting > 0 }, "$working working".takeIf { working > 0 },
         ).joinToString(" · ").ifEmpty { "Watching for activity" }
+        return Summary(if (names.isEmpty()) "Reconnecting" else "Connected to ${names.joinToString()}", text)
+    }
+
+    private fun build(summary: Summary): Notification {
         return NotificationCompat.Builder(this, Notifier.CONNECTION)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(if (on.isEmpty()) "Reconnecting" else "Connected to ${on.joinToString { it.host.name }}")
-            .setContentText(text)
+            .setContentTitle(summary.title)
+            .setContentText(summary.text)
             .setOngoing(true)
             .setSilent(true)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))

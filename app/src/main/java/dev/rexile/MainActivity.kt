@@ -116,6 +116,16 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) handle(intent)
     }
 
+    override fun onStart() {
+        super.onStart()
+        graph.enterForeground()
+    }
+
+    override fun onStop() {
+        graph.leaveForeground()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handle(intent)
@@ -305,10 +315,10 @@ private fun NetworkOverlay(g: Graph, modifier: Modifier) {
 @Composable
 private fun ShakeToUndo(c: Controller) {
     val armed = c.undoable
-    DisposableEffect(armed) {
+    androidx.lifecycle.compose.LifecycleStartEffect(armed) {
         val sm = c.context.getSystemService(SensorManager::class.java)
         val sensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        if (armed == null || sensor == null) return@DisposableEffect onDispose {}
+        if (armed == null || sensor == null) return@LifecycleStartEffect onStopOrDispose {}
         var hits = 0
         var last = 0L
         val listener = object : SensorEventListener {
@@ -327,7 +337,7 @@ private fun ShakeToUndo(c: Controller) {
             override fun onAccuracyChanged(s: Sensor?, a: Int) {}
         }
         sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
-        onDispose { sm.unregisterListener(listener) }
+        onStopOrDispose { sm.unregisterListener(listener) }
     }
     LaunchedEffect(armed) {
         if (armed != null) {

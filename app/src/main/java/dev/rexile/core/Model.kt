@@ -117,6 +117,12 @@ data class ProgramStatus(
     val updatedAt: Long,
 )
 
+internal val ProgramStatus.notable: Boolean
+    get() = state == ActivityState.Done || state == ActivityState.Blocked || state == ActivityState.Error
+
+internal fun ProgramStatus.needsAlertAfter(previous: ProgramStatus?): Boolean =
+    notable && this != previous && (previous == null || updatedAt >= previous.updatedAt)
+
 fun parseProgramStatus(o: JsonObject): ProgramStatus = ProgramStatus(
     id = o.str("id").orEmpty(),
     state = when (o.str("state")) {
@@ -160,9 +166,14 @@ data class BlockInfo(
     val unread: Boolean = false,
 ) {
     /** The status that matters most, so that a blocked agent is never hidden by a working one. */
-    val status: ProgramStatus?
-        get() = statuses.values.filter { it.state != ActivityState.Idle }
-            .maxWithOrNull(compareBy({ rank(it.state) }, { it.updatedAt }))
+    val status: ProgramStatus? = statuses.values.fold<ProgramStatus, ProgramStatus?>(null) { best, next ->
+        when {
+            next.state == ActivityState.Idle -> best
+            best == null || rank(next.state) > rank(best.state) -> next
+            next.state == best.state && next.updatedAt > best.updatedAt -> next
+            else -> best
+        }
+    }
 
     val cwd: String? get() = (process?.cwd ?: pwd)?.let { shortenHome(it, home) }
 
@@ -175,8 +186,10 @@ data class BlockInfo(
     }
 }
 
+private val homePrefix = Regex("^(/home/|/Users/)[^/]+")
+
 fun shortenHome(path: String, home: String?): String = when {
-    home.isNullOrEmpty() -> path.replace(Regex("^(/home/|/Users/)[^/]+"), "~")
+    home.isNullOrEmpty() -> path.replace(homePrefix, "~")
     path == home -> "~"
     path.startsWith("$home/") -> "~" + path.removePrefix(home)
     else -> path

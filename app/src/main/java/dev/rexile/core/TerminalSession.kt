@@ -7,16 +7,17 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
@@ -40,6 +41,7 @@ class TerminalSession(
     private val theme: () -> TermTheme,
     private val configure: (NativeTerminal) -> Unit,
     parent: CoroutineScope,
+    initiallyActive: Boolean = true,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + Job(parent.coroutineContext[Job]))
     val terminal = MutableStateFlow<NativeTerminal?>(null)
@@ -60,8 +62,30 @@ class TerminalSession(
     private var release: Job? = null
     @Volatile private var closed = false
 
+    private val streaming = MutableStateFlow(initiallyActive)
+    private var idle: Job? = null
+
+    // Main thread. Keep the last frame while idle. A new ticket restores history on return.
+    fun stream(active: Boolean, graceMs: Long = 0) {
+        idle?.cancel()
+        idle = null
+        if (!active && graceMs > 0 && streaming.value) {
+            idle = scope.launch(Dispatchers.Main.immediate) {
+                delay(graceMs)
+                streaming.value = false
+            }
+        } else streaming.value = active
+    }
+
     init {
-        scope.launch(Dispatchers.IO) { run() }
+        scope.launch(Dispatchers.IO) {
+            streaming.collectLatest { active ->
+                if (active && state.value != StreamState.Ended) {
+                    streamState.value = if (terminal.value == null) StreamState.Loading else StreamState.Reconnecting
+                    run()
+                }
+            }
+        }
     }
 
     private class Stream(val term: NativeTerminal, val pump: Thread)
@@ -97,7 +121,11 @@ class TerminalSession(
                     streamState.value = StreamState.Failed
                 }
             } finally {
-                stream?.term?.closeInput()
+                stream?.let {
+                    it.term.closeInput()
+                    // Never let a previous snapshot publish over the next one.
+                    it.pump.join()
+                }
             }
             if (streamState.value == StreamState.Live) streamState.value = StreamState.Reconnecting
             delay(minOf(300L shl minOf(failures, 5), 8_000L))
@@ -113,7 +141,11 @@ class TerminalSession(
         val pump = thread(name = "term-pump", isDaemon = true) {
             while (true) {
                 val ev = t.pump()
-                if (ev < 0) break
+                if (ev < 0) {
+                    // A failed snapshot can leave the producer waiting for buffer space.
+                    t.closeInput()
+                    break
+                }
                 if (ev and NativeTerminal.EV_READY != 0) {
                     val old = terminal.value
                     terminal.value = t
@@ -138,11 +170,12 @@ class TerminalSession(
         while (true) {
             try {
                 for (chunk in channel.incoming) {
+                    currentCoroutineContext().ensureActive()
                     term.feed(chunk)
                     received += chunk.size
                 }
-            } catch (e: CancellationException) {
-                withContext(NonCancellable) { channel.finish() }
+            } catch (e: Throwable) {
+                channel.finish()
                 throw e
             }
             val code = channel.closed.await()
@@ -294,11 +327,12 @@ class TerminalSession(
 
     /** Text from an input method, sent as typing, so the order with other keys holds. */
     fun type(text: String) {
-        for (part in text.split('\n').let { parts -> parts.flatMapIndexed { i, s -> if (i == 0) listOf(s) else listOf("\n", s) } }) {
-            when {
-                part == "\n" -> key(KeyInput("enter"))
-                part.isNotEmpty() -> key(KeyInput.text(part))
-            }
+        var start = 0
+        while (start < text.length) {
+            val end = text.indexOf('\n', start).let { if (it < 0) text.length else it }
+            if (end > start) key(KeyInput.text(text.substring(start, end)))
+            if (end < text.length) key(KeyInput("enter"))
+            start = end + 1
         }
     }
 
