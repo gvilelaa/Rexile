@@ -52,6 +52,9 @@ class SshQuestion(val host: String, val text: String, val fields: List<Pair<Stri
     val answer = CompletableDeferred<List<String>?>()
 }
 
+/** The server or the person said no. Trying again would only ask, or be refused, again. */
+class SignInRefused(message: String, cause: Throwable) : IOException(message, cause)
+
 class SshPrompts {
     val message = MutableStateFlow<SshMessage?>(null)
     val questions = MutableStateFlow<List<SshQuestion>>(emptyList())
@@ -184,6 +187,9 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
                 s.setConfig("StrictHostKeyChecking", "yes")
                 s.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive")
                 s.setConfig("enable_server_sig_algs", "yes")
+                // Rex never compresses terminal output, which shrinks to a fraction. On the way out only typing goes by.
+                s.setConfig("compression.s2c", "zlib@openssh.com,zlib,none")
+                s.setConfig("compression.c2s", "none")
                 val answers = Answers(hop.host, store.secret("ssh-password:${host.id}"), s)
                 s.userInfo = answers
                 s.serverAliveInterval = 30_000
@@ -193,13 +199,17 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
                 } finally {
                     prompts.dismiss(answers.said)
                 }
-                // Keepalives go by this same clock, so the longer wait for a person ends with the login.
+                // The hub notices a dead server by itself, so once signed in this keepalive is only a rare second opinion.
+                // It goes by the same clock as the longer wait for a person, which ends with the login.
+                s.serverAliveInterval = 300_000
                 s.timeout = s.serverAliveInterval
                 sessions += s
             }
         } catch (e: JSchException) {
             close()
-            throw IOException(explain(e), e)
+            val m = e.message.orEmpty()
+            val refused = "Auth fail" in m || "Auth cancel" in m || "HostKey" in m || "changed" in m && "host key" in m.lowercase()
+            throw if (refused) SignInRefused(explain(e), e) else IOException(explain(e), e)
         } catch (e: Exception) {
             close()
             throw e
@@ -270,14 +280,19 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         val path = findSocket()
         val ch = main.openChannel("direct-streamlocal@openssh.com") as ChannelDirectStreamLocal
         ch.setSocketPath(path)
-        val input = ch.inputStream
+        val pipe = Pipe()
+        ch.setOutputStream(pipe.output)
+        val input = pipe.input
         val output = ch.outputStream
         try {
             ch.connect(timeoutMs)
         } catch (e: JSchException) {
             throw IOException("Signed in, but couldn't open the Rex socket at $path. Check that the server runs there.", e)
         }
-        return StreamSocketFactory.Streams(input, output, ch::disconnect)
+        return StreamSocketFactory.Streams(input, output) {
+            pipe.input.close()
+            ch.disconnect()
+        }
     }
 
     fun close() {
