@@ -217,6 +217,9 @@ data class BlockInfo(
         }
     } ?: report?.takeIf { statuses.isEmpty() }?.let { ProgramStatus("", it.state, null, null, null, null, it.progress, 0) }
 
+    /** What the program itself says. Its helpers, such as an agent's subagents, report under IDs of their own and never alert. */
+    val main: ProgramStatus? get() = statuses[""] ?: status
+
     /** What runs here. Finding it takes some matching, and most changes elsewhere leave this block as it was. */
     val program: Program by lazy(LazyThreadSafetyMode.PUBLICATION) { Programs.match(this) }
 

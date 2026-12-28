@@ -105,7 +105,7 @@ class Notifier(private val app: Context) {
         // A dropped connection says nothing about its terminals.
         if (hub.state.value.link != LinkState.Online) return
         waiting.keys.filter { it.startsWith(prefix) }.forEach { id ->
-            val now = blocks[id.removePrefix(prefix)]?.status?.state
+            val now = blocks[id.removePrefix(prefix)]?.main?.state
             if (now == waiting[id]) return@forEach
             manager.cancel(id, 0)
             waiting -= id

@@ -67,6 +67,13 @@ class PerformanceTest {
         assertEquals(false, done.needsAlertAfter(working.copy(updatedAt = 3)))
     }
 
+    @Test fun subagentsDontSpeakForTheirAgent() {
+        val agent = ProgramStatus("", ActivityState.Working, null, null, null, null, null, 1)
+        val sub = agent.copy(id = "sub", state = ActivityState.Done, updatedAt = 2)
+        assertEquals(agent, BlockInfo(statuses = listOf(agent, sub).associateBy { it.id }).main)
+        assertEquals(sub, BlockInfo(statuses = mapOf("sub" to sub)).main)
+    }
+
     @Test fun statusRecomputedOnCopyAndTiesUseLatestUpdate() {
         val one = ProgramStatus("a", ActivityState.Blocked, null, null, null, null, null, 1)
         val two = one.copy(id = "b", updatedAt = 2)

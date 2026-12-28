@@ -560,7 +560,7 @@ class HostHub(
             editBlock(id, soon = !quiet) { it.with(id, got) }
             // The connection may have missed the change while the network was down.
             val old = before[id] ?: return@launch
-            val current = mutable.value.blocks[id]?.status ?: return@launch
+            val current = mutable.value.blocks[id]?.main ?: return@launch
             if (quiet && current.needsAlertAfter(old.statuses[current.id])) {
                 editBlock(id) { it.copy(unread = true) }
                 signalFlow.emit(HubSignal.Status(sid, id, current))
@@ -712,8 +712,10 @@ class HostHub(
                 touch(id, "status")
                 synchronized(touched) { touched -= "$id/gone:${st.id}" }
                 val previous = mutable.value.blocks[id]
-                editBlock(id) { it.copy(statuses = it.statuses + (st.id to st), unread = if (id in visibleBlocks.value) false else notable) }
-                if (notable && (previous?.unread != true || previous.statuses[st.id] != st)) signalFlow.emit(HubSignal.Status(sessionId, id, st))
+                // A subagent that finishes is no news while the agent itself goes on.
+                val own = st.id.isEmpty() || previous?.statuses?.containsKey("") != true
+                editBlock(id) { it.copy(statuses = it.statuses + (st.id to st), unread = if (id in visibleBlocks.value) false else if (own) notable else it.unread) }
+                if (own && notable && (previous?.unread != true || previous.statuses[st.id] != st)) signalFlow.emit(HubSignal.Status(sessionId, id, st))
             }
             "program_status_removed" -> {
                 touch(id, "status")
