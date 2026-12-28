@@ -1,5 +1,13 @@
 package dev.rexile.ui
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.TransformOrigin
+import dev.rexile.data.EdgeColor
+import dev.rexile.data.EdgeMotion
+import dev.rexile.data.PaneMotion
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -131,12 +139,67 @@ private fun Dividers(hub: HostHub, sessionId: String, layout: LayoutNode, live: 
 
 // ---- Tablets ----
 
+/** The mark around the pane that has the keyboard, in a color from the theme. */
+@Composable
+private fun edgeColor(s: dev.rexile.data.Settings): Color {
+    val t = LocalTermTheme.current
+    val c = when (s.activeEdgeColor) {
+        EdgeColor.Accent -> rx.accent
+        EdgeColor.Text -> rx.content
+        else -> Color(t.ansi[listOf(EdgeColor.Red, EdgeColor.Green, EdgeColor.Yellow, EdgeColor.Blue, EdgeColor.Magenta, EdgeColor.Cyan).indexOf(s.activeEdgeColor) + 1])
+    }
+    return if (s.activeEdge) c.copy(alpha = s.activeEdgeOpacity) else rx.strokeSubtle
+}
+
+private fun motion(m: PaneMotion): FiniteAnimationSpec<Float> = when (m) {
+    PaneMotion.Snappy -> spring(0.95f, Spring.StiffnessMedium)
+    PaneMotion.Natural -> spring(0.82f, Spring.StiffnessMediumLow)
+    PaneMotion.Off -> snap()
+}
+
+/**
+ * Moves a pane from where it was to where it now is. It takes its new size at once and only its picture moves, so
+ * the terminal in it reflows once.
+ */
+@Composable
+private fun Modifier.gliding(r: Rect4, w: Dp, h: Dp, held: Boolean, how: PaneMotion): Modifier {
+    val from = remember { arrayOf(r.copy(x = r.x + r.w * 0.04f, y = r.y + r.h * 0.04f, w = r.w * 0.92f, h = r.h * 0.92f), r) }
+    val at = remember { Animatable(0f) }
+    val allowed = animated()
+    LaunchedEffect(r, held) {
+        if (r != from[1]) {
+            // From wherever the last move had got to.
+            val k = at.value
+            val (a, b) = from
+            fun mid(x: Float, y: Float) = x + (y - x) * k
+            from[0] = if (held) r else Rect4(mid(a.x, b.x), mid(a.y, b.y), mid(a.w, b.w), mid(a.h, b.h))
+            from[1] = r
+            at.snapTo(if (held) 1f else 0f)
+        }
+        if (how == PaneMotion.Off || !allowed) at.snapTo(1f) else at.animateTo(1f, motion(how))
+    }
+    return graphicsLayer {
+        // The first frame after a change comes before the effect above has seen it.
+        val k = if (r != from[1]) (if (held) 1f else 0f) else at.value
+        val a = if (r != from[1]) from[1] else from[0]
+        if (k == 1f) return@graphicsLayer
+        transformOrigin = TransformOrigin(0f, 0f)
+        translationX = (a.x - r.x) * w.toPx() * (1 - k)
+        translationY = (a.y - r.y) * h.toPx() * (1 - k)
+        scaleX = 1 + (a.w / r.w - 1) * (1 - k)
+        scaleY = 1 + (a.h / r.h - 1) * (1 - k)
+    }
+}
+
 /** Tablets and unfolded phones draw the tab as the desktop does: splits, with floating panes on top. */
 @Composable
 fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: String, hooks: PaneHooks) {
     val live = rememberLiveSplits(tab)
     val st by hub.state.collectAsStateWithLifecycle()
     val moved = remember(tab.id) { mutableStateMapOf<String, Rect4>() }
+    val settings by c.graph.settings.collectAsStateWithLifecycle()
+    val edge = edgeColor(settings)
+    val sliding = settings.activeEdge && settings.activeEdgeMotion == EdgeMotion.Move
     LaunchedEffect(tab.panes) {
         kotlinx.coroutines.delay(400)
         moved.clear()
@@ -154,9 +217,10 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
                 val program = Programs.find(info)
                 val rect by rememberUpdatedState(r)
                 val back = Color(LocalTermTheme.current.background)
+                val line by animateColorAsState(if (on && !sliding) edge else rx.strokeSubtle, if (settings.activeEdgeMotion == EdgeMotion.Fade) tween(180) else snap(), label = "edge")
                 Column(
-                    Modifier.offset(w * r.x, h * r.y).size(w * r.w, h * r.h).padding(3.dp).then(if (p.floating) Modifier.shadow(18.dp, shape) else Modifier).clip(shape).background(back)
-                        .border(if (on) 1.5.dp else 1.dp, if (on) rx.accent.copy(alpha = 0.8f) else rx.strokeSubtle, shape).padding(1.5.dp),
+                    Modifier.offset(w * r.x, h * r.y).size(w * r.w, h * r.h).gliding(r, w, h, held = live.ratios.isNotEmpty() || p.layerId in moved, settings.paneMotion).padding(3.dp).then(if (p.floating) Modifier.shadow(18.dp, shape) else Modifier).clip(shape).background(back)
+                        .border(if (on && settings.activeEdge) 1.5.dp else 1.dp, line, shape).padding(1.5.dp),
                 ) {
                     Row(
                         Modifier.fillMaxWidth().height(30.dp).then(
@@ -191,6 +255,15 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
                     },
                 )
             }
+        }
+        if (sliding) tab.panes.firstOrNull { it.blockId == focused && !it.minimized }?.let { p ->
+            val r = moved[p.layerId] ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
+            val spec = spring<Float>(0.9f, Spring.StiffnessMedium)
+            val x by animateFloatAsState(r.x, spec, label = "edge x")
+            val y by animateFloatAsState(r.y, spec, label = "edge y")
+            val wide by animateFloatAsState(r.w, spec, label = "edge w")
+            val tall by animateFloatAsState(r.h, spec, label = "edge h")
+            Box(Modifier.offset(w * x, h * y).size(w * wide, h * tall).padding(3.dp).border(1.5.dp, edge, RoundedCornerShape(if (p.floating) 16.dp else 11.dp)))
         }
         tab.layout?.let { if (tab.panes.none { p -> p.floating && !p.minimized }) Dividers(hub, s.id, it, live, w, h, grip = false) }
     }

@@ -75,6 +75,9 @@ import dev.rexile.data.CloseLastTab
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.CursorPref
 import dev.rexile.data.CursorTrail
+import dev.rexile.data.EdgeColor
+import dev.rexile.data.EdgeMotion
+import dev.rexile.data.PaneMotion
 import dev.rexile.data.PinchPref
 import dev.rexile.data.Settings
 import dev.rexile.data.ShortcutGroup
@@ -91,6 +94,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.roundToInt
 
 private class Found(val title: String, val page: String, val words: String = "")
 
@@ -98,7 +102,7 @@ private val index = listOf(
     Found("Label", "general", "device name client"), Found("Remote Control", "general", "automation cli rex do"), Found("App Icon", "general"),
     Found("Alert setup", "alerts", "onboarding notifications background"),
     Found("Keep Connected", "general", "background service notifications"), Found("Activity Notifications", "general", "alerts agents"),
-    Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
+    Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Active Pane Edges", "interface", "border highlight color focus tablet"), Found("Autobalance Splits", "interface", "panes even"), Found("Animation Style", "interface", "motion panes"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
     Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
     Found("Improve Text Contrast", "terminal"), Found("Force Theme Palette for Text", "terminal"), Found("Bold Text Uses Bright Colors", "terminal"), Found("Cursor Style", "terminal", "block bar underline"),
     Found("Blink Speed", "terminal", "cursor"), Found("Cursor Trail", "terminal", "shader effect"), Found("Smooth Scrolling", "terminal"), Found("Pinch", "terminal", "zoom gesture two fingers"), Found("Fit Terminals to This Screen", "terminal", "resize size"),
@@ -230,6 +234,21 @@ private fun Interface(s: Settings, set: ((Settings) -> Settings) -> Unit) {
         ToggleRow("Match Program Backgrounds", s.matchProgramBackground, "Color the whole screen like a full-screen program") { v -> set { it.copy(matchProgramBackground = v) } }
         RowDivider()
         ToggleRow("Opening Animation", s.opening, "When the app starts from scratch") { v -> set { it.copy(opening = v) } }
+    }
+    Group("Panes on wide screens", "Tablets and unfolded phones show a tab's panes side by side.") {
+        ToggleRow("Highlight Active Pane Edges", s.activeEdge) { v -> set { it.copy(activeEdge = v) } }
+        if (s.activeEdge) {
+            RowDivider()
+            MenuRow("Highlight Color", EdgeColor.entries.map { it to it.name }, s.activeEdgeColor) { v -> set { it.copy(activeEdgeColor = v) } }
+            RowDivider()
+            SliderRow("Highlight Opacity", s.activeEdgeOpacity, 0.1f..1f, 8, { "${(it * 100).roundToInt()}%" }) { v -> set { it.copy(activeEdgeOpacity = v) } }
+            RowDivider()
+            SegmentRow("Animate Highlight", EdgeMotion.entries.map { it to it.name }, s.activeEdgeMotion) { v -> set { it.copy(activeEdgeMotion = v) } }
+        }
+        RowDivider()
+        ToggleRow("Autobalance Splits", s.autobalance, "Give panes equal shares when one opens or closes") { v -> set { it.copy(autobalance = v) } }
+        RowDivider()
+        SegmentRow("Animation Style", PaneMotion.entries.map { it to it.name }, s.paneMotion) { v -> set { it.copy(paneMotion = v) } }
     }
     Group("Closing the last tab") {
         ChoiceRows(listOf(CloseLastTab.CloseSession to "Closes the session", CloseLastTab.KeepSession to "Keeps the session open, with no tabs"), s.closeLastTab) { v -> set { it.copy(closeLastTab = v) } }

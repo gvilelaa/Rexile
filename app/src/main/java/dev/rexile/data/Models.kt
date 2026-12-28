@@ -55,6 +55,17 @@ enum class CursorTrail(val title: String) {
     Rainbow("Rainbow"), Gradient("Gradient"), Frozen("Frozen"),
 }
 
+/** What marks the pane that has the keyboard, where several are on screen. */
+@Serializable
+enum class EdgeColor { Accent, Red, Blue, Green, Yellow, Cyan, Magenta, Text }
+
+/** How that mark goes from one pane to the next. */
+@Serializable
+enum class EdgeMotion { Fade, Move, Off }
+
+/** How panes move, open and close. */
+@Serializable
+enum class PaneMotion { Snappy, Natural, Off }
 
 /** What two fingers do on a terminal. */
 @Serializable
@@ -86,6 +97,12 @@ data class Settings(
     val closeLastTab: CloseLastTab = CloseLastTab.CloseSession,
     val matchProgramBackground: Boolean = true,
     val opening: Boolean = true,
+    val activeEdge: Boolean = true,
+    val activeEdgeColor: EdgeColor = EdgeColor.Accent,
+    val activeEdgeOpacity: Float = 0.8f,
+    val activeEdgeMotion: EdgeMotion = EdgeMotion.Fade,
+    val autobalance: Boolean = false,
+    val paneMotion: PaneMotion = PaneMotion.Natural,
     // Themes
     val importedRexTheme: Boolean = false,
     val lightTheme: String = "Rexile Light",

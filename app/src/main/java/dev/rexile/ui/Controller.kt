@@ -254,6 +254,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         val b = p.hub.split(p.session.id, p.pane.blockId, side.horizontal, before = side.before, cwd = p.hub.state.value.blocks[p.pane.blockId]?.process?.cwd)
         await(p.hub, b)
         open(p.hub, p.session.id, b)
+        evenOut(p.hub, b)
     }
 
     /** Splits along the pane's longer side on the desktop, where there's more room. */
@@ -269,6 +270,13 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     }
 
     fun toggleZoom(p: Place) = attempt { p.hub.zoom(p.session.id, p.pane.blockId, p.tab.zoomedBlock != p.pane.blockId) }
+
+    /** With Autobalance Splits on, gives the tiled panes of a pane's tab equal shares. */
+    private fun evenOut(hub: HostHub, blockId: String?) {
+        if (!graph.settings.value.autobalance || blockId == null) return
+        val (s, tab, _) = hub.state.value.findBlock(blockId) ?: return
+        tab.layout?.let { l -> Layouts.balance(l).forEach { hub.resizePane(s.id, it) } }
+    }
 
     fun balance(p: Place) {
         p.tab.layout?.let { l -> Layouts.balance(l).forEach { p.hub.resizePane(p.session.id, it) } }
@@ -365,7 +373,11 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         val (s, tab, _) = st.findBlock(blockId) ?: return@attempt
         val next = neighbour(s, tab, blockId)
         when {
-            tab.panes.size > 1 -> hub.closePane(sessionId, blockId)
+            tab.panes.size > 1 -> {
+                hub.closePane(sessionId, blockId)
+                withTimeoutOrNull(1_000) { hub.state.first { it.findBlock(blockId) == null } }
+                evenOut(hub, next)
+            }
             s.tabs.size > 1 || graph.settings.value.closeLastTab == CloseLastTab.KeepSession -> hub.closeTab(sessionId, tab.id)
             else -> hub.closeSession(sessionId)
         }
