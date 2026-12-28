@@ -96,7 +96,7 @@ fun HostIcon.vector(): ImageVector = when (this) {
     HostIcon.Terminal -> Glyphs.Terminal
 }
 
-private val generatedLabel = Regex("Window [0-9a-f]{8}")
+internal val generatedLabel = Regex("Window [0-9a-f]{8}")
 
 private enum class Show(val label: String) { All("All"), Waiting("Waiting on you"), Working("Working"), Done("Done") }
 

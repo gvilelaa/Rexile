@@ -1,5 +1,6 @@
 package dev.rexile.data
 
+import dev.rexile.core.ActivityState
 import dev.rexile.core.RexJson
 import kotlinx.serialization.Serializable
 import java.util.UUID
@@ -90,7 +91,13 @@ data class Settings(
     val appIcon: String = "Fern",
     val onboardingComplete: Boolean = false,
     val keepConnected: Boolean = false,
+    // Notifications
     val notifyActivity: Boolean = true,
+    val notifyBlocked: Boolean = true,
+    val notifyError: Boolean = true,
+    val notifyDone: Boolean = true,
+    /** What programs send with OSC 9 or OSC 777. */
+    val notifyTerminal: Boolean = true,
     // Interface
     val colorScheme: ColorSchemePref = ColorSchemePref.Auto,
     val tintWithTheme: Boolean = true,
@@ -164,6 +171,13 @@ data class Settings(
     /** Actions run from the palette, newest first. */
     val recentActions: List<String> = emptyList(),
 ) {
+    fun notifies(state: ActivityState) = notifyActivity && when (state) {
+        ActivityState.Blocked -> notifyBlocked
+        ActivityState.Error -> notifyError
+        ActivityState.Done -> notifyDone
+        else -> false
+    }
+
     fun withTrail(t: CursorTrail) = copy(cursorTrail = t, lastTrail = if (t == CursorTrail.Off) lastTrail else t)
 
     companion object {

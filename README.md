@@ -23,8 +23,8 @@ reporting, and it connects only to the servers you add.
 - **Find** in the whole history, jumps between shell prompts, and a scroll bar you can drag.
 - **Sessions from every host** in one list, with search and filters. The eye groups agents by what they're doing:
   waiting on you, working, done. Drag the **+** onto a session to open a tab there.
-- **Notifications** when an agent needs approval or finishes. A tap opens that pane, and an alert goes away once you've
-  answered on another device.
+- **Notifications** when a program is blocked, fails or finishes, as Rex sends them on the Mac, with a switch for each.
+  A tap opens that pane. An alert goes away once you look at the pane or the program moves on, and subagents don't send any.
 - **Reconnection.** After a drop, streams resume where they stopped or reload from the server's snapshot. Rexile
   notices a change of network at once and a silent connection within half a minute. It says when a server is out of
   reach, and goes on trying further and further apart, so it comes back by itself. What you type during an outage of a
@@ -76,15 +76,15 @@ terminal key and disables suggestions at detected password prompts.
 ### Background alerts
 
 On the welcome screen, choose **Get started** to set up agent alerts, or **Skip to connection** to pair right away.
-You can revisit the choices in **Settings > General > Alert setup**.
+You can revisit the choices in **Settings > Notifications > Alert setup**.
 
 To receive agent alerts while Rexile is off screen, allow Android notifications and enable **Activity Notifications**
-and **Keep Connected**. Keep Connected is off by default. With it off, the app gives you
+and **Keep Connected**, both in **Settings > Notifications**. Keep Connected is off by default. With it off, the app gives you
 20 seconds to switch back before disconnecting.
 
 When you leave, Rexile pauses terminal output and preview requests. Your programs continue on the server. With Keep
 Connected on, the control connection still receives agent events. Only those that need you do anything: the rest waits
-until you look. The ongoing notification lets you disconnect. If you're back within about a minute, a terminal goes on
+until you look. Android requires the ongoing notification, which lets you disconnect. You can hide it from the same page. If you're back within about a minute, a terminal goes on
 where it was. After that, or if a lot was printed meanwhile, it loads a fresh snapshot.
 
 If the connection drops, Rexile checks the latest agent state for known panes when it reconnects. A brief status that

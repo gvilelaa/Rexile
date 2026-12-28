@@ -252,7 +252,6 @@ class Graph(private val app: Application) {
         foreground.value = true
         hubList.value.forEach { it.background = false }
         stopper?.cancel()
-        notifier.clearSeen()
         scope.launch {
             if (settings.value.tailscaleEnabled) tailscale.start(settings.value)
             hubList.value.filter { it.host.enabled }.forEach { it.start() }
@@ -293,14 +292,14 @@ class Graph(private val app: Application) {
         watchers[hub.host.id] = scope.launch {
             // The server forgets that it asked once the connection that it asked over is gone.
             launch { hub.state.map { it.link == LinkState.Online }.distinctUntilChanged().collect { up -> if (!up) prompts.update { l -> l.filterNot { it.hub === hub } } } }
-            launch { hub.state.map { it.blocks }.distinctUntilChanged().collect { if (!foreground.value) notifier.settle(hub, it) } }
+            launch { hub.state.map { it.blocks }.distinctUntilChanged().collect { notifier.settle(hub, it) } }
+            launch { hub.visibleBlocks.collect { on -> on.forEach { notifier.seen(hub, it) } } }
             hub.signals.collect { s ->
                 when (s) {
                     is HubSignal.Status -> {
-                        val seen = foreground.value && s.blockId in hub.visibleBlocks.value
-                        if (!seen && settings.value.notifyActivity && !foreground.value) notifier.status(hub, s)
+                        if (!foreground.value && settings.value.notifies(s.status.state)) notifier.status(hub, s)
                     }
-                    is HubSignal.Notification -> if (!(foreground.value && s.blockId in hub.visibleBlocks.value)) notifier.message(hub, s)
+                    is HubSignal.Notification -> if (settings.value.notifyTerminal && !(foreground.value && s.blockId in hub.visibleBlocks.value)) notifier.message(hub, s)
                     is HubSignal.Clipboard -> if (s.blockId in hub.visibleBlocks.value && foreground.value) launch { receiveClipboard(hub, s) }
                     is HubSignal.Prompt -> prompts.update { it + PendingPrompt(hub, s) }
                     is HubSignal.PromptEnded -> prompts.update { l -> l.filterNot { it.hub === hub && it.request.callId == s.callId } }

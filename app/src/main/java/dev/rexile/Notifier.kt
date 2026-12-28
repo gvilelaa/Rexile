@@ -22,6 +22,7 @@ import dev.rexile.core.HubSignal
 import dev.rexile.core.LinkState
 import dev.rexile.core.Programs
 import dev.rexile.core.activityLabel
+import dev.rexile.ui.generatedLabel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -47,11 +48,14 @@ class Notifier(private val app: Context) {
         manager.createNotificationChannels(
             listOf(
                 NotificationChannel(WAITING, "Waiting on you", NotificationManager.IMPORTANCE_HIGH),
+                NotificationChannel(FAILED, "Failed", NotificationManager.IMPORTANCE_HIGH),
                 NotificationChannel(DONE, "Finished work", NotificationManager.IMPORTANCE_DEFAULT),
                 NotificationChannel(MESSAGES, "Terminal notifications", NotificationManager.IMPORTANCE_DEFAULT),
-                NotificationChannel(CONNECTION, "Background connection", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(CONNECTION, "Background connection", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) },
             ),
         )
+        // The first one put a badge on the app's icon, which a channel can't take back.
+        manager.deleteNotificationChannel("connection")
     }
 
     private fun allowed() = android.os.Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
@@ -59,13 +63,20 @@ class Notifier(private val app: Context) {
     fun status(hub: HostHub, s: HubSignal.Status) {
         val block = hub.state.value.blocks[s.blockId]
         val program = Programs.find(block)
-        val blocked = s.status.state != ActivityState.Done
         waiting["${hub.host.id}/${s.blockId}"] = s.status.state
         val where = listOfNotNull(hub.state.value.views[s.sessionId]?.label, hub.host.name).joinToString(" · ")
+        val channel = when (s.status.state) {
+            ActivityState.Done -> DONE
+            ActivityState.Error -> FAILED
+            else -> WAITING
+        }
+        // Agents rarely say what they finished, but their tab's title does.
+        val tab = hub.state.value.findBlock(s.blockId)?.second?.label?.takeIf { it.isNotBlank() && !generatedLabel.matches(it) }
+        val text = listOfNotNull(s.status.title, s.status.message).joinToString(": ").ifEmpty { withoutIcons(tab ?: block?.title.orEmpty()) }
         post(
-            hub, s.sessionId, s.blockId, if (blocked) WAITING else DONE,
+            hub, s.sessionId, s.blockId, channel,
             "${program.name.ifEmpty { "Program" }}: ${activityLabel(s.status.state, s.status.kind)}",
-            listOfNotNull(s.status.title, s.status.message).joinToString(": ").ifEmpty { where }, where,
+            text.ifEmpty { where }, where,
         )
     }
 
@@ -113,17 +124,24 @@ class Notifier(private val app: Context) {
         }
     }
 
-    fun clearSeen() {
-        shown.forEach { manager.cancel(it, 0) }
-        shown.clear()
-        waiting.clear()
+    /** Takes back what's about a pane that's on screen now. The rest stays until someone gets to it. */
+    fun seen(hub: HostHub, blockId: String) {
+        val id = "${hub.host.id}/$blockId"
+        if (shown.remove(id)) manager.cancel(id, 0)
+        waiting -= id
     }
+
+    /** Titles can start with a spinner or an icon from the terminal's font, which the system would draw as a box. */
+    private fun withoutIcons(title: String) = title.codePoints()
+        .filter { Character.getType(it) != Character.PRIVATE_USE.toInt() && Character.getType(it) != Character.OTHER_SYMBOL.toInt() }
+        .collect({ StringBuilder() }, { b, c -> b.appendCodePoint(c) }, { a, b -> a.append(b) }).toString().trim()
 
     companion object {
         const val WAITING = "waiting"
+        const val FAILED = "failed"
         const val DONE = "done"
         const val MESSAGES = "messages"
-        const val CONNECTION = "connection"
+        const val CONNECTION = "background"
 
         fun open(c: Context, hostId: String, sessionId: String, blockId: String): PendingIntent = PendingIntent.getActivity(
             c, blockId.hashCode(),
@@ -175,35 +193,20 @@ class ConnectionService : Service() {
         return START_NOT_STICKY
     }
 
-    private data class Summary(val title: String, val text: String)
-
-    private fun summary(hubs: List<HostHub>): Summary {
-        val names = mutableListOf<String>()
-        var waiting = 0
-        var working = 0
-        for (hub in hubs) {
-            val state = hub.state.value
-            if (state.link != LinkState.Online) continue
-            names += hub.host.name
-            for (block in state.blocks.values) when (block.status?.state) {
-                ActivityState.Blocked -> waiting++
-                ActivityState.Working -> working++
-                else -> Unit
-            }
-        }
-        val text = listOfNotNull(
-            "$waiting waiting".takeIf { waiting > 0 }, "$working working".takeIf { working > 0 },
-        ).joinToString(" · ").ifEmpty { "Watching for activity" }
-        return Summary(if (names.isEmpty()) "Reconnecting" else "Connected to ${names.joinToString()}", text)
+    private fun summary(hubs: List<HostHub>): String {
+        val names = hubs.filter { it.state.value.link == LinkState.Online }.map { it.host.name }
+        return if (names.isEmpty()) "Reconnecting" else "Connected to ${names.joinToString()}"
     }
 
-    private fun build(summary: Summary): Notification {
+    private fun build(title: String): Notification {
         return NotificationCompat.Builder(this, Notifier.CONNECTION)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(summary.title)
-            .setContentText(summary.text)
+            .setContentTitle(title)
+            .setContentText("Tells you when a program needs you")
             .setOngoing(true)
             .setSilent(true)
+            // A quick trip to another app is over before Android shows it.
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_DEFERRED)
             .setContentIntent(PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
             .addAction(0, "Disconnect", PendingIntent.getService(this, 1, Intent(this, ConnectionService::class.java).setAction(STOP), PendingIntent.FLAG_IMMUTABLE))
             .build()

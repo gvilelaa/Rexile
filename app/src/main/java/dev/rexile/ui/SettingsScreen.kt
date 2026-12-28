@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
@@ -66,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.BuildConfig
+import dev.rexile.Notifier
 import dev.rexile.R
 import dev.rexile.core.KeyInput
 import dev.rexile.core.HostHub
@@ -102,8 +104,8 @@ private class Found(val title: String, val page: String, val words: String = "")
 
 private val index = listOf(
     Found("Label", "general", "device name client"), Found("Remote Control", "general", "automation cli rex do"), Found("App Icon", "general"),
-    Found("Alert setup", "alerts", "onboarding notifications background"),
-    Found("Keep Connected", "general", "background service notifications"), Found("Activity Notifications", "general", "alerts agents"),
+    Found("Alert setup", "alerts", "onboarding notifications background"), Found("Notifications", "notifications", "alerts blocked error done sound"), Found("Terminal Notifications", "notifications", "osc 9 777"),
+    Found("Keep Connected", "notifications", "background service notifications"), Found("Activity Notifications", "notifications", "alerts agents"),
     Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Active Pane Edges", "interface", "border highlight color focus tablet"), Found("Autobalance Splits", "interface", "panes even"), Found("Animation Style", "interface", "motion panes"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
     Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
     Found("Improve Text Contrast", "terminal"), Found("Force Theme Palette for Text", "terminal"), Found("Bold Text Uses Bright Colors", "terminal"), Found("Cursor Style", "terminal", "block bar underline"),
@@ -122,6 +124,7 @@ fun SettingsScreen(c: Controller, page: String) {
     when (page) {
         "alerts" -> Welcome(c, s, review = true)
         "general" -> Page("General", { c.back() }) { General(c, s, ::set) }
+        "notifications" -> Page("Notifications", { c.back() }) { NotificationsPage(c, s, ::set) }
         "interface" -> Page("Interface", { c.back() }) { Interface(s, ::set) }
         "themes" -> ThemesPage(c, s, ::set)
         "terminal" -> Page("Terminal", { c.back() }) { TerminalPage(c, s, ::set) }
@@ -154,6 +157,8 @@ private fun ColumnScope.Home(c: Controller, s: Settings, go: (String) -> Unit) {
     Group {
         SettingRow("General", icon = { IconTile(Glyphs.Settings, 0xFF8E9AA3, 0xFF5E6A73) }, onClick = { go("general") })
         RowDivider(58.dp)
+        SettingRow("Notifications", icon = { IconTile(Glyphs.Bell, 0xFFF0705D, 0xFFC0392F) }, value = if (s.notifyActivity) null else "Off", onClick = { go("notifications") })
+        RowDivider(58.dp)
         SettingRow("Remote Hosts", icon = { IconTile(Glyphs.Globe, 0xFF4FA3E3, 0xFF2467B8) }, value = hosts.size.takeIf { it > 0 }?.toString(), onClick = { go("hosts") })
         RowDivider(58.dp)
         SettingRow("Tailscale", icon = { IconTile(Glyphs.Network, 0xFF51565C, 0xFF22262A) }, value = if (!s.tailscaleEnabled) "Off" else if (ts.connected) "Connected" else "Not connected", onClick = { go("tailscale") })
@@ -182,21 +187,6 @@ private fun General(c: Controller, s: Settings, set: ((Settings) -> Settings) ->
     Group(footer = "The label is how this phone appears to Rex servers and in rex client ls.") {
         ToggleRow("Remote Control", s.remoteControl, "Let your other Rex clients run actions in this app, as with rex do") { v -> set { it.copy(remoteControl = v) } }
     }
-    val notifications = rememberNotificationAccess(c)
-    Group(footer = "Keep Connected shows an ongoing notification and uses more battery. Terminal output pauses while you're away.") {
-        ToggleRow("Activity Notifications", s.notifyActivity, "When an agent needs you or finishes") { v ->
-            set { it.copy(notifyActivity = v) }
-            if (v && !notifications.enabled) notifications.request()
-        }
-        RowDivider()
-        ToggleRow("Keep Connected", s.keepConnected, "Stay connected in the background") { v -> set { it.copy(keepConnected = v) } }
-        if (s.notifyActivity && !notifications.enabled) {
-            RowDivider()
-            SettingRow("Allow notifications in Android", "Agent alerts are blocked on this device.", onClick = notifications.openSettings)
-        }
-        RowDivider()
-        SettingRow("Alert setup", onClick = { c.push(Screen.Settings("alerts")) })
-    }
     Group("App icon") {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             icons.forEach { (id, icon) ->
@@ -208,6 +198,44 @@ private fun General(c: Controller, s: Settings, set: ((Settings) -> Settings) ->
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
+    val access = rememberNotificationAccess(c)
+    fun ask(on: Boolean) { if (on && !access.enabled) access.request() }
+    if (!access.enabled) Group {
+        SettingRow("Allow notifications in Android", "Rexile's notifications are blocked on this device.", onClick = access.openSettings)
+    }
+    Group("Program activity", footer = "Sent while Rexile is in the background. A tap opens the program's tab.") {
+        ToggleRow("Activity Notifications", s.notifyActivity, "When a program reports its status") { v -> set { it.copy(notifyActivity = v) }; ask(v) }
+        if (s.notifyActivity) {
+            RowDivider()
+            ToggleRow("Blocked", s.notifyBlocked, "It has a question or needs approval") { v -> set { it.copy(notifyBlocked = v) } }
+            RowDivider()
+            ToggleRow("Error", s.notifyError, "It failed") { v -> set { it.copy(notifyError = v) } }
+            RowDivider()
+            ToggleRow("Done", s.notifyDone, "It finished") { v -> set { it.copy(notifyDone = v) } }
+        }
+    }
+    Group("System notifications") {
+        ToggleRow("Terminal Notifications", s.notifyTerminal, "Let programs send their own, with OSC 9 or OSC 777") { v -> set { it.copy(notifyTerminal = v) }; ask(v) }
+        RowDivider()
+        SettingRow("Sounds and vibration", "In Android's settings, for each kind", onClick = access.openSettings)
+    }
+    Group("Background", footer = if (s.keepConnected) "Android requires a notice while Rexile stays connected. You can hide it, and the others still arrive."
+        else "Without Keep Connected, notifications stop 20 seconds after you leave Rexile.") {
+        ToggleRow("Keep Connected", s.keepConnected, "Needed for notifications while you're away. Uses more battery.") { v -> set { it.copy(keepConnected = v) } }
+        if (s.keepConnected) {
+            RowDivider()
+            SettingRow("Hide the connection notice", "Turn off its category in Android", onClick = {
+                c.context.startActivity(Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(AndroidSettings.EXTRA_APP_PACKAGE, c.context.packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID, Notifier.CONNECTION))
+            })
+        }
+        RowDivider()
+        SettingRow("Alert setup", onClick = { c.push(Screen.Settings("alerts")) })
     }
 }
 

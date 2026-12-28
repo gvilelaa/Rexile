@@ -555,6 +555,16 @@ class LiveServerTest {
             // Approved on the computer, so there's nothing left to tell.
             t.type("printf '\\033]7501;state=working:app=claude\\033\\\\'\n")
             withTimeout(5_000) { while (manager.activeNotifications.any { it.tag == "${host.id}/${t.blockId}" }) delay(50) }
+            // A subagent's news isn't the agent's.
+            t.type("printf '\\033]7501;state=done:id=sub:app=claude\\033\\\\'\n")
+            withTimeout(5_000) { observer.state.first { it.blocks[t.blockId]?.statuses?.containsKey("sub") == true } }
+            delay(500)
+            assertTrue(manager.activeNotifications.none { it.tag == "${host.id}/${t.blockId}" })
+            // One that failed says so, and the agent's news outlives what its subagents do next.
+            t.type("printf '\\033]7501;state=error:app=claude:msg=T29wcw==\\033\\\\'\n")
+            withTimeout(5_000) {
+                while (manager.activeNotifications.none { it.tag == "${host.id}/${t.blockId}" && it.notification.channelId == Notifier.FAILED }) delay(50)
+            }
             // While disconnected the server advances to Done. Bootstrap must
             // recover that change even if no further events arrive.
             observer.stop(clean = true)
