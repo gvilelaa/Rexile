@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
         val moving = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         val fresh = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN
         val opening = fresh && moving && graph.settings.value.opening
+        if (intent?.action == Intent.ACTION_MAIN) graph.lastPlace?.let { (h, s, b) -> controller.restore(Screen.Terminal(h, s, b)) }
         setContent { Root(controller, opening = opening) }
         if (savedInstanceState == null) handle(intent)
     }
@@ -205,6 +206,10 @@ private fun Root(c: Controller, opening: Boolean) {
 
     LaunchedEffect(theme, settings.boldBright, settings.forcePalette, settings.improveContrast) { graph.restyle() }
     LaunchedEffect(Unit) { graph.performs.collect { (hub, p) -> c.perform(hub, p) } }
+    LaunchedEffect(Unit) {
+        // Settings and other screens over a terminal don't change where to come back to. The list of sessions does.
+        androidx.compose.runtime.snapshotFlow { c.stack.lastOrNull { it is Screen.Terminal } as? Screen.Terminal }.collect { t -> graph.lastPlace = t?.let { Triple(it.hostId, it.sessionId, it.blockId) } }
+    }
     ShakeToUndo(c)
     RecentShortcuts(c)
 

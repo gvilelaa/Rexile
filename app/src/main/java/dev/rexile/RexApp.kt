@@ -94,6 +94,12 @@ class Graph(private val app: Application) {
 
     val settings: StateFlow<Settings> = store.settings.flow
 
+    /** The terminal on screen when the app last ran: host, session and block. */
+    private val memory = app.getSharedPreferences("place", Context.MODE_PRIVATE)
+    var lastPlace: Triple<String, String, String>?
+        get() = memory.getString("terminal", null)?.split('\n')?.takeIf { it.size == 3 }?.let { Triple(it[0], it[1], it[2]) }
+        set(v) = memory.edit().putString("terminal", v?.toList()?.joinToString("\n")).apply()
+
     fun hub(id: String?): HostHub? = hubList.value.firstOrNull { it.host.id == id }
 
     fun isDark(s: Settings = settings.value): Boolean = when (s.colorScheme) {

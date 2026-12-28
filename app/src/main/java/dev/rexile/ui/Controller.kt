@@ -171,6 +171,14 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         while (stack.size > 1) stack.removeAt(stack.lastIndex)
     }
 
+    /** Goes back to the terminal that was on screen when the app last ran. */
+    fun restore(t: Screen.Terminal) {
+        if (current == Screen.Sessions && graph.hub(t.hostId)?.host?.enabled == true) {
+            stack.add(t)
+            remember(t)
+        }
+    }
+
     fun open(hub: HostHub, sessionId: String, blockId: String) {
         val t = Screen.Terminal(hub.host.id, sessionId, blockId)
         direction = 1
