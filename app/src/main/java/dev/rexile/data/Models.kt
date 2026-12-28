@@ -155,6 +155,7 @@ data class Settings(
     // Developer
     val developerMode: Boolean = false,
     val networkOverlay: Boolean = false,
+    val suggestScreenshots: Boolean = false,
     // Sessions list
     /** The list grouped by what agents are doing, instead of by session. */
     val activityView: Boolean = false,

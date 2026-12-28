@@ -831,6 +831,9 @@ private fun DeveloperPage(c: Controller, s: Settings, set: ((Settings) -> Settin
         ToggleRow("Developer Mode", s.developerMode) { v -> set { it.copy(developerMode = v) } }
     }
     if (!s.developerMode) return
+    Group("Experimental") {
+        ToggleRow("Suggest Recent Screenshots", s.suggestScreenshots, "Offers a screenshot you just took while the composer is open") { v -> set { it.copy(suggestScreenshots = v) } }
+    }
     Group("Network diagnostics") {
         ToggleRow("Show Over the Screen", s.networkOverlay) { v -> set { it.copy(networkOverlay = v) } }
         hubs.forEach { h ->

@@ -88,6 +88,18 @@ private fun recent(context: Context): List<Uri> = runCatching {
     }.orEmpty()
 }.getOrDefault(emptyList())
 
+/** A screenshot from the last two minutes, if this app may see one. */
+internal fun freshScreenshot(context: Context): Uri? = runCatching {
+    val q = Bundle().apply {
+        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.DATE_ADDED} > ?")
+        putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, arrayOf("%Screenshots%", (System.currentTimeMillis() / 1000 - 120).toString()))
+        putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaStore.MediaColumns.DATE_ADDED))
+        putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+        putInt(ContentResolver.QUERY_ARG_LIMIT, 1)
+    }
+    context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.MediaColumns._ID), q, null)?.use { if (it.moveToFirst()) ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, it.getLong(0)) else null }
+}.getOrNull()
+
 /** What can go along with a message: a recent photo, one from the camera or the library, or any file. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -152,12 +164,12 @@ private fun SheetRow(icon: androidx.compose.ui.graphics.vector.ImageVector, titl
     }
 
 @Composable
-private fun Thumbnail(uri: Uri, onClick: () -> Unit) {
+internal fun Thumbnail(uri: Uri, size: androidx.compose.ui.unit.Dp = 104.dp, onClick: () -> Unit) {
     val context = LocalContext.current
     val picture by produceState<android.graphics.Bitmap?>(null, uri) {
         value = withContext(Dispatchers.IO) { runCatching { context.contentResolver.loadThumbnail(uri, Size(288, 288), null) }.getOrNull() }
     }
-    Box(Modifier.size(104.dp).clip(RoundedCornerShape(10.dp)).background(rx.control).clickable(onClick = onClick).semantics { contentDescription = "Attach this" }) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(rx.control).clickable(onClick = onClick).semantics { contentDescription = "Attach this" }) {
         picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }

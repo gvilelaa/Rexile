@@ -56,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.HostHub
 import dev.rexile.core.KeyInput
 import dev.rexile.core.UploadItem
@@ -145,6 +146,16 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
         opening = false
     }
     BackHandler { closing() }
+    val settings by c.graph.settings.collectAsStateWithLifecycle()
+    var suggested by remember { mutableStateOf<Uri?>(null) }
+    // One that was turned down stays down.
+    var passed by remember { mutableStateOf<Uri?>(null) }
+    if (settings.developerMode && settings.suggestScreenshots) VisibleEffect(Unit) {
+        while (true) {
+            suggested = withContext(Dispatchers.IO) { freshScreenshot(context) }?.takeIf { it != passed }
+            delay(2_500)
+        }
+    }
 
     fun send(enter: Boolean) {
         val draft = text
@@ -196,6 +207,14 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                     },
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(rx.stroke)) }
+            suggested?.takeIf { s -> files.none { it.uri == s } }?.let { s ->
+                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Thumbnail(s, 44.dp) { add(listOf(s)); suggested = null }
+                    Text("You just took a screenshot", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
+                    BigButton("Attach", { add(listOf(s)); suggested = null }, height = 34.dp, main = false)
+                    IconTap(Glyphs.Close, "Don't attach the screenshot", { passed = s; suggested = null }, size = 14.dp, reach = 34.dp)
+                }
+            }
             if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 files.forEach { f ->
                     Row(Modifier.clip(CircleShape).background(rx.control).padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
