@@ -119,8 +119,14 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var relayNotice by mutableStateOf<String?>(null)
     var handoff by mutableStateOf<Screen.Terminal?>(null)
     var terminal: TerminalActions? = null
-    /** Goes up when something may be undone, so that shaking the phone can offer it. */
-    var undoable by mutableStateOf<Pair<HostHub, Long>?>(null)
+    /** Closes that can still be undone, oldest first. [count] is how many of the server's belong to one of ours. */
+    data class Closed(val hub: HostHub, val at: Long, val count: Int)
+
+    private val closes = ArrayList<Closed>()
+
+    /** The newest of them, so that shaking the phone can offer it. */
+    var undoable by mutableStateOf<Closed?>(null)
+        private set
     var transfer by mutableStateOf<Pair<String, Float>?>(null)
     var shares by mutableStateOf<List<Uri>>(emptyList())
     var sharedText by mutableStateOf<String?>(null)
@@ -309,19 +315,38 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         withTimeoutOrNull(4_000) { hub.state.first { it.findBlock(blockId) != null } }
     }
 
-    private fun offerUndo(hub: HostHub, what: String) {
-        undoable = hub to System.currentTimeMillis()
+    private fun offerUndo(hub: HostHub, what: String, count: Int = 1) {
+        closes += Closed(hub, System.currentTimeMillis(), count)
+        undoable = closes.last()
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
             if (snackbar.showSnackbar("$what closed", "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) undo()
         }
     }
 
+    /** Forgets closes that the server no longer holds. It keeps them for about a minute. */
+    fun expireUndo() {
+        closes.removeAll { System.currentTimeMillis() - it.at > UNDO_MS }
+        undoable = closes.lastOrNull()
+    }
+
+    /** Brings back what was closed last. Again brings back the one before. */
     fun undo() {
-        val (hub, at) = undoable ?: return
-        undoable = null
-        if (System.currentTimeMillis() - at > 60_000) return
-        attempt { hub.undoClose() }
+        expireUndo()
+        val last = closes.removeLastOrNull() ?: return
+        undoable = closes.lastOrNull()
+        attempt {
+            val here = place()
+            val back = List(last.count) { last.hub.undoClose() }.last()
+            val block = back.blockId
+            if (last.count > 1 && here != null) {
+                // Several came back around the pane on screen, which keeps the focus.
+                last.hub.focusBlock(here.session.id, here.pane.blockId)
+            } else if (block != null && back.sessionId != null) {
+                await(last.hub, block)
+                open(last.hub, back.sessionId, block)
+            }
+        }
     }
 
     fun closePane(hub: HostHub, sessionId: String, blockId: String) = attempt {
@@ -588,8 +613,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.tab.close", "Close Tab", "Tab", "window", inTerminal, run = at { closeTab(it.hub, it.session, it.tab) })
             add("client.tab.close_others", "Close Other Tabs", "Tab", "only keep", { inTerminal() && manyTabs() }, run = at { p ->
                 attempt {
-                    p.session.tabs.filter { it.id != p.tab.id }.forEach { t -> p.hub.closeTab(p.session.id, t.id); t.panes.forEach { graph.closeTerminal(it.blockId) } }
-                    offerUndo(p.hub, "Other tabs")
+                    val others = p.session.tabs.filter { it.id != p.tab.id }
+                    others.forEach { t -> p.hub.closeTab(p.session.id, t.id); t.panes.forEach { graph.closeTerminal(it.blockId) } }
+                    if (others.isNotEmpty()) offerUndo(p.hub, "Other tabs", others.size)
                 }
             })
 
@@ -622,8 +648,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.close", "Close", "Pane", enabled = inTerminal, hidden = true, run = at { closePane(it.hub, it.session.id, it.pane.blockId) })
             add("pane.close_others", "Close Other Panes", "Pane", "only keep", { inTerminal() && inSplit() }, run = at { p ->
                 attempt {
-                    p.tab.panes.filter { it.blockId != p.pane.blockId }.forEach { p.hub.closePane(p.session.id, it.blockId); graph.closeTerminal(it.blockId) }
-                    offerUndo(p.hub, "Other panes")
+                    val others = p.tab.panes.filter { it.blockId != p.pane.blockId }
+                    others.forEach { p.hub.closePane(p.session.id, it.blockId); graph.closeTerminal(it.blockId) }
+                    if (others.isNotEmpty()) offerUndo(p.hub, "Other panes", others.size)
                 }
             })
 
@@ -721,5 +748,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         a.run(p.args)
         hub.reply(p.callId)
         toast("${p.requester}: ${a.title.trimEnd('…')}")
+    }
+
+    private companion object {
+        const val UNDO_MS = 58_000L
     }
 }

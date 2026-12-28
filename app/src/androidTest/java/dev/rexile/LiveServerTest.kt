@@ -500,6 +500,22 @@ class LiveServerTest {
         assertNotNull(s.app)
         t.close()
     }
+
+    @Test fun undoesClosesOneByOne() = runBlocking {
+        val (sid, first) = hub.newSession("undo")
+        made = sid
+        hub.ensureAttached(sid)
+        val second = hub.newTab(sid)
+        val third = hub.newTab(sid)
+        suspend fun tabs() = hub.state.value.views[sid]?.tabs.orEmpty().flatMap { it.panes }.map { it.blockId }
+        withTimeout(5_000) { while (tabs().size != 3) delay(50) }
+        for (b in listOf(second, third)) hub.closeTab(sid, hub.state.value.findBlock(b)!!.second.id)
+        withTimeout(5_000) { while (tabs() != listOf(first)) delay(50) }
+        assertEquals(HostHub.Reopened(sid, third), hub.undoClose())
+        assertEquals(HostHub.Reopened(sid, second), hub.undoClose())
+        withTimeout(5_000) { while (tabs().toSet() != setOf(first, second, third)) delay(50) }
+    }
+
     @Test fun aSecondViewLeavesTheFirstOneWatching() = runBlocking {
         val t = open()
         var first = 0

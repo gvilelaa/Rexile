@@ -338,8 +338,8 @@ private fun ShakeToUndo(c: Controller) {
     }
     LaunchedEffect(armed) {
         if (armed != null) {
-            delay(60_000)
-            c.undoable = null
+            delay(60_000 - (System.currentTimeMillis() - armed.at).coerceAtLeast(0))
+            c.expireUndo()
         }
     }
 }

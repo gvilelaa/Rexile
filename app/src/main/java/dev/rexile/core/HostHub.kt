@@ -571,7 +571,11 @@ class HostHub(
         put("undoable", true)
     }
 
-    suspend fun undoClose() = call("client.undo_close")
+    /** Where something came back to. Either ID may be missing, as in a session without tabs. */
+    data class Reopened(val sessionId: String?, val blockId: String?)
+
+    suspend fun undoClose(): Reopened = call("client.undo_close").let { Reopened(it.str("session_id"), it.str("block_id")) }
+
 
     suspend fun setLabel(kind: LabelKind, sessionId: String, id: String, label: String) = when (kind) {
         LabelKind.Session -> call("session.set_label") { put("session_id", sessionId); put("label", label) }
