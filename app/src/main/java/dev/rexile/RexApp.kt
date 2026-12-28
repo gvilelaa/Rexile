@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.put
 
@@ -117,12 +118,17 @@ class Graph(private val app: Application) {
         ColorSchemePref.Dark -> true
     }
 
-    fun themes(): List<TermTheme> = Themes.builtIn + store.themes.value
+    /** Everything there is to choose from. Reads the whole collection, so not for the way to the first frame. */
+    fun themes(): List<TermTheme> {
+        val own = store.themes.value
+        val names = own.map { it.name }.toSet()
+        return own + Themes.builtIn + Themes.library.filter { it.name !in names }
+    }
 
     fun theme(s: Settings = settings.value): TermTheme {
         val dark = isDark(s)
         val name = if (dark) s.darkTheme else s.lightTheme
-        return themes().firstOrNull { it.name == name } ?: Themes.builtIn[if (dark) 0 else 1]
+        return store.themes.value.firstOrNull { it.name == name } ?: Themes.find(name) ?: Themes.builtIn[if (dark) 0 else 1]
     }
 
     /** Starts the background work. The constructor can't, because these run at once and need every field. */
@@ -197,37 +203,88 @@ class Graph(private val app: Application) {
         "Rexile", BuildConfig.VERSION_NAME, settings.value.deviceLabel.ifBlank { Build.MODEL ?: "Android" },
     )
 
-    private fun wantsTheme(hub: HostHub): Boolean {
-        val s = settings.value
-        return !s.importedRexTheme && s.darkTheme == "Rexile Dark" && s.lightTheme == "Rexile Light" &&
-            store.hosts.value.firstOrNull { it.enabled }?.id == hub.host.id
+    /** The host that Rex's theme last came from. */
+    private var themeSource: String? = null
+    private val themeSync = kotlinx.coroutines.sync.Mutex()
+
+    /** With several hosts, the first in the list that knows a computer's theme decides. */
+    private fun followsRex(hub: HostHub): Boolean {
+        if (!settings.value.followRex || hub.background) return false
+        val hosts = store.hosts.value.filter { it.enabled }.map { it.id }
+        val mine = hosts.indexOf(hub.host.id)
+        val source = hosts.indexOf(themeSource)
+        return mine >= 0 && (source < 0 || mine <= source || hub(themeSource)?.state?.value?.link != LinkState.Online)
     }
 
+    /** Terminals wait for this as they open, so only the first theme from a computer takes their time. */
     private suspend fun importTheme(hub: HostHub) {
-        if (!wantsTheme(hub) || hub.background) return
+        if (!followsRex(hub)) return
+        if (settings.value.rexScheme.isEmpty()) syncTheme(hub) else scope.launch { runCatching { syncTheme(hub) } }
+    }
+
+    /** Takes the theme of Rex on a computer. The server only knows it as the colors of the terminals that the computer shows. */
+    private suspend fun syncTheme(hub: HostHub): Boolean = themeSync.withLock {
+        if (!followsRex(hub)) return false
         hub.awaitViews()
         val panes = hub.state.value.sessions.flatMap { session ->
             session.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { session.id to it }
         }
-        val (sid, pane) = panes.firstOrNull { it.second.owner != null } ?: panes.firstOrNull() ?: return
-        val colors = hub.readTheme(sid, pane.blockId) ?: return
-        kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
-            if (!wantsTheme(hub)) return@withContext
-            val existing = themes().firstOrNull {
-                it.background == colors.background && it.foreground == colors.foreground &&
-                    it.cursor == colors.cursor && it.ansi == colors.ansi
+        val computers = hub.clients().filter { it.kind == "app" && it.app != "Rexile" && it.platform !in setOf("ios", "android") && it.id != hub.clientId }.associateBy { it.id }
+        for ((sid, pane) in panes.filter { it.second.owner in computers }.take(3)) {
+            val colors = try {
+                hub.readTheme(sid, pane.blockId, pane.owner)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
             }
-            // A previous visit from this phone can have left its default colors behind.
-            if (existing == Themes.builtIn[0] || existing == Themes.builtIn[1]) return@withContext
-            val base = "Rex · ${hub.host.name}"
-            val name = existing?.name ?: generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }
-                .first { candidate -> themes().none { it.name == candidate } }
-            if (existing == null) store.themes.update { it + colors.copy(name = name) }
-            store.updateSettings {
-                if (colors.isDark) it.copy(darkTheme = name, colorScheme = ColorSchemePref.Dark, importedRexTheme = true)
-                else it.copy(lightTheme = name, colorScheme = ColorSchemePref.Light, importedRexTheme = true)
-            }
+            if (colors != null) return useRexTheme(hub, colors, computers.getValue(pane.owner!!).name)
         }
+        // With Rex closed, a terminal keeps the last colors it had. Later on, they might as well be this phone's.
+        if (settings.value.rexScheme.isNotEmpty()) return false
+        val (sid, pane) = panes.firstOrNull { it.second.owner == null } ?: return false
+        val colors = hub.readTheme(sid, pane.blockId) ?: return false
+        if (Themes.builtIn.any { it.looksLike(colors) }) return false
+        useRexTheme(hub, colors, hub.host.name)
+    }
+
+    private suspend fun useRexTheme(hub: HostHub, colors: TermTheme, from: String): Boolean {
+        val known = kotlinx.coroutines.withContext(Dispatchers.Default) { Themes.recognize(colors, (Themes.builtIn + Themes.library).asSequence()) }
+        return kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+            if (!followsRex(hub)) return@withContext false
+            themeSource = hub.host.id
+            val theme = known?.takeIf { !it.custom } ?: store.themes.value.firstOrNull { it.looksLike(colors) && it.cursor == colors.cursor } ?: run {
+                // One for each mode, replaced as the computer changes, so that they don't pile up.
+                val old = store.themes.value.firstOrNull { it.fromRex && it.isDark == colors.isDark }
+                val base = known?.name ?: "Rex · $from"
+                val taken = (themes() - setOfNotNull(old)).map { it.name }.toSet()
+                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { it !in taken }
+                (known ?: colors).copy(name = name, fromRex = true).also { new -> store.themes.update { l -> (if (old == null) l else l - old) + new } }
+            }
+            store.updateSettings { s ->
+                val scheme = if (theme.isDark) "dark" else "light"
+                val n = if (theme.isDark) s.copy(darkTheme = theme.name) else s.copy(lightTheme = theme.name)
+                n.copy(
+                    rexScheme = scheme, rexFrom = from,
+                    // Only when it changes over there, so that a mode chosen here stays until then.
+                    colorScheme = if (s.rexScheme == scheme) s.colorScheme else if (theme.isDark) ColorSchemePref.Dark else ColorSchemePref.Light,
+                )
+            }
+            true
+        }
+    }
+
+    /** Looks at every connected host again. Returns whether one of them had a theme. */
+    suspend fun syncThemes(): Boolean {
+        val order = store.hosts.value.map { it.id }
+        return hubList.value.filter { it.host.enabled && it.state.value.link == LinkState.Online }.sortedBy { order.indexOf(it.host.id) }.any { runCatching { syncTheme(it) }.getOrDefault(false) }
+    }
+
+    /** Turns following Rex on, and takes its light or dark mode too. */
+    suspend fun followRex(): Boolean {
+        themeSource = null
+        store.updateSettings { it.copy(followRex = true, rexScheme = "") }
+        return syncThemes()
     }
 
     private fun syncHosts(list: List<dev.rexile.data.Host>) {
@@ -260,6 +317,8 @@ class Graph(private val app: Application) {
             if (settings.value.tailscaleEnabled) tailscale.start(settings.value)
             hubList.value.filter { it.host.enabled }.forEach { it.start() }
         }
+        // A connection that lasted since the last time doesn't bring the theme along.
+        if (settings.value.rexScheme.isNotEmpty()) scope.launch { syncThemes() }
         ConnectionService.stop(app)
     }
 

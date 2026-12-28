@@ -209,7 +209,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
             val now = c.graph.theme().name
             c.graph.themes().filter { it.isDark == dark }.map { t ->
                 Entry(t.name, section = if (dark) "Dark themes" else "Light themes", theme = t, chosen = t.name == now, stay = true) {
-                    c.graph.store.updateSettings { if (dark) it.copy(darkTheme = t.name) else it.copy(lightTheme = t.name) }
+                    c.graph.store.updateSettings { it.withTheme(t) }
                 }
             }
         }

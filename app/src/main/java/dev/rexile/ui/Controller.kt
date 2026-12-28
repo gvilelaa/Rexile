@@ -841,7 +841,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.font.reset", "Reset Font Size", "View", "default") { set { it.copy(fontSize = Settings().fontSize) } }
             add("client.theme.change", "Change Theme…", "View", "color palette appearance", args = listOf(Arg("name", words, about = "Theme name to fuzzy-match. Omit to open the theme picker."))) { a ->
                 val t = a?.str("name")?.let { q -> graph.themes().map { it to fuzzy(q, it.name) }.filter { it.second > 0 }.maxByOrNull { it.second }?.first }
-                if (t != null) set { if (graph.isDark(it)) it.copy(darkTheme = t.name) else it.copy(lightTheme = t.name) } else palette = PalettePage.Themes
+                if (t != null) set { it.withTheme(t).copy(colorScheme = if (t.isDark == graph.isDark(it)) it.colorScheme else if (t.isDark) ColorSchemePref.Dark else ColorSchemePref.Light) } else palette = PalettePage.Themes
             }
             add("client.appearance.switch_mode", "Switch Light or Dark", "View", "appearance mode", args = listOf(Arg("mode", words, choices = listOf("light", "dark", "toggle")))) { a ->
                 val dark = when (a?.str("mode")) { "dark" -> true; "light" -> false; else -> !graph.isDark() }

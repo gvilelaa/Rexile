@@ -151,8 +151,8 @@ internal class SettingActions(private val get: () -> Settings, private val set: 
         choice("interface.active_panes.active_border_animation", "Animate Active Pane Highlight", "border edges fade move", named<EdgeMotion>(), { it.activeEdgeMotion }) { s, v -> s.copy(activeEdgeMotion = v) }
         toggle("interface.splits_focus.autobalance", "Autobalance Splits", "even panes resize", { it.autobalance }) { s, v -> s.copy(autobalance = v) }
         choice("interface.animation.style", "Animation Style", "motion panes snappy natural", named<PaneMotion>(), { it.paneMotion }) { s, v -> s.copy(paneMotion = v) }
-        text("themes.light.palette", "Light Theme", "colors", { themes(false) }) { s, v -> s.copy(lightTheme = v) }
-        text("themes.dark.palette", "Dark Theme", "colors", { themes(true) }) { s, v -> s.copy(darkTheme = v) }
+        text("themes.light.palette", "Light Theme", "colors", { themes(false) }) { s, v -> s.copy(lightTheme = v, followRex = false) }
+        text("themes.dark.palette", "Dark Theme", "colors", { themes(true) }) { s, v -> s.copy(darkTheme = v, followRex = false) }
         text("terminal.typography.font", "Terminal Font", "typeface", fonts) { s, v -> s.copy(font = v) }
         number("terminal.typography.size", "Terminal Font Size", "text", 6f..28f, 0.5f, { it.fontSize }) { s, v -> s.copy(fontSize = v) }
         number("terminal.typography.line_height", "Line Height", "spacing", -15f..50f, 5f, { it.lineHeight.toFloat() }) { s, v -> s.copy(lineHeight = v.toInt()) }

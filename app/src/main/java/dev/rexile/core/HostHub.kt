@@ -1041,12 +1041,12 @@ class HostHub(
         tail.str("data")?.substringAfter('\n')
     }.getOrNull()
 
-    data class PeerClient(val id: String, val name: String, val kind: String?, val platform: String?)
+    data class PeerClient(val id: String, val name: String, val kind: String?, val platform: String?, val app: String?)
 
     suspend fun clients(): List<PeerClient> = call("client.list").arr("clients").objects().mapNotNull { c ->
         val info = c.obj("info") ?: c
         val id = c.str("client_id") ?: return@mapNotNull null
-        PeerClient(id, info.str("label") ?: info.str("name") ?: "Client", info.str("kind"), info.str("platform"))
+        PeerClient(id, info.str("label") ?: info.str("name") ?: "Client", info.str("kind"), info.str("platform"), info.str("name"))
     }
 
     /** Asks another app, such as Rex on the Mac, to show a pane. */

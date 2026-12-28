@@ -298,7 +298,7 @@ class TerminalView(context: Context) : View(context) {
             return
         }
         if (painter == null || painterFor !== t) {
-            painter = GridPainter(t, m, theme.selection)
+            painter = GridPainter(t, m, theme)
             painterFor = t
             drawn.clear()
             curX = -1f
@@ -618,7 +618,9 @@ class TerminalView(context: Context) : View(context) {
                 else -> return
             }
             val p = m.paint(flags)
-            p.color = if (TermTheme.luminance(f.cursorColor) > 0.5) Color.BLACK else Color.WHITE
+            // The theme's own, unless a program changed the cursor's color or it can't be read.
+            p.color = theme.cursorText?.takeIf { f.cursorColor == theme.cursor && contrast(it, f.cursorColor) >= 2 }
+                ?: if (contrast(Color.BLACK, f.cursorColor) > contrast(Color.WHITE, f.cursorColor)) Color.BLACK else Color.WHITE
             c.drawText(s, curX, curY + m.baseline, p)
         }
     }

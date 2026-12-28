@@ -5,7 +5,12 @@ import android.graphics.Paint
 import android.util.SparseArray
 
 /** Turns the cells of a frame into drawing calls, one row at a time. */
-class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, private val selection: Int) {
+class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, private val theme: TermTheme) {
+    private val selection = theme.selectionFill
+    private val selectionText = theme.selectionText?.let { legible(it, 3.0, selection) }
+    private var plainFg = 0
+    private var litFg = 0
+
     private val fill = Paint()
     private var chars = CharArray(256)
     private val fit = SparseArray<Float>()
@@ -16,6 +21,18 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
     private fun load(f: NativeTerminal.Frame, y: Int) {
         if (cells.size < f.cols * 4) cells = IntArray(f.cols * 4)
         f.row(y, cells)
+        if (f.hasSelection) for (i in 0 until f.cols * 4 step 4) {
+            if (cells[i + 3] and NativeTerminal.SELECTED != 0) cells[i + 1] = selectionText ?: lit(cells[i + 1])
+        }
+    }
+
+    /** Text that keeps its color in a selection, made readable there. Neighbours mostly share one. */
+    private fun lit(fg: Int): Int {
+        if (fg != plainFg) {
+            plainFg = fg
+            litFg = legible(fg, 3.0, selection)
+        }
+        return litFg
     }
 
     fun row(c: Canvas, f: NativeTerminal.Frame, y: Int) {

@@ -393,7 +393,7 @@ class TerminalSession(
                 put("foreground", "%06x".format(t.foreground and 0xFFFFFF))
                 put("background", "%06x".format(t.background and 0xFFFFFF))
                 put("cursor", "%06x".format(t.cursor and 0xFFFFFF))
-                putJsonArray("palette") { t.ansi.forEachIndexed { i, c -> add("$i=%06x".format(c and 0xFFFFFF)) } }
+                putJsonArray("palette") { t.palette().forEachIndexed { i, c -> if (c != 0) add("$i=%06x".format(c and 0xFFFFFF)) } }
                 put("scheme", if (t.isDark) "dark" else "light")
             }
         }

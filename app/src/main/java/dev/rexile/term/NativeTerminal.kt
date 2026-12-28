@@ -42,7 +42,7 @@ class NativeTerminal {
     }
 
     fun grapheme(i: Int): String = alive(null) { nGrapheme(it, i) }?.decodeToString().orEmpty()
-    fun setTheme(t: TermTheme) = alive(Unit) { nSetTheme(it, t.foreground, t.background, t.cursor, t.ansi.toIntArray()) }
+    fun setTheme(t: TermTheme) = alive(Unit) { nSetTheme(it, t.foreground, t.background, t.cursor, t.palette()) }
     fun setTextOptions(boldBright: Boolean, forcePalette: Boolean, contrast: Double) =
         alive(Unit) { nSetTextOptions(it, boldBright, forcePalette, contrast) }
 
@@ -208,7 +208,7 @@ class NativeTerminal {
     private external fun nPump(h: Long): Int
     private external fun nUpdate(h: Long, cells: ByteBuffer, dirty: ByteBuffer, hashes: ByteBuffer, meta: IntArray): Int
     private external fun nGrapheme(h: Long, i: Int): ByteArray?
-    private external fun nSetTheme(h: Long, fg: Int, bg: Int, cursor: Int, ansi: IntArray)
+    private external fun nSetTheme(h: Long, fg: Int, bg: Int, cursor: Int, palette: IntArray)
     private external fun nSetTextOptions(h: Long, boldBright: Boolean, forcePalette: Boolean, contrast: Double)
     private external fun nScroll(h: Long, kind: Int, value: Int)
     private external fun nFind(h: Long, needle: ByteArray)

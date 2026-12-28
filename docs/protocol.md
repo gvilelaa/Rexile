@@ -38,6 +38,14 @@ it sends an empty message at once and reads until the close.
 - `client.key` with `key` set to `unidentified` types `text` of any length, in order with other keys.
   `com.superlogical.terminal.write` doesn't keep that order.
 
+## Themes
+
+- A server doesn't know a client's theme, only the colors that `set_theme` gave each terminal. A terminal wears those of
+  its owner.
+- A new terminal stream has a `resize` message in the snapshot, with the terminal's `owner`, and then a `theme` message.
+  It lists only what differs from the built-in colors, and a terminal with none has no such message.
+- The name of the theme isn't sent, nor are the selection's colors or the cursor's text color.
+
 ## Connecting in few trips
 
 - `session.bootstrap` returns the layout of every session in `attach_session_ids`, and with `data_tickets` a ticket for

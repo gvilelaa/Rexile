@@ -2,6 +2,7 @@ package dev.rexile.data
 
 import dev.rexile.core.ActivityState
 import dev.rexile.core.RexJson
+import dev.rexile.term.TermTheme
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -111,14 +112,18 @@ data class Settings(
     val autobalance: Boolean = false,
     val paneMotion: PaneMotion = PaneMotion.Natural,
     // Themes
-    val importedRexTheme: Boolean = false,
+    /** Use the colors that Rex has on a computer. */
+    val followRex: Boolean = true,
+    /** Whether Rex was last seen "light" or "dark", and on which computer. Empty until then. */
+    val rexScheme: String = "",
+    val rexFrom: String = "",
     val lightTheme: String = "Rexile Light",
     val darkTheme: String = "Rexile Dark",
     // Terminal
     val font: String = "JetBrains Mono",
     val fontSize: Float = 12f,
     val lineHeight: Int = 0,
-    val improveContrast: Boolean = false,
+    val improveContrast: Boolean = true,
     val forcePalette: Boolean = false,
     val boldBright: BoldBrightPref = BoldBrightPref.Off,
     val cursor: CursorPref = CursorPref.Block,
@@ -177,6 +182,9 @@ data class Settings(
         ActivityState.Done -> notifyDone
         else -> false
     }
+
+    /** Chooses a theme for the light or the dark mode, whichever it's for, and stops following Rex. */
+    fun withTheme(t: TermTheme) = if (t.isDark) copy(darkTheme = t.name, followRex = false) else copy(lightTheme = t.name, followRex = false)
 
     fun withTrail(t: CursorTrail) = copy(cursorTrail = t, lastTrail = if (t == CursorTrail.Off) lastTrail else t)
 

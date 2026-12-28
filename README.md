@@ -50,7 +50,9 @@ reporting, and it connects only to the servers you add.
 - **Undo** for the last minute of closes, one after another, sessions included.
 - **Command palette and remote control.** With Remote Control on, `rex -C PHONE actions` lists every action with its
   arguments, and `rex -C PHONE do client.setting.terminal.cursor.shader value=comet` changes a setting from your computer.
-- Ghostty and iTerm theme import, a theme editor, custom fonts, home screen shortcuts, and alternate icons.
+- **Themes.** Rexile wears the theme that Rex has on your computer, or one of 824 that it brings along. It also imports
+  Ghostty and iTerm themes and has an editor.
+- Custom fonts, home screen shortcuts, and alternate icons.
 
 ## Connect
 
@@ -65,10 +67,11 @@ Without Tailscale, add the host as `ssh://you@host`. Rexile finds the Rex socket
 While a fitted terminal is visible on the phone, Rexile takes its size back if another client opens it.
 Leave the terminal or put Rexile in the background to give the computer control again.
 
-With the default Rexile themes selected, Rexile looks for colors on the first enabled host in the saved list.
-It prefers a terminal another client owns. If the host has no terminal with a theme, open one on your
-computer and choose **Reconnect** in Rexile. The import runs once and selects the matching light or dark
-mode. The terminal protocol supplies colors, so a custom theme uses the host's name.
+With **Settings > Themes > Match Rex on Your Computer** on, Rexile takes the theme of Rex on your computer each time it
+connects or comes back to the front, light or dark mode included. It reads the colors of a terminal that the computer
+shows, so Rex has to have one open. A theme from the collection gets its name back, and any other becomes a custom theme
+named after the computer. The theme for the other mode arrives once the computer switches to it. With several hosts, the
+first in the list where a computer has a terminal decides. Choosing a theme yourself turns this off.
 
 With **Autocorrect** enabled, the keyboard can correct recently typed text on the same line. Rexile keeps
 up to 512 UTF-16 units of committed text in memory for this. It clears the context when you send a separate
@@ -145,6 +148,12 @@ and check the terms for these assets before redistributing builds.
 
 To regenerate the WebP tiles, run `node scripts/render-program-icons.mjs /path/to/superlogical` with
 `rsvg-convert` and ImageMagick installed.
+
+### Themes
+
+The collection is [iTerm2-Color-Schemes](https://github.com/mbadolato/iTerm2-Color-Schemes), in the form that Ghostty
+ships it, under the [MIT license](app/src/main/assets/licenses/iterm2-color-schemes-MIT.txt). To update it, run
+`scripts/themes.py /usr/share/ghostty/themes`.
 
 ## Test
 

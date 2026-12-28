@@ -21,6 +21,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.produceState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.height
@@ -107,7 +115,7 @@ private val index = listOf(
     Found("Alert setup", "alerts", "onboarding notifications background"), Found("Notifications", "notifications", "alerts blocked error done sound"), Found("Terminal Notifications", "notifications", "osc 9 777"),
     Found("Keep Connected", "notifications", "background service notifications"), Found("Activity Notifications", "notifications", "alerts agents"),
     Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Active Pane Edges", "interface", "border highlight color focus tablet"), Found("Autobalance Splits", "interface", "panes even"), Found("Animation Style", "interface", "motion panes"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
-    Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
+    Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Match Rex on Your Computer", "themes", "sync follow mac theme"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
     Found("Improve Text Contrast", "terminal"), Found("Force Theme Palette for Text", "terminal"), Found("Bold Text Uses Bright Colors", "terminal"), Found("Cursor Style", "terminal", "block bar underline"),
     Found("Blink Speed", "terminal", "cursor"), Found("Cursor Shader", "terminal", "trail effect warp comet blaze rainbow"), Found("Smooth Scrolling", "terminal"), Found("Pinch", "terminal", "zoom gesture two fingers"), Found("Fit Terminals to This Screen", "terminal", "resize size"),
     Found("Prefer Generated Titles", "terminal"), Found("Autocorrect", "keyboard"), Found("Incognito Keyboard", "keyboard", "private learning gboard"), Found("Keyboard Shortcuts", "shortcuts", "bindings keys hardware init.lua"), Found("Suggested Keys", "keyboard", "context smart program"), Found("Open Keyboard Manually", "keyboard"), Found("Key Repeat", "keyboard", "hardware bluetooth"), Found("Repeat Held Letters", "keyboard", "hardware hold accents"),
@@ -292,9 +300,10 @@ private fun Interface(s: Settings, set: ((Settings) -> Settings) -> Unit) {
 private fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     val customs by c.graph.store.themes.flow.collectAsStateWithLifecycle()
     var add by remember { mutableStateOf(false) }
-    var dark by rememberSaveable { mutableStateOf(c.graph.isDark(s)) }
+    var dark by rememberSaveable(s.rexScheme) { mutableStateOf(c.graph.isDark(s)) }
+    var query by rememberSaveable { mutableStateOf("") }
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) importTheme(c, uri) }
-    Page("Themes", { c.back() }, actions = {
+    Page("Themes", { c.back() }, scroll = false, actions = {
         Box {
             RoundButton(Glyphs.Plus, "Add a theme", { add = true }, size = 44.dp)
             Menu(add, { add = false }) {
@@ -308,13 +317,45 @@ private fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
             }
         }
     }) {
-        Segments(listOf(false to "Light", true to "Dark"), dark, { dark = it }, Modifier.padding(bottom = 20.dp))
-        val list = (customs + Themes.builtIn).sortedBy { it.isDark != dark }
-        Group(if (dark) "Used in dark mode" else "Used in light mode") {
-            list.forEachIndexed { i, t ->
-                if (i > 0) RowDivider()
-                ThemeRow(c, t, selected = t.name == if (dark) s.darkTheme else s.lightTheme) { set { if (dark) it.copy(darkTheme = t.name) else it.copy(lightTheme = t.name) } }
+        val all by produceState<List<TermTheme>?>(null, customs) { value = withContext(Dispatchers.Default) { c.graph.themes() } }
+        val words = query.trim().lowercase()
+        val chosen = if (dark) s.darkTheme else s.lightTheme
+        val list = remember(all, dark, words) {
+            all.orEmpty().filter { it.isDark == dark && (words.isEmpty() || words.split(' ').all { w -> w in it.name.lowercase() }) }
+        }
+        val own = list.filter { it.custom }
+        val (known, rest) = list.filter { !it.custom }.partition { t -> t.name in Themes.popular || Themes.builtIn.any { it.name == t.name } }
+        LazyColumn(Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp)) {
+            item {
+                Group(footer = "Uses the theme that Rex has on your Mac or PC, each time Rexile connects. Choosing one below turns this off.") {
+                    ToggleRow("Match Rex on Your Computer", s.followRex, if (s.followRex && s.rexFrom.isNotEmpty()) "Now from ${s.rexFrom}" else null) { on ->
+                        if (!on) set { it.copy(followRex = false) } else c.attempt {
+                            if (c.graph.followRex()) dark = c.graph.isDark()
+                            else c.toast("No theme found yet. Open a terminal in Rex on your computer.")
+                        }
+                    }
+                }
+                Segments(listOf(false to "Light", true to "Dark"), dark, { dark = it }, Modifier.padding(bottom = 12.dp))
+                Field("Search themes", query, { query = it })
             }
+            fun section(title: String, themes: List<TermTheme>) {
+                if (themes.isEmpty()) return
+                item(key = "title $title") { Text(title, Modifier.padding(start = 16.dp, top = 14.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary) }
+                itemsIndexed(themes, key = { _, t -> "$title ${t.name}" }) { i, t ->
+                    // Each row draws its part of the group's card, so that only the rows in sight are made.
+                    val top = if (i == 0) 22.dp else 0.dp
+                    val end = if (i == themes.lastIndex) 22.dp else 0.dp
+                    Column(Modifier.clip(RoundedCornerShape(top, top, end, end)).background(rx.card)) {
+                        if (i > 0) RowDivider()
+                        ThemeRow(c, t, selected = t.name == chosen) { set { it.withTheme(t) } }
+                    }
+                }
+            }
+            section("Selected", list.filter { it.name == chosen })
+            section("Your themes", own)
+            section("Popular", known)
+            section("All themes", rest)
+            if (all != null && list.isEmpty()) item { Text("No theme is called that.", Modifier.padding(16.dp), color = rx.secondary) }
         }
     }
 }
@@ -330,7 +371,7 @@ private fun save(c: Controller, t: TermTheme?) {
         return
     }
     c.graph.store.themes.update { it + t }
-    c.graph.store.updateSettings { if (t.isDark) it.copy(darkTheme = t.name) else it.copy(lightTheme = t.name) }
+    c.graph.store.updateSettings { it.withTheme(t) }
     c.toast("Added ${t.name}")
 }
 
@@ -373,7 +414,7 @@ private fun ThemeRow(c: Controller, t: TermTheme, selected: Boolean, onPick: () 
 }
 
 @Composable
-private fun ThemeSwatch(t: TermTheme, modifier: Modifier = Modifier) = Column(
+private fun ThemeSwatch(t: TermTheme, modifier: Modifier = Modifier, whole: Boolean = false) = Column(
     modifier.clip(RoundedCornerShape(9.dp)).background(Color(t.background)).border(0.5.dp, rx.strokeSubtle, RoundedCornerShape(9.dp)).padding(horizontal = 9.dp, vertical = 7.dp),
 ) {
     Text(
@@ -381,7 +422,12 @@ private fun ThemeSwatch(t: TermTheme, modifier: Modifier = Modifier) = Column(
             withStyle(SpanStyle(color = Color(t.ansi[2]))) { append("~/code ") }
             withStyle(SpanStyle(color = Color(t.accent))) { append("❯ ") }
             withStyle(SpanStyle(color = Color(t.foreground))) { append("ls") }
-            withStyle(SpanStyle(background = Color(t.cursor))) { append(" ") }
+            if (whole) {
+                append(" ")
+                withStyle(SpanStyle(background = Color(t.selectionFill), color = Color(t.selectionText ?: t.foreground))) { append("selected") }
+                append(" ")
+            }
+            withStyle(SpanStyle(background = Color(t.cursor), color = Color(t.cursorText ?: t.background))) { append(if (whole) "c" else " ") }
         },
         fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp, maxLines = 1,
     )
@@ -396,12 +442,13 @@ fun ThemeEditorScreen(c: Controller, at: Screen.ThemeEditor) {
     val colors = remember {
         mutableStateMapOf<String, String>().apply {
             put("Background", hex(source.background)); put("Foreground", hex(source.foreground)); put("Cursor", hex(source.cursor)); put("Selection", hex(source.selection))
+            put("Cursor text", hex(source.cursorText ?: source.background)); put("Selected text", hex(source.selectionText ?: source.foreground))
             source.ansi.forEachIndexed { i, v -> put(names[i], hex(v)) }
         }
     }
     var picked by remember { mutableStateOf("Background") }
     fun of(k: String) = parseHex(colors[k].orEmpty()) ?: 0xFF888888.toInt()
-    val draft = TermTheme(name.trim(), of("Background"), of("Foreground"), of("Cursor"), of("Selection"), names.map(::of), custom = true)
+    val draft = TermTheme(name.trim(), of("Background"), of("Foreground"), of("Cursor"), of("Selection"), names.map(::of), custom = true, cursorText = of("Cursor text"), selectionText = of("Selected text"), extended = source.extended)
     fun done() {
         val clash = c.graph.themes().any { it.name == draft.name && (at.duplicate || it.name != at.name) }
         if (draft.name.isEmpty() || clash) {
@@ -411,20 +458,23 @@ fun ThemeEditorScreen(c: Controller, at: Screen.ThemeEditor) {
         c.graph.store.themes.update { l -> if (at.duplicate) l + draft else l.map { if (it.name == at.name) draft else it } }
         c.graph.store.updateSettings { s ->
             val was = if (at.duplicate) null else at.name
-            var n = s
-            if (n.darkTheme == was) n = n.copy(darkTheme = draft.name)
-            if (n.lightTheme == was) n = n.copy(lightTheme = draft.name)
-            if (at.duplicate) n = if (draft.isDark) n.copy(darkTheme = draft.name) else n.copy(lightTheme = draft.name)
-            n
+            when {
+                at.duplicate -> s.withTheme(draft)
+                was != s.darkTheme && was != s.lightTheme -> s
+                // An edit can turn a dark theme into a light one, which then belongs to the other mode.
+                else -> s.copy(
+                    darkTheme = if (was == s.darkTheme) Settings().darkTheme else s.darkTheme, lightTheme = if (was == s.lightTheme) Settings().lightTheme else s.lightTheme,
+                ).withTheme(draft)
+            }
         }
         c.back()
     }
     Page(if (at.duplicate) "New theme" else "Edit theme", { c.back() }, actions = { BigButton("Save", ::done, height = 42.dp) }) {
         Column(Modifier.imePadding()) {
-            ThemeSwatch(draft, Modifier.fillMaxWidth().padding(bottom = 16.dp))
+            ThemeSwatch(draft, Modifier.fillMaxWidth().padding(bottom = 16.dp), whole = true)
             Field("Name", name, { name = it })
             FlowRow(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                (listOf("Background", "Foreground", "Cursor", "Selection") + names).forEach { k ->
+                (listOf("Background", "Foreground", "Cursor", "Cursor text", "Selection", "Selected text") + names).forEach { k ->
                     Box(
                         Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color(of(k)))
                             .border(if (picked == k) 3.dp else 0.5.dp, if (picked == k) rx.accent else rx.tertiary, RoundedCornerShape(12.dp)).clickable(onClickLabel = k) { picked = k },

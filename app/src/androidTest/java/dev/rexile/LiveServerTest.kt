@@ -29,11 +29,14 @@ import dev.rexile.core.download
 import dev.rexile.core.upload
 import dev.rexile.data.AppStore
 import dev.rexile.data.Host
+import dev.rexile.data.Settings
 import dev.rexile.net.Router
 import dev.rexile.net.SshPrompts
 import dev.rexile.net.Tailscale
 import dev.rexile.term.NativeTerminal
+import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
+import dev.rexile.term.hex
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -256,38 +259,72 @@ class LiveServerTest {
         assertEquals(0xff12aa56.toInt(), theme.ansi[2])
     }
 
-    @Test fun importsFirstHostThemeOnce() = runBlocking {
+    private suspend fun HostHub.wear(at: Pair<String, String>, t: TermTheme) = terminal(at.first, at.second, "set_theme") {
+        put("background", hex(t.background))
+        put("foreground", hex(t.foreground))
+        put("cursor", hex(t.cursor))
+        putJsonArray("palette") { t.palette().forEachIndexed { i, c -> if (c != 0) add("$i=${hex(c)}") } }
+    }
+
+    @Test fun followsTheThemeOfTheComputer() = runBlocking {
         val graph = context.graph
         val original = graph.settings.value
         assumeTrue(graph.store.hosts.value.isEmpty() && graph.store.themes.value.isEmpty())
-        assumeTrue(!original.importedRexTheme && original.darkTheme == "Rexile Dark" && original.lightTheme == "Rexile Light")
-        val (sid, bid) = hub.newSession("desktop")
-        made = sid
-        hub.ensureAttached(sid)
-        hub.call("session.own_block") {
-            put("session_id", sid)
-            putJsonArray("block_ids") { add(bid) }
-            put("mode", "take")
-        }
-        hub.terminal(sid, bid, "set_theme") {
-            put("background", "172431")
-            put("foreground", "eeddaa")
-        }
+        graph.store.updateSettings { Settings(defaults = it.defaults) }
+        // Stands for Rex on a computer, which owns a terminal of its own.
+        val mac = HostHub(hub.host, Router(AppStore(context), Tailscale(context), SshPrompts()), { ClientInfo("Rex", "test", "Desk") }, scope)
+        mac.start()
         try {
+            withTimeout(10_000) { mac.online.first { it } }
+            val at = mac.newSession("desktop")
+            made = at.first
+            mac.ensureAttached(at.first)
+            mac.call("session.own_block") {
+                put("session_id", at.first)
+                putJsonArray("block_ids") { add(at.second) }
+                put("mode", "take")
+            }
+            mac.wear(at, Themes.find("Claude Dark")!!)
             graph.store.putHost(hub.host)
             val phone = withTimeout(5000) { graph.hubs.first { it.isNotEmpty() }.first() }
             phone.start()
-            withTimeout(8000) { graph.settings.first { it.importedRexTheme } }
-            assertEquals(0xff172431.toInt(), graph.theme().background)
-            graph.store.updateSettings { it.copy(darkTheme = "Nord") }
+            withTimeout(8000) { graph.settings.first { it.rexScheme == "dark" } }
+            // It gets its name back, and nothing is added to the list.
+            assertEquals("Claude Dark", graph.theme().name)
+            assertEquals("Desk", graph.settings.value.rexFrom)
+            assertTrue(graph.store.themes.value.isEmpty())
+
+            // The computer goes to its light theme, which is one that Rexile doesn't know.
+            val odd = Themes.find("Claude Light")!!.copy(background = 0xfffafbfc.toInt(), extended = mapOf(200 to 0xff010203.toInt()))
+            mac.wear(at, odd)
+            phone.restart()
+            withTimeout(8000) { graph.settings.first { it.rexScheme == "light" } }
+            assertEquals("Rex · Desk", graph.theme().name)
+            assertTrue(graph.theme().looksLike(odd))
+            assertEquals("Claude Dark", graph.settings.value.darkTheme)
+            // Another one takes its place.
+            mac.wear(at, odd.copy(background = 0xfff0f1f2.toInt()))
+            phone.restart()
+            withTimeout(8000) { while (graph.theme().background != 0xfff0f1f2.toInt()) delay(50) }
+            assertEquals(1, graph.store.themes.value.size)
+
+            // A choice made here stays.
+            graph.store.updateSettings { it.withTheme(Themes.find("Nord Light")!!) }
             phone.restart()
             withTimeout(8000) { phone.online.first { it } }
-            phone.awaitTheme()
-            assertEquals("Nord", graph.theme().name)
+            assertTrue(!graph.syncThemes())
+            assertEquals("Nord Light", graph.theme().name)
+            // Until following is turned on again.
+            withTimeout(8000) { while (phone.state.value.link != LinkState.Online) delay(50) }
+            assertTrue(withTimeout(8000) { graph.followRex() })
+            assertEquals(0xfff0f1f2.toInt(), graph.theme().background)
         } finally {
             graph.store.removeHost(hub.host.id)
             graph.store.updateSettings { original }
             graph.store.themes.update { emptyList() }
+            mac.stop(true)
+            // Files are written a moment later, and the process may end with this test.
+            delay(500)
         }
     }
 

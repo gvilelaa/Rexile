@@ -7,6 +7,7 @@ import android.util.AtomicFile
 import android.util.Base64
 import dev.rexile.core.RexJson
 import dev.rexile.term.TermTheme
+import dev.rexile.term.Themes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -76,8 +77,17 @@ class AppStore(context: Context) {
     init {
         // Saved settings hold every value, so a changed default has to be applied to them once.
         settings.update { s ->
-            if (s.defaults >= 1) s
-            else s.copy(defaults = 1, autocorrect = true, barKeys = if (s.barKeys == Settings.firstBarKeys) Settings.defaultBarKeys else s.barKeys)
+            var n = s
+            if (n.defaults < 1) n = n.copy(autocorrect = true, barKeys = if (n.barKeys == Settings.firstBarKeys) Settings.defaultBarKeys else n.barKeys)
+            if (n.defaults < 2) {
+                // Whoever chose a theme by hand keeps it. The others go on with the one from their computer.
+                val names = listOf(n.darkTheme to "Rexile Dark", n.lightTheme to "Rexile Light")
+                n = n.copy(
+                    improveContrast = true, followRex = names.all { (now, first) -> now == first || now.startsWith("Rex · ") },
+                    darkTheme = Themes.renamed[n.darkTheme] ?: n.darkTheme, lightTheme = Themes.renamed[n.lightTheme] ?: n.lightTheme,
+                )
+            }
+            n.copy(defaults = 2)
         }
     }
 

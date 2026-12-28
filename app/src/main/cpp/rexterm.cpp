@@ -927,17 +927,18 @@ JNI(jbyteArray, nGrapheme)(JNIEnv* env, jobject, jlong h, jint i) {
   return bytes(env, reinterpret_cast<const uint8_t*>(s.data()), s.size());
 }
 
-JNI(void, nSetTheme)(JNIEnv* env, jobject, jlong h, jint fg, jint bg, jint cursor, jintArray ansi) {
+JNI(void, nSetTheme)(JNIEnv* env, jobject, jlong h, jint fg, jint bg, jint cursor, jintArray palette) {
   auto* t = T(h);
-  jint a[16];
-  env->GetIntArrayRegion(ansi, 0, 16, a);
+  jint a[256];
+  env->GetIntArrayRegion(palette, 0, 256, a);
   Hold l(t);
   t->theme.set = true;
   t->theme.fg = rgb(fg);
   t->theme.bg = rgb(bg);
   t->theme.cursor = rgb(cursor);
   ghostty_color_palette_default(t->theme.palette);
-  for (int i = 0; i < 16; i++) t->theme.palette[i] = rgb(a[i]);
+  for (int i = 0; i < 256; i++)
+    if (a[i]) t->theme.palette[i] = rgb(a[i]);
   if (!t->restoring) t->applyTheme();
 }
 
