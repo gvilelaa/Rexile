@@ -72,7 +72,7 @@ data class HostState(
 /** Something the server asked this app to do or show. */
 sealed interface HubSignal {
     data class Perform(val callId: String, val action: String, val args: JsonObject?, val sessionId: String?, val blockId: String?, val requester: String) : HubSignal
-    data class Prompt(val callId: String, val prompt: JsonObject, val timeoutMs: Long) : HubSignal
+    data class Prompt(val callId: String, val prompt: JsonObject, val timeoutMs: Long, val action: String? = null) : HubSignal
     data class PromptEnded(val callId: String) : HubSignal
     data class Status(val sessionId: String, val blockId: String, val status: ProgramStatus) : HubSignal
     data class Clipboard(val blockId: String, val sessionId: String, val text: String?, val id: Long?) : HubSignal
@@ -378,7 +378,7 @@ class HostHub(
                     p.obj("requester")?.let { r -> r.obj("info")?.str("label") ?: r.obj("principal")?.str("display") } ?: "Another client",
                 ),
             )
-            "client_prompt_requested" -> signalFlow.emit(HubSignal.Prompt(p.str("call_id") ?: return, p.obj("prompt") ?: return, p.long("timeout_ms") ?: 60_000))
+            "client_prompt_requested" -> signalFlow.emit(HubSignal.Prompt(p.str("call_id") ?: return, p.obj("prompt") ?: return, p.long("timeout_ms") ?: 60_000, p.str("action")))
             "client_prompt_ended" -> signalFlow.emit(HubSignal.PromptEnded(p.str("call_id") ?: return))
         }
     }

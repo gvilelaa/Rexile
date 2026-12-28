@@ -190,6 +190,28 @@ private fun HandoffSheet(c: Controller, at: Screen.Terminal) {
     }
 }
 
+/** The pictures that a prompt can name for its items. */
+private fun promptIcon(name: String?): ImageVector? = when (name) {
+    null -> null
+    "document" -> Glyphs.File
+    "folder" -> Glyphs.Folder
+    "branch" -> Glyphs.Branch
+    "terminal" -> Glyphs.Terminal
+    "code" -> Glyphs.Code
+    "server" -> Glyphs.Server
+    "database" -> Glyphs.Database
+    "package" -> Glyphs.Package
+    "globe" -> Glyphs.Globe
+    "link" -> Glyphs.Link
+    "person" -> Glyphs.Person
+    "tag" -> Glyphs.Tag
+    "clock" -> Glyphs.History
+    "star" -> Glyphs.Star
+    "gear" -> Glyphs.Settings
+    "plus" -> Glyphs.Plus
+    else -> Glyphs.Zap
+}
+
 /** A question from an action in the server's config file, such as a branch name. */
 @Composable
 private fun ServerPrompt(c: Controller, p: PendingPrompt) {
@@ -200,6 +222,7 @@ private fun ServerPrompt(c: Controller, p: PendingPrompt) {
         p.hub.reply(p.request.callId, buildJsonObject(build))
         finish()
     }
+    fun cancel() = answer { put("cancelled", true) }
     LaunchedEffect(p.request.callId) {
         if (kind != "input" && kind != "pick") {
             p.hub.reply(p.request.callId, errorCode = "not_supported", message = "Rexile can't show this kind of prompt.")
@@ -209,33 +232,40 @@ private fun ServerPrompt(c: Controller, p: PendingPrompt) {
             finish()
         }
     }
-    if (kind == "input") {
-        var text by remember(p) { mutableStateOf(q.str("value").orEmpty()) }
-        AlertDialog(
-            { answer { put("cancelled", true) } }, title = { Text(q.str("title").orEmpty()) },
-            text = { OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth(), placeholder = { Text(q.str("placeholder").orEmpty()) }, singleLine = true) },
-            confirmButton = { TextButton({ answer { put("text", text) } }) { Text(q.str("confirm") ?: "Done") } }, dismissButton = { TextButton({ answer { put("cancelled", true) } }) { Text("Cancel") } },
-        )
-    } else if (kind == "pick") {
-        val items = q.arr("items").objects()
-        val multiple = q.bool("multiple")
-        val chosen = remember(p) { mutableStateListOf<String>().apply { addAll(items.filter { it.bool("selected") }.mapNotNull { it.str("id") }) } }
-        var search by remember(p) { mutableStateOf("") }
-        AlertDialog(
-            { answer { put("cancelled", true) } }, title = { Text(q.str("title").orEmpty()) },
-            text = {
-                Column {
-                    if (items.size > 7 || q.bool("allow_other")) OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp), placeholder = { Text(q.str("placeholder") ?: "Search") }, singleLine = true)
+    if (kind != "input" && kind != "pick") return
+    val start = q.str("value").orEmpty()
+    // Whole, with the cursor at the end, so that typing goes on from it.
+    var field by remember(p) { mutableStateOf(TextFieldValue(start, TextRange(start.length))) }
+    val focus = remember { FocusRequester() }
+    val items = remember(p) { q.arr("items").objects() }
+    val multiple = kind == "pick" && q.bool("multiple")
+    val other = kind == "pick" && !multiple && q.bool("allow_other")
+    val chosen = remember(p) { mutableStateListOf<String>().apply { if (multiple) addAll(items.filter { it.bool("selected") }.mapNotNull { it.str("id") }) } }
+    LaunchedEffect(p) { if (kind == "input" || items.size > 7 || other) { delay(120); runCatching { focus.requestFocus() } } }
+    val asker = p.request.action?.let { name -> p.hub.keymap.value?.actions?.firstOrNull { it.name == name }?.title ?: name }
+    AlertDialog(
+        ::cancel, title = { Text(q.str("title").orEmpty()) },
+        text = {
+            Column {
+                Text(listOfNotNull(asker, p.hub.host.name).joinToString(" · "), Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
+                if (kind == "input" || items.size > 7 || other || start.isNotEmpty()) OutlinedTextField(
+                    field, { field = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(focus), placeholder = { Text(q.str("placeholder") ?: if (kind == "pick") "Search" else "") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { if (kind == "input") answer { put("text", field.text) } }),
+                )
+                if (kind == "pick") {
+                    val shown = items.filter { i -> fuzzy(field.text, "${i.str("title") ?: i.str("id")} ${i.str("subtitle").orEmpty()}") > 0 }
+                    if (shown.isEmpty()) Text(if (items.isEmpty()) "There's nothing to choose from." else "Nothing matches.", Modifier.padding(vertical = 12.dp), color = rx.secondary)
                     LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                        items(items.filter { fuzzy(search, "${it.str("title")} ${it.str("subtitle").orEmpty()}") > 0 }) { i ->
+                        items(shown) { i ->
                             val id = i.str("id").orEmpty()
                             Row(
                                 Modifier.fillMaxWidth().clickable { if (multiple) { if (id in chosen) chosen -= id else chosen += id } else answer { putJsonArray("ids") { add(id) } } }.padding(vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 if (multiple) Checkbox(id in chosen, null)
+                                promptIcon(i.str("icon"))?.let { Icon(it, null, Modifier.size(18.dp), tint = rx.secondary) }
                                 Column(Modifier.weight(1f)) {
-                                    Text(i.str("title").orEmpty(), style = MaterialTheme.typography.bodyLarge)
+                                    Text(i.str("title") ?: id, style = MaterialTheme.typography.bodyLarge)
                                     i.str("subtitle")?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = rx.secondary) }
                                 }
                                 i.str("detail")?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = rx.secondary) }
@@ -243,14 +273,19 @@ private fun ServerPrompt(c: Controller, p: PendingPrompt) {
                         }
                     }
                 }
-            },
-            confirmButton = {
-                if (multiple) TextButton({ answer { putJsonArray("ids") { chosen.forEach { add(it) } } } }) { Text(q.str("confirm") ?: "Done") }
-                else if (q.bool("allow_other") && search.isNotBlank()) TextButton({ answer { put("text", search) } }) { Text("Use “${search.take(18)}”") }
-            },
-            dismissButton = { TextButton({ answer { put("cancelled", true) } }) { Text("Cancel") } },
-        )
-    }
+            }
+        },
+        confirmButton = {
+            val label = q.str("confirm")
+            when {
+                kind == "input" -> TextButton({ answer { put("text", field.text) } }) { Text(label ?: "Done") }
+                // The answer keeps the order of the items, not of the taps.
+                multiple -> TextButton({ answer { putJsonArray("ids") { items.mapNotNull { it.str("id") }.filter { it in chosen }.forEach { add(it) } } } }) { Text("${label ?: "Done"} (${chosen.size})") }
+                other && field.text.isNotBlank() -> TextButton({ answer { put("text", field.text) } }) { Text(label ?: "Use “${field.text.take(18)}”") }
+            }
+        },
+        dismissButton = { TextButton(::cancel) { Text("Cancel") } },
+    )
 }
 
 private fun linksIn(text: String) = Regex("https://[^\\s<>\"']+").findAll(text).map { dev.rexile.term.Links.trim(it.value) }.distinct().toList()

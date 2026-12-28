@@ -240,6 +240,8 @@ class Graph(private val app: Application) {
 
     private fun watch(hub: HostHub) {
         watchers[hub.host.id] = scope.launch {
+            // The server forgets that it asked once the connection that it asked over is gone.
+            launch { hub.state.map { it.link == LinkState.Online }.distinctUntilChanged().collect { up -> if (!up) prompts.update { l -> l.filterNot { it.hub === hub } } } }
             launch { hub.state.map { it.blocks }.distinctUntilChanged().collect { if (!foreground.value) notifier.settle(hub, it) } }
             hub.signals.collect { s ->
                 when (s) {
