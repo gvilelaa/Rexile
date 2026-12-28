@@ -33,3 +33,20 @@ it sends an empty message at once and reads until the close.
 - Rex's APC messages can be split across WebSocket messages. Hold back any tail that could start one.
 - `client.key` with `key` set to `unidentified` types `text` of any length, in order with other keys.
   `com.superlogical.terminal.write` doesn't keep that order.
+
+## Status and progress
+
+- `progress_report` (OSC 9;4) arrives as an event of its own. The server doesn't turn it into a program status, and there's
+  no method to read it later, so it's lost if it changed while the client was away.
+- `server.version` names the version `rex_version`.
+
+## Prompts
+
+A prompt belongs to the connection that it arrived on. When that drops, the server stops counting on this client, and an
+answer over the next connection fails with `not_found`. Close the prompt as soon as the connection goes.
+
+## Images
+
+The stream carries Kitty graphics as the program sent them, and the snapshot carries the images that are on screen. Sizes
+are in the cells of the client that owns the block, so scale them by `cell_width_px` and `cell_height_px` from the latest
+`resize` message to this screen's own cells.

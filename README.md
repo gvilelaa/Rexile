@@ -18,25 +18,36 @@ reporting, and it connects only to the servers you add.
 ## What it does
 
 - **Real terminal.** The engine is `libghostty-vt`, the core of Ghostty: true color, reflow, graphemes, hyperlinks,
-  selection, scrollback, and pixel-smooth scrolling. Text rides on the keyboard as it opens, and reflows once.
+  selection, scrollback, inline images and animations (Kitty graphics), and pixel-smooth scrolling. Text rides on the
+  keyboard as it opens, and reflows once.
 - **Find** in the whole history, jumps between shell prompts, and a scroll bar you can drag.
 - **Sessions from every host** in one list, with search and filters. The eye groups agents by what they're doing:
   waiting on you, working, done. Drag the **+** onto a session to open a tab there.
-- **Notifications** when an agent needs approval or finishes. A tap opens that pane.
+- **Notifications** when an agent needs approval or finishes. A tap opens that pane, and an alert goes away once you've
+  answered on another device.
 - **Reconnection.** After a drop, streams resume where they stopped or reload from the server's snapshot.
   Rexile makes up to two automatic retries. Use **Try again** or the host's **Reconnect** action after that.
 - **Input for phones.** A key bar you can rearrange, with an arrow joystick, modifiers that lock on a double tap, second
   keys on a slide up, and a row of keys that suits the program on screen. A composer floats over the terminal for long
-  prompts, stays open after sending, and takes recent photos, the camera or files. Pinch to change the text size.
+  prompts, stays open after sending, and takes recent photos, the camera or files. Paste a picture and it's uploaded, with
+  its path typed for you. Pinch to change the text size.
+- **Mouse and trackpad:** drag to select, double-click a word, triple-click a line, hold Alt for a rectangle and Shift to
+  extend, and right-click for a menu. Programs that use the mouse get it.
 - **Your key bindings.** Rexile's actions have the names Rex uses, so `rex.bind` in the server's `init.lua` works here
-  too, with sequences such as `ctrl+b>c` and key modes, on hardware keyboards and on the screen's.
+  too, with sequences such as `ctrl+b>c`, key modes and Lua functions, on hardware keyboards and on the screen's. Your
+  `rex.action`s are in the palette, and `rex.ui` prompts open on the phone.
 - **Tabs, splits and floating panes.** Phones show one pane at a time and swipe between them. **Arrange panes** maps the
   tab, to move, resize, float and zoom its panes with a thumb. Tablets show the desktop's layout.
 - **Ways in:** HTTPS or HTTP, built-in Tailscale (no VPN and no Tailscale app), or SSH with jump hosts, SOCKS5 and
-  HTTP proxies, imported keys, and a key held in the phone's secure hardware.
+  HTTP proxies, imported keys, a key held in the phone's secure hardware, and servers that ask for a code or send a link
+  to approve the login. Settings suggests the hosts that a connected server's list has and this phone doesn't.
 - **Port forwarding**, including links to `localhost` in a terminal, which open on the phone.
-- **Command palette, remote control** from `rex` on another machine, Ghostty and iTerm theme import, a theme editor,
-  custom fonts, home screen shortcuts, and alternate icons.
+- **Careful links.** Rexile asks before it opens a link whose text names another site, or one that opens another app. It
+  downloads `file://` links from the server.
+- **Undo** for the last minute of closes, one after another, sessions included.
+- **Command palette and remote control.** With Remote Control on, `rex -C PHONE actions` lists every action with its
+  arguments, and `rex -C PHONE do client.setting.terminal.cursor.shader value=comet` changes a setting from your computer.
+- Ghostty and iTerm theme import, a theme editor, custom fonts, home screen shortcuts, and alternate icons.
 
 ## Connect
 
@@ -80,8 +91,10 @@ changed again while offline may be missed. Alerts depend on the connection and o
 
 - **Relay pairing codes** (`rex://pair?a=…`), the kind that work without Tailscale or SSH. The link is documented, but
   how a device proves itself inside the tunnel isn't. Rexile recognizes these codes and explains the alternatives.
-- **Kitty graphics** (inline images). The engine reads them, but the renderer doesn't draw them.
-- **Microphone and speaker** passthrough, and custom cursor shader files. There are three built-in cursor trails.
+- **Several windows** (`client.window.new`, `client.window.close` and `client.tab.move_to_new_window`).
+- **Smooth Terminal Resizing.** Text reflows when the server says so, not ahead of it.
+- **Microphone and speaker** passthrough, and custom cursor shader files. There are nine built-in cursor trails.
+- **Blocks other than terminals**, such as the file browser. They count toward a tab's layout, but Rexile doesn't draw them.
 
 ## Build
 
