@@ -391,7 +391,7 @@ fun SettingRow(
 fun Toggle(checked: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) = Switch(
     checked, onChange, modifier,
     colors = SwitchDefaults.colors(
-        checkedThumbColor = Color.White, checkedTrackColor = rx.accent, checkedBorderColor = Color.Transparent,
+        checkedThumbColor = rx.onAccent, checkedTrackColor = rx.accent, checkedBorderColor = Color.Transparent,
         uncheckedThumbColor = if (rx.isDark) rx.secondary else Color.White, uncheckedTrackColor = rx.pressed, uncheckedBorderColor = Color.Transparent,
     ),
 )

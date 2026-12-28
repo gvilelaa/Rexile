@@ -15,6 +15,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -29,6 +30,8 @@ import dev.rexile.R
 import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
 import dev.rexile.term.blend
+import dev.rexile.term.contrast
+import dev.rexile.term.legible
 
 val LocalTermTheme = staticCompositionLocalOf<TermTheme> { error("No terminal theme") }
 val LocalTokens = staticCompositionLocalOf<Tokens> { error("No design tokens") }
@@ -71,17 +74,26 @@ class Tokens(t: TermTheme) {
     val pressed = pick(0.19, 0.125)
     val strokeSubtle = pick(0.115, 0.1)
     val stroke = pick(0.245, 0.2)
-    val content = c(fg)
-    val secondary = pick(0.6, 0.68)
-    val tertiary = pick(0.42, 0.52)
-    val accent = c(t.accent)
-    val onAccent = if (TermTheme.luminance(t.accent) > 0.55) Color(0xFF0D1117) else Color.White
-    val accentSoft = c(blend(bg, t.accent, if (isDark) 0.2 else 0.12))
-    val danger = c(t.ansi[1])
-    val dangerSoft = c(blend(bg, t.ansi[1], if (isDark) 0.17 else 0.11))
-    val success = c(t.ansi[2])
-    val warning = c(t.ansi[3])
-    val warningSoft = c(blend(bg, t.ansi[3], if (isDark) 0.17 else 0.13))
+
+    // A theme is made for a terminal, so some of its colors don't read as text on the surfaces made from it.
+    private val under = intArrayOf(page.toArgb(), card.toArgb(), raised.toArgb())
+    private fun ink(v: Int, min: Double) = legible(v, min, *under)
+    private val text = ink(fg, 7.0.coerceAtMost(contrast(fg, bg).coerceAtLeast(4.5)))
+    val content = c(text)
+    val secondary = c(ink(blend(bg, text, if (isDark) 0.6 else 0.68), 3.5))
+    val tertiary = c(ink(blend(bg, text, if (isDark) 0.42 else 0.52), 2.3))
+    private val main = ink(t.accent, 3.0)
+    val accent = c(main)
+    val onAccent = if (contrast(0xFFFFFFFF.toInt(), main) >= 3) Color.White else Color(0xFF0D1117)
+    val accentSoft = c(blend(bg, main, if (isDark) 0.2 else 0.12))
+    private val red = ink(t.ansi[1], 3.0)
+    val danger = c(red)
+    val dangerSoft = c(blend(bg, red, if (isDark) 0.17 else 0.11))
+    val onDanger = if (contrast(0xFFFFFFFF.toInt(), red) >= 3) Color.White else Color(0xFF0D1117)
+    val success = c(ink(t.ansi[2], 2.5))
+    private val yellow = ink(t.ansi[3], 2.5)
+    val warning = c(yellow)
+    val warningSoft = c(blend(bg, yellow, if (isDark) 0.17 else 0.13))
 }
 
 private fun scheme(t: Tokens): ColorScheme {
@@ -92,7 +104,7 @@ private fun scheme(t: Tokens): ColorScheme {
         tertiary = t.accent, onTertiary = t.onAccent, tertiaryContainer = t.accentSoft, onTertiaryContainer = t.accent,
         background = t.page, onBackground = t.content, surface = t.page, onSurface = t.content, surfaceVariant = t.control, onSurfaceVariant = t.secondary, surfaceTint = t.accent,
         surfaceDim = t.page, surfaceBright = t.raised, surfaceContainerLowest = t.page, surfaceContainerLow = t.card, surfaceContainer = t.raised, surfaceContainerHigh = t.raised, surfaceContainerHighest = t.pressed,
-        outline = t.tertiary, outlineVariant = t.strokeSubtle, error = t.danger, onError = if (t.isDark) Color(0xFF0D1117) else Color.White, errorContainer = t.dangerSoft, onErrorContainer = t.danger,
+        outline = t.tertiary, outlineVariant = t.strokeSubtle, error = t.danger, onError = t.onDanger, errorContainer = t.dangerSoft, onErrorContainer = t.danger,
         inverseSurface = t.content, inverseOnSurface = t.page, inversePrimary = t.accent, scrim = Color.Black,
     )
 }
