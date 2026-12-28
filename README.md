@@ -1,0 +1,95 @@
+# Rexile
+
+A native Android client for [Rex](https://www.superlogical.com/rex) servers. Your sessions run on your Mac, PC or
+server. Rexile shows them on your phone, tells you when an agent needs an answer, and picks up where you left off
+after the app closes or the network drops.
+
+Rexile is only a client, so you need a Rex server on another machine. It has no account, no analytics and no crash
+reporting, and it connects only to the servers you add.
+
+> Rexile is an independent project. Superlogical didn't make it and doesn't endorse it. It's written against the
+> API guide that every Rex server publishes at `/llms.txt`, and contains no code, art or icons from Rex. Rex's
+> [license](https://superlogical.com/terms) restricts using Rex to develop competing products (section 2.2), so read it
+> before you share builds of this app.
+
+## What it does
+
+- **Real terminal.** The engine is `libghostty-vt`, the core of Ghostty: true color, reflow, graphemes, hyperlinks,
+  selection, scrollback, and pixel-smooth scrolling.
+- **Sessions from every host** in one list, with search, filters and an activity view: working, waiting on you, done.
+- **Notifications** when an agent needs approval or finishes. A tap opens that pane.
+- **Connections that survive.** Streams resume by byte count after a dropped connection, so no output is lost.
+- **Input for phones.** A key bar you can rearrange, an arrow joystick, shortcut groups, sticky modifiers, a composer
+  for long prompts with photo and file uploads, and full hardware keyboard support.
+- **Tabs, splits and floating panes.** Phones show one pane at a time and swipe between them. Tablets show the
+  desktop's layout.
+- **Ways in:** HTTPS or HTTP, built-in Tailscale (no VPN and no Tailscale app), or SSH with jump hosts, SOCKS5 and
+  HTTP proxies, imported keys, and a key held in the phone's secure hardware.
+- **Port forwarding**, including links to `localhost` in a terminal, which open on the phone.
+- **Command palette, remote control** from `rex` on another machine, Ghostty and iTerm theme import, a theme editor,
+  custom fonts, home screen shortcuts, and alternate icons.
+
+## Connect
+
+1. On the server, run `rex server tailscale on`, then `rex server tailscale pair`.
+2. In Rexile, tap **Scan a QR code**.
+3. If the phone isn't on your tailnet yet, turn on **Settings > Tailscale** and sign in.
+
+Without Tailscale, add the host as `ssh://you@host`. Rexile finds the Rex socket on its own.
+
+### Not supported yet
+
+- **Relay pairing codes** (`rex://pair?a=…`), the kind that work without Tailscale or SSH. The link is documented, but
+  how a device proves itself inside the tunnel isn't. Rexile recognizes these codes and explains the alternatives.
+- **Kitty graphics** (inline images). The engine reads them, but the renderer doesn't draw them.
+- **Microphone and speaker** passthrough, and custom cursor shader files. There are three built-in cursor trails.
+
+## Build
+
+You need JDK 21, the Android SDK with NDK 29 and CMake 3.31.6, Go 1.27, and Zig 0.17.
+
+```sh
+scripts/bootstrap.sh            # builds libghostty-vt and the Tailscale library, once
+./gradlew :app:assembleRelease  # app/build/outputs/apk/release
+```
+
+Without a `keystore.properties` file, release builds are signed with your debug key. To use your own:
+
+```properties
+storeFile=release.jks
+storePassword=…
+keyAlias=rexile
+keyPassword=…
+```
+
+## Test
+
+```sh
+./gradlew :app:testDebugUnitTest
+
+scripts/test-server.sh &        # a throwaway Rex server on 127.0.0.1:7399, apart from your own
+./gradlew :app:connectedDebugAndroidTest
+```
+
+The connected tests run against that real server. `SshTest` is skipped unless you also run `scripts/test-ssh.sh` and
+pass the arguments it prints.
+
+## Layout
+
+| Path | What's there |
+| --- | --- |
+| `app/src/main/cpp` | JNI bridge to `libghostty-vt`: snapshot decoding, stream filtering, cell export |
+| `app/.../term` | Terminal view, painter, box drawing, fonts, themes |
+| `app/.../core` | Rex protocol: control connection, data streams, transfers, tunnels, session state |
+| `app/.../net` | Routes: direct, Tailscale, SSH |
+| `app/.../ui` | Compose screens |
+| `tsbridge` | Go library that embeds a userspace Tailscale node |
+
+[docs/protocol.md](docs/protocol.md) has the parts of the protocol that the server's guide leaves out.
+
+## Privacy
+
+Secrets are encrypted with a key in the Android Keystore, and backups are off. Host keys are trusted on first use,
+after you confirm the fingerprint. The built-in Tailscale talks to Tailscale's servers when you turn it on, with its
+log upload off. Plain HTTP is allowed because Rex uses it inside tailnets, which encrypt the traffic themselves. Don't
+use an `http://` address over an open network.
