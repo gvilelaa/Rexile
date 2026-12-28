@@ -51,6 +51,14 @@ android {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
         debug { applicationIdSuffix = ".debug" }
+        // A release with its names left readable, for scripts/baseline-profile.sh.
+        create("profiling") {
+            initWith(getByName("release"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+            applicationIdSuffix = ".profiling"
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 
     splits {

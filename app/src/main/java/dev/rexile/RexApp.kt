@@ -123,6 +123,9 @@ class Graph(private val app: Application) {
 
     /** Starts the background work. The constructor can't, because these run at once and need every field. */
     fun begin() {
+        // The first screen needs the terminal's fonts and engine, which take a while to load on a slow phone.
+        scope.launch(Dispatchers.Default) { dev.rexile.term.Fonts.load(app, store.fontDir, settings.value.font) }
+        if (lastPlace != null) scope.launch(Dispatchers.Default) { runCatching { NativeTerminal().free() } }
         scope.launch { store.hosts.flow.collect(::syncHosts) }
         scope.launch {
             store.settings.flow.map { Triple(it.tailscaleEnabled, it.keepConnected, it.deviceLabel) }.distinctUntilChanged().collect { (ts, _, _) ->
@@ -342,6 +345,9 @@ class Graph(private val app: Application) {
     /** By host and block, because two hosts can lead to the same server. */
     private val open = LinkedHashMap<Pair<String, String>, TerminalSession>(8, 0.75f, true)
 
+    /** Each holds its whole history in memory. */
+    private val warm = if (app.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice) 2 else 6
+
     /** Returns the terminal for a block, and keeps a few recent ones warm for quick switching. */
     fun terminal(hub: HostHub, sessionId: String, blockId: String): TerminalSession {
         val key = hub.host.id to blockId
@@ -349,7 +355,7 @@ class Graph(private val app: Application) {
         val t = TerminalSession(hub, sessionId, blockId, ::theme, ::applyText, CoroutineScope(scope.coroutineContext + Dispatchers.Default), initiallyActive = false)
         open[key] = t
         val spare = open.entries.filter { (k, v) -> k != key && v.holders == 0 }.map { it.key }
-        spare.take((open.size - 6).coerceAtLeast(0)).forEach { open.remove(it)?.close() }
+        spare.take((open.size - warm).coerceAtLeast(0)).forEach { open.remove(it)?.close() }
         return t
     }
 

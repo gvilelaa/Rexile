@@ -69,8 +69,9 @@ class AppStore(context: Context) {
     val hosts = JsonStore(File(dir, "hosts.json"), ListSerializer(Host.serializer()), emptyList(), scope)
     val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), Settings(), scope)
     val themes = JsonStore(File(dir, "themes.json"), ListSerializer(TermTheme.serializer()), emptyList(), scope)
-    val knownHosts = JsonStore(File(dir, "known_hosts.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope)
-    private val sealed = JsonStore(File(dir, "secrets.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope)
+    // Only SSH needs these, so most starts don't read them.
+    val knownHosts by lazy { JsonStore(File(dir, "known_hosts.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope) }
+    private val sealed by lazy { JsonStore(File(dir, "secrets.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope) }
 
     init {
         // Saved settings hold every value, so a changed default has to be applied to them once.
