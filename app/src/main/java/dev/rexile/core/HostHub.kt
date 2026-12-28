@@ -67,7 +67,6 @@ sealed interface HubSignal {
     data class Status(val sessionId: String, val blockId: String, val status: ProgramStatus) : HubSignal
     data class Clipboard(val blockId: String, val sessionId: String, val text: String?, val id: Long?) : HubSignal
     data class Notification(val sessionId: String, val blockId: String, val title: String, val body: String) : HubSignal
-    data class OpenUrl(val blockId: String, val url: String) : HubSignal
 }
 
 /**
@@ -194,10 +193,12 @@ class HostHub(
                 route = router.open(host, address)
                 val conn = ControlConnection.open(route.url, route.http, clientInfo(), reconnectToken)
                 lastGood = address
+                val mine = Live(conn, route)
                 try {
-                    return serve(Live(conn, route))
+                    return serve(mine)
                 } finally {
-                    live.value = null
+                    // Only this connection's. A quick restart may already have set up the next one.
+                    live.compareAndSet(mine, null)
                     conn.close(clean = false)
                 }
             } catch (e: CancellationException) {
@@ -325,7 +326,6 @@ class HostHub(
             }
             "clipboard_written" -> signalFlow.emit(HubSignal.Clipboard(id, sessionId, p.str("text"), p.long("id")))
             "desktop_notification" -> signalFlow.emit(HubSignal.Notification(sessionId, id, p.str("title").orEmpty(), p.str("body").orEmpty()))
-            "url_clicked" -> p.str("url")?.let { signalFlow.emit(HubSignal.OpenUrl(id, it)) }
         }
     }
 
