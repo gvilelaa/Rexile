@@ -90,6 +90,7 @@ class HostHub(
     private val scope: CoroutineScope,
     /** What this app offers to key bindings, as client.keymap takes it. */
     private val offer: () -> JsonObject? = { null },
+    private val initialTheme: suspend (HostHub) -> Unit = {},
 ) {
     @Volatile var host: Host = host
         private set
@@ -111,6 +112,9 @@ class HostHub(
     private class Live(val conn: ControlConnection, val route: Route)
 
     private val live = MutableStateFlow<Live?>(null)
+    @Volatile private var themeRead: Job? = null
+    suspend fun awaitTheme() { themeRead?.join() }
+
     private var runner: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var reconnectToken: String? = null
@@ -256,8 +260,17 @@ class HostHub(
         val sessions = boot.obj("attach_all")?.arr("sessions")?.objects().orEmpty().mapNotNull { it.str("session_id") }
         mutable.update { it.copy(serverHostId = status?.str("host_id"), route = l.route.description) }
         loadAll(conn, sessions)
-        mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
+        themeRead = launch {
+            try {
+                initialTheme(this@HostHub)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // An unavailable terminal should never prevent the host from connecting.
+            }
+        }
         live.value = l
+        mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
         launch { runCatching { conn.call("server.version") }.getOrNull()?.let { v -> mutable.update { it.copy(serverVersion = v.str("version")) } } }
         launch { loadKeymap(conn) }
         val pump = launch { for (e in conn.events) handle(conn, e, this@coroutineScope) }

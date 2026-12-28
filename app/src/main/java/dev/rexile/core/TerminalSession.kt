@@ -127,6 +127,7 @@ class TerminalSession(
             var reason: String? = null
             try {
                 hub.online.first { it }
+                hub.awaitTheme()
                 hub.ensureAttached(sessionId)
                 val route = hub.route()
                 // Take the size first, so that the snapshot arrives laid out for this screen. A view that's
@@ -291,6 +292,7 @@ class TerminalSession(
     }
 
     private suspend fun claim() {
+        hub.awaitTheme()
         if (!owning.value || closed) return
         val g = grid.value
         if (g != null) sendGrid(g)

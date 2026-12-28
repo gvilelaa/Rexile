@@ -51,6 +51,11 @@ Without Tailscale, add the host as `ssh://you@host`. Rexile finds the Rex socket
 While a fitted terminal is visible on the phone, Rexile takes its size back if another client opens it.
 Leave the terminal or put Rexile in the background to give the computer control again.
 
+With the default Rexile themes selected, Rexile looks for colors on the first enabled host in the saved list.
+It prefers a terminal another client owns. If the host has no terminal with a theme, open one on your
+computer and choose **Reconnect** in Rexile. The import runs once and selects the matching light or dark
+mode. The terminal protocol supplies colors, so a custom theme uses the host's name.
+
 With **Autocorrect** enabled, the keyboard can correct recently typed text on the same line. Rexile keeps
 up to 512 UTF-16 units of committed text in memory for this. It clears the context when you send a separate
 terminal key and disables suggestions at detected password prompts.

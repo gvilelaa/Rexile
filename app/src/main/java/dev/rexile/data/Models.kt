@@ -83,6 +83,7 @@ data class Settings(
     val matchProgramBackground: Boolean = true,
     val opening: Boolean = true,
     // Themes
+    val importedRexTheme: Boolean = false,
     val lightTheme: String = "Rexile Light",
     val darkTheme: String = "Rexile Dark",
     // Terminal

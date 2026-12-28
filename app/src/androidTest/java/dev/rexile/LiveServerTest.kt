@@ -6,6 +6,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.ClientInfo
 import dev.rexile.core.GridSize
+import dev.rexile.core.readTheme
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.putJsonArray
@@ -193,6 +194,58 @@ class LiveServerTest {
             waitFor(t, "\nmundo")
         } finally {
             t.close()
+        }
+    }
+
+    @Test fun readsColorsWithoutTakingOwnership() = runBlocking {
+        val (sid, bid) = hub.newSession("theme")
+        made = sid
+        hub.ensureAttached(sid)
+        hub.terminal(sid, bid, "set_theme") {
+            put("background", "112233")
+            put("foreground", "ffeedd")
+            put("cursor", "abcdef")
+            putJsonArray("palette") { add("2=12aa56") }
+        }
+        val theme = requireNotNull(hub.readTheme(sid, bid))
+        assertEquals(0xff112233.toInt(), theme.background)
+        assertEquals(0xffffeedd.toInt(), theme.foreground)
+        assertEquals(0xffabcdef.toInt(), theme.cursor)
+        assertEquals(0xff12aa56.toInt(), theme.ansi[2])
+    }
+
+    @Test fun importsFirstHostThemeOnce() = runBlocking {
+        val graph = context.graph
+        val original = graph.settings.value
+        assumeTrue(graph.store.hosts.value.isEmpty() && graph.store.themes.value.isEmpty())
+        assumeTrue(!original.importedRexTheme && original.darkTheme == "Rexile Dark" && original.lightTheme == "Rexile Light")
+        val (sid, bid) = hub.newSession("desktop")
+        made = sid
+        hub.ensureAttached(sid)
+        hub.call("session.own_block") {
+            put("session_id", sid)
+            putJsonArray("block_ids") { add(bid) }
+            put("mode", "take")
+        }
+        hub.terminal(sid, bid, "set_theme") {
+            put("background", "172431")
+            put("foreground", "eeddaa")
+        }
+        try {
+            graph.store.putHost(hub.host)
+            val phone = withTimeout(5000) { graph.hubs.first { it.isNotEmpty() }.first() }
+            phone.start()
+            withTimeout(8000) { graph.settings.first { it.importedRexTheme } }
+            assertEquals(0xff172431.toInt(), graph.theme().background)
+            graph.store.updateSettings { it.copy(darkTheme = "Nord") }
+            phone.restart()
+            withTimeout(8000) { phone.online.first { it } }
+            phone.awaitTheme()
+            assertEquals("Nord", graph.theme().name)
+        } finally {
+            graph.store.removeHost(hub.host.id)
+            graph.store.updateSettings { original }
+            graph.store.themes.update { emptyList() }
         }
     }
 

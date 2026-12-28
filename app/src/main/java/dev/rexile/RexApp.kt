@@ -15,6 +15,7 @@ import dev.rexile.core.PortForwarder
 import dev.rexile.core.TerminalSession
 import dev.rexile.core.str
 import dev.rexile.core.long
+import dev.rexile.core.readTheme
 import dev.rexile.data.AppStore
 import dev.rexile.data.BoldBrightPref
 import dev.rexile.data.ColorSchemePref
@@ -133,11 +134,43 @@ class Graph(private val app: Application) {
         "Rexile", BuildConfig.VERSION_NAME, settings.value.deviceLabel.ifBlank { Build.MODEL ?: "Android" },
     )
 
+    private fun wantsTheme(hub: HostHub): Boolean {
+        val s = settings.value
+        return !s.importedRexTheme && s.darkTheme == "Rexile Dark" && s.lightTheme == "Rexile Light" &&
+            store.hosts.value.firstOrNull { it.enabled }?.id == hub.host.id
+    }
+
+    private suspend fun importTheme(hub: HostHub) {
+        if (!wantsTheme(hub) || hub.background) return
+        val panes = hub.state.value.sessions.flatMap { session ->
+            session.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { session.id to it }
+        }
+        val (sid, pane) = panes.firstOrNull { it.second.owner != null } ?: panes.firstOrNull() ?: return
+        val colors = hub.readTheme(sid, pane.blockId) ?: return
+        kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+            if (!wantsTheme(hub)) return@withContext
+            val existing = themes().firstOrNull {
+                it.background == colors.background && it.foreground == colors.foreground &&
+                    it.cursor == colors.cursor && it.ansi == colors.ansi
+            }
+            // A previous visit from this phone can have left its default colors behind.
+            if (existing == Themes.builtIn[0] || existing == Themes.builtIn[1]) return@withContext
+            val base = "Rex · ${hub.host.name}"
+            val name = existing?.name ?: generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }
+                .first { candidate -> themes().none { it.name == candidate } }
+            if (existing == null) store.themes.update { it + colors.copy(name = name) }
+            store.updateSettings {
+                if (colors.isDark) it.copy(darkTheme = name, colorScheme = ColorSchemePref.Dark, importedRexTheme = true)
+                else it.copy(lightTheme = name, colorScheme = ColorSchemePref.Light, importedRexTheme = true)
+            }
+        }
+    }
+
     private fun syncHosts(list: List<dev.rexile.data.Host>) {
         val old = hubList.value.associateBy { it.host.id }
         val next = list.map { h ->
             old[h.id]?.also { it.configure(h) } ?: HostHub(
-                h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer },
+                h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer }, ::importTheme,
             ).also(::watch)
         }
         old.values.filter { o -> list.none { it.id == o.host.id } }.forEach {
