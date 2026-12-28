@@ -80,7 +80,7 @@ class Graph(private val app: Application) {
     val sshPrompts = SshPrompts()
     val tailscale = Tailscale(app)
     private val router = Router(store, tailscale, sshPrompts)
-    private val notifier = Notifier(app)
+    val notifier = Notifier(app)
 
     private val hubList = MutableStateFlow<List<HostHub>>(emptyList())
     val hubs: StateFlow<List<HostHub>> = hubList

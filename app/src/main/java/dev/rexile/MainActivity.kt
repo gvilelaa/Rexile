@@ -399,7 +399,7 @@ private fun RecentShortcuts(c: Controller) {
             .setIntent(Intent(Intent.ACTION_VIEW, uri, c.context, MainActivity::class.java)).build()
         runCatching {
             val open = c.graph.hubs.value.flatMap { it.state.value.order }.toSet()
-            sm.removeDynamicShortcuts(sm.dynamicShortcuts.map { it.id }.filter { it.removePrefix("session:") !in open })
+            sm.removeDynamicShortcuts(sm.dynamicShortcuts.map { it.id }.filter { it.startsWith("session:") && it.removePrefix("session:") !in open })
             sm.pushCompat(s)
         }
     }

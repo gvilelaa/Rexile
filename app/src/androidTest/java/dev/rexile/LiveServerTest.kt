@@ -589,6 +589,10 @@ class LiveServerTest {
                     it.tag == "${host.id}/${t.blockId}" && it.notification.channelId == Notifier.WAITING
                 }) delay(50)
             }
+            val alert = manager.activeNotifications.first { it.tag == "${host.id}/${t.blockId}" }.notification
+            assertEquals("Claude Code needs you", alert.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
+            if (android.os.Build.VERSION.SDK_INT >= 30) assertEquals(Notifier.CONTACT + "Claude Code needs you", alert.shortcutId)
+            for (kind in listOf(Notifier.WAITING, Notifier.FAILED, Notifier.DONE, Notifier.MESSAGES)) assertTrue(kind, graph.notifier.popsUp(kind))
             // Approved on the computer, so there's nothing left to tell.
             t.type("printf '\\033]7501;state=working:app=claude\\033\\\\'\n")
             withTimeout(5_000) { while (manager.activeNotifications.any { it.tag == "${host.id}/${t.blockId}" }) delay(50) }

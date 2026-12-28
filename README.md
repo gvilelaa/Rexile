@@ -24,6 +24,7 @@ reporting, and it connects only to the servers you add.
 - **Sessions from every host** in one list, with search and filters. The eye groups agents by what they're doing:
   waiting on you, working, done. Drag the **+** onto a session to open a tab there.
 - **Notifications** when a program is blocked, fails or finishes, as Rex sends them on the Mac, with a switch for each.
+  They pop up with the program's own icon.
   A tap opens that pane. An alert goes away once you look at the pane or the program moves on, and subagents don't send any.
   When Claude Code or Codex finishes, the alert has its last reply.
 - **Reconnection.** After a drop, streams resume where they stopped or reload from the server's snapshot. Rexile
