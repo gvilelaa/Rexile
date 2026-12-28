@@ -189,4 +189,65 @@ class NativeTerminalTest {
         assertEquals(false, t.update(NativeTerminal.Frame()))
         assertEquals(NativeTerminal.EV_CLOSED, t.pump())
     }
+
+    private fun kitty(control: String, data: ByteArray) = "\u001b_G$control;${android.util.Base64.encodeToString(data, android.util.Base64.NO_WRAP)}\u001b\\"
+
+    @Test fun showsImagesInTheirCells() {
+        val red = ByteArray(4 * 4 * 3) { if (it % 3 == 0) 0xFF.toByte() else 0 }
+        val t = open(20, 8, "ab" + kitty("a=T,f=24,s=4,v=4,c=4,r=2,C=1", red) + "\r\n\r\nafter")
+        val f = NativeTerminal.Frame()
+        t.update(f)
+        assertTrue(f.imageChanges > 0)
+        val p = t.placements(30, 60).single()
+        assertEquals(2, p.col)
+        assertEquals(0, p.row)
+        // Four cells by two, in this screen's cells and not the sender's.
+        assertEquals(120f, p.width)
+        assertEquals(120f, p.height)
+        val b = t.image(p.id, p.generation)!!
+        assertEquals(4, b.width)
+        assertEquals(0xFFFF0000.toInt(), b.getPixel(3, 3))
+        assertEquals("An image that was replaced is gone", null, t.image(p.id, p.generation + 1))
+        val before = f.imageChanges
+        t.update(f)
+        assertEquals(before, f.imageChanges)
+        t.writeLocal("\u001b_Ga=d\u001b\\".encodeToByteArray())
+        t.update(f)
+        assertNotEquals(before, f.imageChanges)
+        assertTrue(t.placements(30, 60).isEmpty())
+        t.free()
+    }
+
+    @Test fun decodesPngsAndDrawsThem() {
+        val png = java.io.ByteArrayOutputStream().also { o -> Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF00FF00.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, o) }.toByteArray()
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            for (z in listOf(0, -1)) {
+                val t = open(20, 8, kitty("a=T,f=100,c=10,r=4,C=1,z=$z", png))
+                val view = TerminalView(context)
+                val settings = Settings()
+                view.configure(settings, Themes.builtIn.first(), Fonts.load(context, context.cacheDir, settings.font))
+                view.showPreview(t)
+                view.layout(0, 0, 480, 500)
+                val image = Bitmap.createBitmap(480, 500, Bitmap.Config.ARGB_8888)
+                view.draw(Canvas(image))
+                assertEquals("z=$z", 0xFF00FF00.toInt(), image.getPixel(120, 20))
+                assertEquals(Themes.builtIn.first().background, image.getPixel(400, 20))
+                t.free()
+            }
+        }
+        assertEquals(null, NativeTerminal.decodePng("not a png".encodeToByteArray()))
+    }
+
+    /** Programs draw images through cells that hold a private character, which must never show as text. */
+    @Test fun placeholdersAreNotText() {
+        val t = open(20, 4, "x\uDBFB\uDEEE\u0305\u0305y")
+        val f = NativeTerminal.Frame()
+        t.update(f)
+        assertEquals('x'.code, f.cells.get(f.index(0, 0)))
+        assertEquals(0, f.cells.get(f.index(1, 0)))
+        assertEquals('y'.code, f.cells.get(f.index(2, 0)))
+        t.free()
+    }
+
 }

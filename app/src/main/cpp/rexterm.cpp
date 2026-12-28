@@ -5,10 +5,12 @@
 // pump(), which blocks for bytes and applies them. The UI thread calls update()
 // to copy the visible cells into a direct buffer.
 
+#include <android/bitmap.h>
 #include <ghostty/vt.h>
 #include <jni.h>
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
@@ -34,6 +36,15 @@ constexpr uint32_t kSpacer = 1u << 13;
 constexpr uint32_t kSelected = 1u << 14;
 constexpr uint32_t kLink = 1u << 15;
 constexpr uint32_t kGrapheme = 1u << 16;
+
+// Programs mark the cells of an image with this character. It isn't text.
+constexpr uint32_t kImagePlaceholder = 0x10EEEE;
+
+// How much image data each screen may hold. Older images go first.
+constexpr uint64_t kImageLimit = 48u << 20;
+
+// What nPlacements() writes for each image on screen. Keep in step with NativeTerminal.kt.
+constexpr int kPlacementLongs = 14;
 
 constexpr int kCellInts = 4;
 constexpr int kMetaInts = 24;
@@ -88,6 +99,11 @@ bool jsonInt(const std::string& s, const char* key, long* out) {
   return true;
 }
 
+uint64_t nowMs() {
+  using namespace std::chrono;
+  return uint64_t(duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count());
+}
+
 struct Theme {
   bool set = false;
   GhosttyColorRgb fg{}, bg{}, cursor{};
@@ -100,6 +116,10 @@ struct Term {
   GhosttyRenderState rs = nullptr;
   GhosttyRenderStateRowIterator rows = nullptr;
   GhosttyRenderStateRowCells cells = nullptr;
+  GhosttyRenderStateImageIterator images = nullptr;
+  uint64_t placementsSeen = 0, storageSeen = 0;
+  jint imageChanges = 0;  // goes up whenever the images on screen change
+  uint32_t cellW = 0, cellH = 0;  // of the device that sized the terminal
   bool restoring = false;  // the decoder owns the terminal between READY and FINISH
   bool forceFull = true;
   bool bell = false;
@@ -129,6 +149,7 @@ struct Term {
   ~Term() {
     if (search) ghostty_search_free(search);
     if (decoder) ghostty_snapshot_decoder_free(decoder);
+    if (images) ghostty_render_state_image_iterator_free(images);
     if (cells) ghostty_render_state_row_cells_free(cells);
     if (rows) ghostty_render_state_row_iterator_free(rows);
     if (rs) ghostty_render_state_free(rs);
@@ -140,7 +161,8 @@ struct Term {
     GhosttyRenderStateOverscan over{1, 1};
     ghostty_render_state_set(rs, GHOSTTY_RENDER_STATE_OPT_OVERSCAN, &over);
     return ghostty_render_state_row_iterator_new(nullptr, &rows) == GHOSTTY_SUCCESS &&
-           ghostty_render_state_row_cells_new(nullptr, &cells) == GHOSTTY_SUCCESS;
+           ghostty_render_state_row_cells_new(nullptr, &cells) == GHOSTTY_SUCCESS &&
+           ghostty_render_state_image_iterator_new(nullptr, &images) == GHOSTTY_SUCCESS;
   }
 
   void applyTheme() {
@@ -157,6 +179,7 @@ struct Term {
     ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_USERDATA, this);
     GhosttyTerminalBellFn onBell = [](GhosttyTerminal, void* ud) { static_cast<Term*>(ud)->bell = true; };
     ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_BELL, reinterpret_cast<const void*>(onBell));
+    ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &kImageLimit);
     applyTheme();
   }
 
@@ -206,6 +229,7 @@ struct Term {
     if (ghostty_snapshot_decoder_new(nullptr, &decoder, reader) != GHOSTTY_SUCCESS) return kEvFailed;
     bool compress = true;
     ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_COMPRESS_HISTORY, &compress);
+    ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT, &kImageLimit);
     GhosttyTerminal t = nullptr;
     if (ghostty_snapshot_decoder_ready(decoder, &t) != GHOSTTY_SUCCESS) return isClosed() ? kEvClosed : kEvFailed;
     std::lock_guard<std::mutex> l(mu);
@@ -294,7 +318,9 @@ struct Term {
       jsonInt(json, "cell_width_px", &cw);
       jsonInt(json, "cell_height_px", &ch);
       if (cols < 1 || rowsN < 1 || cols > 65535 || rowsN > 65535) return 0;
-      ghostty_terminal_resize(term, uint16_t(cols), uint16_t(rowsN), uint32_t(std::max(cw, 1L)), uint32_t(std::max(ch, 1L)));
+      cellW = uint32_t(std::max(cw, 1L));
+      cellH = uint32_t(std::max(ch, 1L));
+      ghostty_terminal_resize(term, uint16_t(cols), uint16_t(rowsN), cellW, cellH);
       forceFull = true;
       return kEvResized;
     }
@@ -354,7 +380,23 @@ struct Term {
       locateHits();
       forceFull = true;
     }
-    if (!restoring) ghostty_render_state_update(rs, term);
+    jint nextFrame = 0;
+    if (!restoring) {
+      if (GhosttyKittyGraphics g = storage()) {
+        // Frames move on before the render state looks at them.
+        const uint64_t now = nowMs();
+        uint64_t next = 0;
+        if (ghostty_kitty_graphics_animation_tick(g, now, &next) == GHOSTTY_SUCCESS)
+          nextFrame = jint(std::clamp<int64_t>(int64_t(next) - int64_t(now), 16, 60000));
+      }
+      ghostty_render_state_update(rs, term);
+      uint64_t placed = 0, stored = 0;
+      ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_IMAGE_PLACEMENTS_GENERATION, &placed);
+      if (GhosttyKittyGraphics g = storage()) ghostty_kitty_graphics_get(g, GHOSTTY_KITTY_GRAPHICS_DATA_GENERATION, &stored);
+      if (placed != placementsSeen || stored != storageSeen || nextFrame) imageChanges++;
+      placementsSeen = placed;
+      storageSeen = stored;
+    }
     uint16_t cols = 0, rowCount = 0;
     ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);
     ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_ROWS, &rowCount);
@@ -428,6 +470,8 @@ struct Term {
     }
     meta[20] = restoring;
     meta[21] = cur.password_input;
+    meta[22] = imageChanges;
+    meta[23] = nextFrame;
     return 0;
   }
 
@@ -469,7 +513,7 @@ struct Term {
       }
       if (minContrast > 1.0) fg = ensureContrast(fg, bg, minContrast);
       if (style.flags & GHOSTTY_STYLE_FLAG_FAINT) fg = mix(fg, bg, 0.5);
-      if (style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) cp = 0;
+      if ((style.flags & GHOSTTY_STYLE_FLAG_INVISIBLE) || cp == kImagePlaceholder) cp = 0;
 
       uint32_t flags = style.flags & 0x7FFu;
       if (wide == GHOSTTY_CELL_WIDE_WIDE) flags |= kWide;
@@ -517,11 +561,93 @@ struct Term {
     return ghostty_terminal_grid_ref(term, p, ref) == GHOSTTY_SUCCESS;
   }
 
+  // The images of the active screen. Only good until the terminal changes.
+  GhosttyKittyGraphics storage() {
+    GhosttyKittyGraphics g = nullptr;
+    if (!term || ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS, &g) != GHOSTTY_SUCCESS) return nullptr;
+    return g;
+  }
+
+  std::vector<jlong> placements() {
+    std::vector<jlong> out;
+    if (!term || restoring) return out;
+    if (ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR, &images) != GHOSTTY_SUCCESS) return out;
+    while (ghostty_render_state_image_iterator_next(images)) {
+      GhosttyImageProtocol protocol = GHOSTTY_IMAGE_PROTOCOL_KITTY;
+      ghostty_render_state_image_get(images, GHOSTTY_RENDER_STATE_IMAGE_DATA_PROTOCOL, &protocol);
+      if (protocol != GHOSTTY_IMAGE_PROTOCOL_KITTY) continue;
+      auto u32 = [&](GhosttyRenderStateImageData d) {
+        uint32_t v = 0;
+        ghostty_render_state_image_get(images, d, &v);
+        return jlong(v);
+      };
+      auto i32 = [&](GhosttyRenderStateImageData d) {
+        int32_t v = 0;
+        ghostty_render_state_image_get(images, d, &v);
+        return jlong(v);
+      };
+      uint64_t generation = 0;
+      ghostty_render_state_image_get(images, GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_GENERATION, &generation);
+      GhosttyImageLayer layer = GHOSTTY_IMAGE_LAYER_ABOVE_TEXT;
+      ghostty_render_state_image_get(images, GHOSTTY_RENDER_STATE_IMAGE_DATA_LAYER, &layer);
+      const jlong p[kPlacementLongs] = {
+          u32(GHOSTTY_RENDER_STATE_IMAGE_DATA_IMAGE_ID),       jlong(generation),
+          jlong(layer),                                        i32(GHOSTTY_RENDER_STATE_IMAGE_DATA_Z),
+          i32(GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_COL),   i32(GHOSTTY_RENDER_STATE_IMAGE_DATA_VIEWPORT_ROW),
+          u32(GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_X),  u32(GHOSTTY_RENDER_STATE_IMAGE_DATA_CELL_OFFSET_Y),
+          u32(GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_WIDTH),    u32(GHOSTTY_RENDER_STATE_IMAGE_DATA_PIXEL_HEIGHT),
+          u32(GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_X),       u32(GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_Y),
+          u32(GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_WIDTH),   u32(GHOSTTY_RENDER_STATE_IMAGE_DATA_SOURCE_HEIGHT)};
+      out.insert(out.end(), p, p + kPlacementLongs);
+    }
+    return out;
+  }
+
   void select(const GhosttySelection* s) {
     ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SELECTION, s);
     forceFull = true;
   }
 };
+
+JavaVM* vm = nullptr;
+jclass terminalClass = nullptr;
+jmethodID decodeMethod = nullptr;
+
+// Android reads the PNG. The result is the width, the height, then the pixels as ARGB.
+bool decodePng(void*, const GhosttyAllocator* allocator, const uint8_t* data, size_t len, GhosttySysImage* out) {
+  JNIEnv* env = nullptr;
+  // Images arrive on the threads that feed terminals, which are Java's own.
+  if (!vm || vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK || len > (64u << 20)) return false;
+  jbyteArray in = env->NewByteArray(jsize(len));
+  if (!in) {
+    env->ExceptionClear();
+    return false;
+  }
+  env->SetByteArrayRegion(in, 0, jsize(len), reinterpret_cast<const jbyte*>(data));
+  auto px = static_cast<jintArray>(env->CallStaticObjectMethod(terminalClass, decodeMethod, in));
+  env->DeleteLocalRef(in);
+  if (env->ExceptionCheck()) env->ExceptionClear(), px = nullptr;
+  if (!px) return false;
+  bool ok = false;
+  jint* p = env->GetIntArrayElements(px, nullptr);
+  if (p) {
+    const size_t count = size_t(p[0]) * size_t(p[1]);
+    if (uint8_t* rgba = ghostty_alloc(allocator, count * 4)) {
+      for (size_t i = 0; i < count; i++) {
+        const uint32_t c = uint32_t(p[i + 2]);
+        rgba[i * 4] = uint8_t(c >> 16), rgba[i * 4 + 1] = uint8_t(c >> 8), rgba[i * 4 + 2] = uint8_t(c), rgba[i * 4 + 3] = uint8_t(c >> 24);
+      }
+      out->width = uint32_t(p[0]);
+      out->height = uint32_t(p[1]);
+      out->data = rgba;
+      out->data_len = count * 4;
+      ok = true;
+    }
+    env->ReleaseIntArrayElements(px, p, JNI_ABORT);
+  }
+  env->DeleteLocalRef(px);
+  return ok;
+}
 
 Term* T(jlong h) { return reinterpret_cast<Term*>(h); }
 
@@ -534,6 +660,95 @@ jbyteArray bytes(JNIEnv* env, const uint8_t* p, size_t n) {
 }  // namespace
 
 #define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_dev_rexile_term_NativeTerminal_##name
+
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* java, void*) {
+  JNIEnv* env = nullptr;
+  if (java->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
+  jclass c = env->FindClass("dev/rexile/term/NativeTerminal");
+  if (!c) return JNI_ERR;
+  decodeMethod = env->GetStaticMethodID(c, "decodePng", "([B)[I");
+  if (!decodeMethod) return JNI_ERR;
+  terminalClass = static_cast<jclass>(env->NewGlobalRef(c));
+  vm = java;
+  ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, reinterpret_cast<const void*>(&decodePng));
+  return JNI_VERSION_1_6;
+}
+
+// The images on screen, kPlacementLongs each, after the cell size they were measured with.
+JNI(jlongArray, nPlacements)(JNIEnv* env, jobject, jlong h) {
+  auto* t = T(h);
+  std::vector<jlong> v;
+  {
+    std::lock_guard<std::mutex> l(t->mu);
+    v = t->placements();
+    v.insert(v.begin(), {jlong(t->cellW), jlong(t->cellH)});
+  }
+  jlongArray a = env->NewLongArray(jsize(v.size()));
+  if (a) env->SetLongArrayRegion(a, 0, jsize(v.size()), v.data());
+  return a;
+}
+
+// The size of an image, or nothing once a program has replaced or deleted it.
+JNI(jboolean, nImageSize)(JNIEnv* env, jobject, jlong h, jlong id, jlong generation, jintArray out) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  if (t->restoring) return false;
+  GhosttyKittyGraphicsImage image = ghostty_kitty_graphics_image(t->storage(), uint32_t(id));
+  uint64_t g = 0;
+  uint32_t w = 0, hh = 0;
+  if (!image || ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION, &g) != GHOSTTY_SUCCESS || g != uint64_t(generation)) return false;
+  ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH, &w);
+  ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT, &hh);
+  const jint v[2] = {jint(w), jint(hh)};
+  env->SetIntArrayRegion(out, 0, 2, v);
+  return w > 0 && hh > 0;
+}
+
+// Copies an image into a bitmap of its size, with the colors multiplied by alpha as Android wants them.
+JNI(jboolean, nImagePixels)(JNIEnv* env, jobject, jlong h, jlong id, jlong generation, jobject bitmap) {
+  AndroidBitmapInfo info{};
+  void* target = nullptr;
+  if (AndroidBitmap_getInfo(env, bitmap, &info) != ANDROID_BITMAP_RESULT_SUCCESS || info.format != ANDROID_BITMAP_FORMAT_RGBA_8888) return false;
+  if (AndroidBitmap_lockPixels(env, bitmap, &target) != ANDROID_BITMAP_RESULT_SUCCESS) return false;
+  bool ok = false;
+  auto* t = T(h);
+  {
+    std::lock_guard<std::mutex> l(t->mu);
+    GhosttyKittyGraphicsImage image = t->restoring ? nullptr : ghostty_kitty_graphics_image(t->storage(), uint32_t(id));
+    uint64_t g = 0;
+    uint32_t w = 0, hh = 0;
+    GhosttyKittyImageFormat format = GHOSTTY_KITTY_IMAGE_FORMAT_RGBA;
+    GhosttyString px{};
+    if (image && ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_GENERATION, &g) == GHOSTTY_SUCCESS && g == uint64_t(generation) &&
+        ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_PIXELS, &px) == GHOSTTY_SUCCESS) {
+      ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_WIDTH, &w);
+      ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_HEIGHT, &hh);
+      ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_GRAPHICS_IMAGE_DATA_FORMAT, &format);
+      const size_t bpp = format == GHOSTTY_KITTY_IMAGE_FORMAT_RGBA         ? 4
+                         : format == GHOSTTY_KITTY_IMAGE_FORMAT_RGB        ? 3
+                         : format == GHOSTTY_KITTY_IMAGE_FORMAT_GRAY_ALPHA ? 2
+                         : format == GHOSTTY_KITTY_IMAGE_FORMAT_GRAY       ? 1
+                                                                           : 0;
+      if (bpp && w == info.width && hh == info.height && px.len >= size_t(w) * hh * bpp) {
+        for (uint32_t y = 0; y < hh; y++) {
+          const uint8_t* s = px.ptr + size_t(y) * w * bpp;
+          uint8_t* d = static_cast<uint8_t*>(target) + size_t(y) * info.stride;
+          for (uint32_t x = 0; x < w; x++, s += bpp, d += 4) {
+            const uint32_t a = bpp == 4 ? s[3] : bpp == 2 ? s[1] : 255;
+            auto mul = [a](uint32_t c) { return uint8_t((c * a + 127) / 255); };
+            d[0] = mul(s[0]);
+            d[1] = mul(bpp >= 3 ? s[1] : s[0]);
+            d[2] = mul(bpp >= 3 ? s[2] : s[0]);
+            d[3] = uint8_t(a);
+          }
+        }
+        ok = true;
+      }
+    }
+  }
+  AndroidBitmap_unlockPixels(env, bitmap);
+  return ok;
+}
 
 JNI(jlong, nCreate)(JNIEnv*, jobject) {
   auto* t = new Term();
@@ -551,6 +766,9 @@ JNI(jboolean, nOpenLocal)(JNIEnv*, jobject, jlong h, jint cols, jint rows) {
   GhosttyTerminal term = nullptr;
   if (t->term || ghostty_terminal_new(nullptr, &term, uint16_t(cols), uint16_t(rows)) != GHOSTTY_SUCCESS) return false;
   t->adopt(term);
+  t->cellW = 10;
+  t->cellH = 20;
+  ghostty_terminal_resize(term, uint16_t(cols), uint16_t(rows), t->cellW, t->cellH);
   t->phase = 2;
   return true;
 }

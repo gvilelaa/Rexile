@@ -3,6 +3,7 @@ package dev.rexile.term
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
@@ -335,8 +336,22 @@ class TerminalView(context: Context) : View(context) {
             canvas.translate(0f, -max(0f, min(f.rows, f.used() + 1) * m.cellH - height / scale))
         }
         val first = if ((shift > 0 || gridTop > 0) && f.overscanAbove > 0) -1 else 0
+        syncImages(f, m)
+        // Below everything, or between the colors of the cells and their text.
+        drawImages(canvas, m, BELOW_BACKGROUND)
+        val between = placements.any { it.layer == BELOW_TEXT }
+        if (between) {
+            for (y in first until f.rows) {
+                canvas.save()
+                canvas.translate(0f, y * m.cellH + slide)
+                painter!!.backgrounds(canvas, f, y)
+                canvas.restore()
+            }
+            drawImages(canvas, m, BELOW_TEXT)
+        }
         for (y in first until f.rows) {
-            val hard = canvas.isHardwareAccelerated
+            // The kept drawings hold a row's colors and text together, so they can't go around an image.
+            val hard = canvas.isHardwareAccelerated && !between
             val node = if (hard) shown.getOrNull(y + 1) ?: continue else null
             val at = y * m.cellH + slide
             if ((at + m.cellH) * scale + gridTop < -m.cellH || at * scale + gridTop > height + m.cellH) continue
@@ -344,9 +359,10 @@ class TerminalView(context: Context) : View(context) {
             canvas.translate(0f, at)
             // Android drops the drawing of a row that stayed out of sight, as rows above a shortened view do.
             if (node != null && !node.hasDisplayList()) paint(node, y, f.cols * m.cellW + m.cellW, m.cellH)
-            if (node != null) canvas.drawRenderNode(node) else painter!!.row(canvas, f, y)
+            if (node != null) canvas.drawRenderNode(node) else if (between) painter!!.letters(canvas, f, y) else painter!!.row(canvas, f, y)
             canvas.restore()
         }
+        drawImages(canvas, m, ABOVE_TEXT)
         if (preview == null) {
             drawCursor(canvas, m)
             drawCompose(canvas, m)
@@ -434,6 +450,46 @@ class TerminalView(context: Context) : View(context) {
             painter!!.row(c, frame, y)
         } finally {
             node.endRecording()
+        }
+    }
+
+    // ---- Images ----
+
+    private var placements: List<NativeTerminal.Placement> = emptyList()
+    private val pictures = HashMap<Pair<Long, Long>, Bitmap>()
+    private var imagesSeen = 0
+    private var imagesFrom: NativeTerminal? = null
+    private val picturePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val source = Rect()
+    private val imageTick = Runnable { refresh() }
+
+    /** Follows the images that the program shows. Pictures stay in memory only while they're on screen. */
+    private fun syncImages(f: NativeTerminal.Frame, m: CellMetrics) {
+        val t = term ?: return
+        if (f.restoring) return
+        if (f.imageChanges != imagesSeen || imagesFrom !== t) {
+            imagesSeen = f.imageChanges
+            imagesFrom = t
+            placements = t.placements(m.cellW, m.cellH)
+            val wanted = placements.mapTo(HashSet()) { it.id to it.generation }
+            pictures.keys.retainAll(wanted)
+            for (key in wanted) if (key !in pictures) t.image(key.first, key.second)?.let { pictures[key] = it }
+        }
+        if (f.nextImageFrame > 0) {
+            removeCallbacks(imageTick)
+            postDelayed(imageTick, f.nextImageFrame.toLong())
+        }
+    }
+
+    private fun drawImages(c: Canvas, m: CellMetrics, layer: Int) {
+        for (p in placements) {
+            if (p.layer != layer) continue
+            val b = pictures[p.id to p.generation] ?: continue
+            val x = p.col * m.cellW + p.dx
+            val y = p.row * m.cellH + p.dy + slide
+            source.set(p.left, p.top, p.right, p.bottom)
+            rect.set(x, y, x + p.width, y + p.height)
+            c.drawBitmap(b, source, rect, picturePaint)
         }
     }
 
@@ -1350,6 +1406,10 @@ class TerminalView(context: Context) : View(context) {
         removeCallbacks(repeater)
         removeCallbacks(blinkTick)
         removeCallbacks(gridUpdate)
+        removeCallbacks(imageTick)
+        placements = emptyList()
+        pictures.clear()
+        imagesFrom = null
         magnifier.dismiss()
         actionMode?.finish()
         session?.unwatch(watcher)
@@ -1364,5 +1424,12 @@ class TerminalView(context: Context) : View(context) {
         info.className = "android.widget.EditText"
         info.contentDescription = "Terminal"
         info.text = Links.screenText(frame)
+    }
+
+    private companion object {
+        // The engine's layers for images.
+        const val BELOW_BACKGROUND = 0
+        const val BELOW_TEXT = 1
+        const val ABOVE_TEXT = 2
     }
 }

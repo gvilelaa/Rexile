@@ -18,4 +18,4 @@ set_target_properties(ghostty-vt PROPERTIES
 add_library(rexterm SHARED rexterm.cpp)
 target_compile_options(rexterm PRIVATE -Wall -Wextra -O2 -fvisibility=hidden)
 target_link_options(rexterm PRIVATE -Wl,-z,max-page-size=16384 -Wl,--gc-sections -Wl,--exclude-libs,ALL)
-target_link_libraries(rexterm PRIVATE ghostty-vt log)
+target_link_libraries(rexterm PRIVATE ghostty-vt log jnigraphics)

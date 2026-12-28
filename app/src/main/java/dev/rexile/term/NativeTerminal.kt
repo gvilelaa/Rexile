@@ -1,5 +1,7 @@
 package dev.rexile.term
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.IntBuffer
@@ -74,6 +76,37 @@ class NativeTerminal {
     fun encodeMouse(action: Int, button: Int, px: Float, py: Float, cellW: Int, cellH: Int, w: Int, h: Int): ByteArray? =
         alive(null) { nEncodeMouse(it, action, button, px, py, cellW, cellH, w, h) }
 
+    /** One image on screen, or a part of one, in the order to draw them. */
+    class Placement(
+        val id: Long, val generation: Long, val layer: Int, val z: Int, val col: Int, val row: Int, val dx: Float, val dy: Float, val width: Float, val height: Float,
+        val left: Int, val top: Int, val right: Int, val bottom: Int,
+    )
+
+    /** The images that the last frame shows. Their sizes are for cells of [cellW] by [cellH] pixels, whatever size the sender's were. */
+    fun placements(cellW: Int, cellH: Int): List<Placement> {
+        val v = alive(null) { nPlacements(it) } ?: return emptyList()
+        val sx = if (v[0] > 0) cellW / v[0].toFloat() else 1f
+        val sy = if (v[1] > 0) cellH / v[1].toFloat() else 1f
+        return (2 until v.size step PLACEMENT).map { i ->
+            Placement(
+                v[i], v[i + 1], v[i + 2].toInt(), v[i + 3].toInt(), v[i + 4].toInt(), v[i + 5].toInt(), v[i + 6] * sx, v[i + 7] * sy, v[i + 8] * sx, v[i + 9] * sy,
+                v[i + 10].toInt(), v[i + 11].toInt(), (v[i + 10] + v[i + 12]).toInt(), (v[i + 11] + v[i + 13]).toInt(),
+            )
+        }.sortedWith(compareBy({ it.layer }, { it.z }))
+    }
+
+    /** An image's pixels, or null if they've changed since [generation] or there isn't the memory for them. */
+    fun image(id: Long, generation: Long): Bitmap? = alive(null) { h ->
+        val size = IntArray(2)
+        if (!nImageSize(h, id, generation, size) || size[0].toLong() * size[1] > MAX_PIXELS) return@alive null
+        val b = try {
+            Bitmap.createBitmap(size[0], size[1], Bitmap.Config.ARGB_8888)
+        } catch (_: OutOfMemoryError) {
+            return@alive null
+        }
+        if (nImagePixels(h, id, generation, b)) b else null
+    }
+
     /** Frees the native side. Close the input first, so that [pump] has returned. */
     fun free() {
         closeInput()
@@ -130,6 +163,12 @@ class NativeTerminal {
         val hasSelection get() = meta[19] != 0
         val restoring get() = meta[20] != 0
         val passwordInput get() = meta[21] != 0
+
+        /** Changes whenever the images on screen may have. */
+        val imageChanges get() = meta[22]
+
+        /** How long until an animation shows its next frame, or 0. */
+        val nextImageFrame get() = meta[23]
         val atBottom get() = scrollOffset + scrollLen >= scrollTotal
 
         /** Identifies what a row looks like, wherever it is. Zero for a row with nothing on it. */
@@ -146,6 +185,9 @@ class NativeTerminal {
         fun index(x: Int, y: Int) = ((y + 1) * cols + x) * 4
     }
 
+    private external fun nPlacements(h: Long): LongArray
+    private external fun nImageSize(h: Long, id: Long, generation: Long, out: IntArray): Boolean
+    private external fun nImagePixels(h: Long, id: Long, generation: Long, bitmap: Bitmap): Boolean
     private external fun nCreate(): Long
     private external fun nOpenLocal(h: Long, cols: Int, rows: Int): Boolean
     private external fun nWriteLocal(h: Long, data: ByteArray)
@@ -173,6 +215,28 @@ class NativeTerminal {
     companion object {
         init {
             System.loadLibrary("rexterm")
+        }
+
+        private const val PLACEMENT = 14
+        private const val MAX_PIXELS = 16_000_000L
+
+        /** Reads a PNG for the engine: its width, its height, and its pixels. Null if it isn't one, or is too large. */
+        @JvmStatic
+        @Suppress("unused")
+        fun decodePng(data: ByteArray): IntArray? = try {
+            val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, o)
+            if (o.outMimeType != "image/png" || o.outWidth <= 0 || o.outHeight <= 0 || o.outWidth.toLong() * o.outHeight > MAX_PIXELS) null
+            else BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inPremultiplied = false; inScaled = false; inPreferredConfig = Bitmap.Config.ARGB_8888 })?.let { b ->
+                IntArray(b.width * b.height + 2).also {
+                    it[0] = b.width
+                    it[1] = b.height
+                    b.getPixels(it, 2, b.width, 0, 0, b.width, b.height)
+                    b.recycle()
+                }
+            }
+        } catch (_: OutOfMemoryError) {
+            null
         }
 
         const val EV_CLOSED = -1

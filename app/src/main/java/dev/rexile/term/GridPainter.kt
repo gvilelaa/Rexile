@@ -11,11 +11,16 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
     private val fit = SparseArray<Float>()
 
     fun row(c: Canvas, f: NativeTerminal.Frame, y: Int) {
+        // Backgrounds first, so that glyphs may overhang the next cell.
+        backgrounds(c, f, y)
+        letters(c, f, y)
+    }
+
+    fun backgrounds(c: Canvas, f: NativeTerminal.Frame, y: Int) {
         val cells = f.cells
         val cols = f.cols
         val w = m.cellW
         val h = m.cellH.toFloat()
-        // Backgrounds first, so that glyphs may overhang the next cell.
         var x = 0
         while (x < cols) {
             val i = f.index(x, y)
@@ -34,7 +39,14 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
             }
             x = end
         }
-        x = 0
+    }
+
+    fun letters(c: Canvas, f: NativeTerminal.Frame, y: Int) {
+        val cells = f.cells
+        val cols = f.cols
+        val w = m.cellW
+        val h = m.cellH.toFloat()
+        var x = 0
         while (x < cols) {
             val i = f.index(x, y)
             val cp = cells.get(i)
