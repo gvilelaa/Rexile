@@ -1032,8 +1032,8 @@ class HostHub(
      * The end of a terminal's screen and history, as escape sequences. The whole of it can be a megabyte, so what
      * lies further back than [bytes] stays on the server.
      */
-    suspend fun previewEnd(sessionId: String, blockId: String, bytes: Int = 24_000): String? = runCatching {
-        val r = terminal(sessionId, blockId, "format", 30_000) { put("format", "vt"); put("max_bytes", bytes) }
+    suspend fun previewEnd(sessionId: String, blockId: String, bytes: Int = 24_000, format: String = "vt"): String? = runCatching {
+        val r = terminal(sessionId, blockId, "format", 30_000) { put("format", format); put("max_bytes", bytes) }
         val id = r.long("id") ?: return@runCatching r.str("content")
         val total = r.long("total") ?: return@runCatching r.str("content")
         val tail = terminal(sessionId, blockId, "blob_read", 30_000) { put("id", id); put("offset", (total - bytes).coerceAtLeast(0)); put("max_bytes", bytes * 2) }

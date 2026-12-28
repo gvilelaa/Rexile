@@ -25,6 +25,7 @@ reporting, and it connects only to the servers you add.
   waiting on you, working, done. Drag the **+** onto a session to open a tab there.
 - **Notifications** when a program is blocked, fails or finishes, as Rex sends them on the Mac, with a switch for each.
   A tap opens that pane. An alert goes away once you look at the pane or the program moves on, and subagents don't send any.
+  When Claude Code or Codex finishes, the alert has its last reply.
 - **Reconnection.** After a drop, streams resume where they stopped or reload from the server's snapshot. Rexile
   notices a change of network at once and a silent connection within half a minute. It says when a server is out of
   reach, and goes on trying further and further apart, so it comes back by itself. What you type during an outage of a

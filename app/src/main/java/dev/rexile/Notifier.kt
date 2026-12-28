@@ -60,7 +60,8 @@ class Notifier(private val app: Context) {
 
     private fun allowed() = android.os.Build.VERSION.SDK_INT < 33 || app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    fun status(hub: HostHub, s: HubSignal.Status) {
+    /** [said] is the agent's last reply, for a status that has no text of its own. */
+    fun status(hub: HostHub, s: HubSignal.Status, said: String? = null) {
         val block = hub.state.value.blocks[s.blockId]
         val program = Programs.find(block)
         waiting["${hub.host.id}/${s.blockId}"] = s.status.state
@@ -72,7 +73,7 @@ class Notifier(private val app: Context) {
         }
         // Agents rarely say what they finished, but their tab's title does.
         val tab = hub.state.value.findBlock(s.blockId)?.second?.label?.takeIf { it.isNotBlank() && !generatedLabel.matches(it) }
-        val text = listOfNotNull(s.status.title, s.status.message).joinToString(": ").ifEmpty { withoutIcons(tab ?: block?.title.orEmpty()) }
+        val text = listOfNotNull(s.status.title, s.status.message).joinToString(": ").ifEmpty { said ?: withoutIcons(tab ?: block?.title.orEmpty()) }
         post(
             hub, s.sessionId, s.blockId, channel,
             "${program.name.ifEmpty { "Program" }}: ${activityLabel(s.status.state, s.status.kind)}",

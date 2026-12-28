@@ -9,12 +9,15 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
+import dev.rexile.core.ActivityState
 import dev.rexile.core.ClientInfo
 import dev.rexile.core.HostHub
 import dev.rexile.core.HubSignal
 import dev.rexile.core.LinkState
 import dev.rexile.core.PortForwarder
+import dev.rexile.core.Programs
 import dev.rexile.core.TerminalSession
+import dev.rexile.core.lastReply
 import dev.rexile.core.str
 import dev.rexile.core.long
 import dev.rexile.core.readTheme
@@ -44,6 +47,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.put
 
 class RexApp : Application() {
@@ -297,7 +301,7 @@ class Graph(private val app: Application) {
             hub.signals.collect { s ->
                 when (s) {
                     is HubSignal.Status -> {
-                        if (!foreground.value && settings.value.notifies(s.status.state)) notifier.status(hub, s)
+                        if (!foreground.value && settings.value.notifies(s.status.state)) launch { announce(hub, s) }
                     }
                     is HubSignal.Notification -> if (settings.value.notifyTerminal && !(foreground.value && s.blockId in hub.visibleBlocks.value)) notifier.message(hub, s)
                     is HubSignal.Clipboard -> if (s.blockId in hub.visibleBlocks.value && foreground.value) launch { receiveClipboard(hub, s) }
@@ -307,6 +311,18 @@ class Graph(private val app: Application) {
                 }
             }
         }
+    }
+
+    private suspend fun announce(hub: HostHub, s: HubSignal.Status) {
+        val agent = Programs.find(hub.state.value.blocks[s.blockId]).agent
+        if (s.status.state != ActivityState.Done || s.status.message != null || !agent) return notifier.status(hub, s)
+        val said = withTimeoutOrNull(4_000) {
+            // The status can arrive just ahead of the last lines.
+            delay(300)
+            hub.previewEnd(s.sessionId, s.blockId, format = "text")?.let(::lastReply)
+        }
+        // It may have moved on, or someone may have come to look, in the meantime.
+        if (!foreground.value && hub.state.value.blocks[s.blockId]?.main == s.status) notifier.status(hub, s, said)
     }
 
     private suspend fun perform(hub: HostHub, s: HubSignal.Perform) {
