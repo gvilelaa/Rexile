@@ -36,6 +36,8 @@ data class Tab(
     val focusedBlock: String?,
     val zoomedBlock: String?,
     val panes: List<Pane>,
+    /** How the panes that don't float share the space. */
+    val layout: LayoutNode? = null,
 ) {
     /** The pane to open first: the focused one, else the first terminal. */
     val primary: Pane? get() = panes.firstOrNull { it.blockId == focusedBlock } ?: panes.firstOrNull { it.isTerminal } ?: panes.firstOrNull()
@@ -84,6 +86,7 @@ private fun parseTab(w: JsonObject): Tab {
         focusedBlock = w.str("focused_block_id"),
         zoomedBlock = w.str("zoomed_block_id"),
         panes = panes,
+        layout = w.arr("layers").objects().firstOrNull { it.str("kind") == "tiled" }?.obj("layout")?.let(::parseLayout),
     )
 }
 

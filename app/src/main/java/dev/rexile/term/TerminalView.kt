@@ -13,6 +13,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.RenderNode
 import android.graphics.Shader
+import android.os.Build
 import android.os.SystemClock
 import android.text.InputType
 import android.view.ActionMode
@@ -30,13 +31,17 @@ import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
+import android.widget.EdgeEffect
+import android.widget.Magnifier
 import android.widget.OverScroller
+import androidx.core.widget.EdgeEffectCompat
 import dev.rexile.core.GridSize
 import dev.rexile.core.KeyInput
 import dev.rexile.core.TerminalSession
 import dev.rexile.data.BlinkPref
 import dev.rexile.data.CursorPref
 import dev.rexile.data.CursorTrail
+import dev.rexile.data.PinchPref
 import dev.rexile.data.Settings
 import kotlin.math.abs
 import kotlin.math.exp
@@ -44,33 +49,56 @@ import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.round
 
-/** Modifier keys tapped on the key bar, which apply to the next key. */
+/** Modifier keys tapped on the key bar. One tap applies to the next key, and a locked one to every key. */
 class StickyMods {
-    var ctrl = false
-    var alt = false
-    var shift = false
+    enum class Hold { Off, Once, Locked }
+
+    private val holds = arrayOf(Hold.Off, Hold.Off, Hold.Off)
     var onChange: (() -> Unit)? = null
 
+    val ctrl get() = holds[CTRL] != Hold.Off
+    val alt get() = holds[ALT] != Hold.Off
+    val shift get() = holds[SHIFT] != Hold.Off
+    val any get() = holds.any { it != Hold.Off }
+
+    operator fun get(which: Int) = holds[which]
+    operator fun set(which: Int, h: Hold) {
+        holds[which] = h
+        onChange?.invoke()
+    }
+
+    /** Ctrl, Alt and Shift for the key being sent. */
     fun take(): Triple<Boolean, Boolean, Boolean> {
         val t = Triple(ctrl, alt, shift)
-        if (ctrl || alt || shift) {
-            ctrl = false
-            alt = false
-            shift = false
+        if (holds.any { it == Hold.Once }) {
+            for (i in holds.indices) if (holds[i] == Hold.Once) holds[i] = Hold.Off
             onChange?.invoke()
         }
         return t
+    }
+
+    companion object {
+        const val CTRL = 0
+        const val ALT = 1
+        const val SHIFT = 2
     }
 }
 
 class TerminalView(context: Context) : View(context) {
     interface Host {
-        fun onSwipe(direction: Int) {}
+        /** Runs the shortcut that a key belongs to. False lets the key through to the program. */
+        fun onKey(k: KeyInput): Boolean = false
+        /** Whether a key sequence has begun, so that the next letter belongs to it. */
+        val inSequence: Boolean get() = false
         fun onPinchIn() {}
+        fun onZoom(fontSize: Float, done: Boolean) {}
         fun onOpenLink(uri: String) {}
         fun onDownload(path: String) {}
-        fun onTapWhileScaled() {}
+
+        /** Called when the view leaves or reaches the newest output. */
+        fun onAtEnd(atEnd: Boolean) {}
     }
 
     var host: Host? = null
@@ -84,9 +112,11 @@ class TerminalView(context: Context) : View(context) {
     private var painter: GridPainter? = null
     private var painterFor: NativeTerminal? = null
     private val frame = NativeTerminal.Frame()
-    private val nodes = ArrayList<RenderNode>()
-    private var nodeCols = 0
-    private var nodeRows = 0
+
+    /** Drawn rows by fingerprint. A row that scrolls keeps its drawing, so a scroll records only what's new. */
+    private val drawn = LinkedHashMap<Long, RenderNode>(256, 0.75f, true)
+    private val shown = ArrayList<RenderNode?>()
+    private val taken = HashSet<Long>()
     @Volatile private var changed = true
 
     private val density = resources.displayMetrics.density
@@ -94,7 +124,21 @@ class TerminalView(context: Context) : View(context) {
 
     /** How far the picture is shifted down, in pixels, below one line. */
     private var shift = 0f
+    private val slide get() = if (settings.smoothScroll) round(shift) else 0f
     private var scale = 1f
+
+    /** Where the first row starts, above the view when the grid is taller than it. */
+    private var gridTop = 0f
+    private var zoom = 1f
+    private var zoomY = 0f
+
+    /** Whether this screen decides the terminal's size. Otherwise the whole grid is scaled to fit. */
+    var fitted = true
+        set(v) {
+            if (field == v) return
+            field = v
+            invalidate()
+        }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -118,6 +162,7 @@ class TerminalView(context: Context) : View(context) {
         session?.onChange(null)
         session = s
         shift = 0f
+        pending = 0f
         compose = ""
         finishSelection()
         s?.onChange {
@@ -127,7 +172,7 @@ class TerminalView(context: Context) : View(context) {
         painter = null
         changed = true
         updateGrid()
-        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).restartInput(this)
+        inputMethods.restartInput(this)
         invalidate()
     }
 
@@ -142,7 +187,7 @@ class TerminalView(context: Context) : View(context) {
 
     fun configure(s: Settings, t: TermTheme, faces: TermTypefaces) {
         val rebuild = metrics == null || s.font != settings.font || s.fontSize != settings.fontSize || s.lineHeight != settings.lineHeight || metrics?.faces !== faces
-        val imeChanged = s.autocorrect != settings.autocorrect
+        val imeChanged = s.autocorrect != settings.autocorrect || s.incognito != settings.incognito
         settings = s
         if (rebuild) metrics = CellMetrics(faces, s.fontSize * resources.displayMetrics.scaledDensity, s.lineHeight)
         if (rebuild || t != theme) {
@@ -151,15 +196,50 @@ class TerminalView(context: Context) : View(context) {
             term?.invalidate()
             updateGrid()
         }
-        if (imeChanged) (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).restartInput(this)
+        if (imeChanged) inputMethods.restartInput(this)
         invalidate()
     }
 
+    /** How much taller, or shorter if negative, the view gets by the end of the keyboard's slide. */
+    private var ahead = 0
+
+    /**
+     * Tells the view where a moving keyboard will leave it. A terminal that grows asks for its final size at
+     * once, and one that shrinks waits for the end. Either way it reflows once, out of sight.
+     */
+    fun planHeight(delta: Int) {
+        if (delta == ahead) return
+        val was = ahead
+        ahead = delta
+        if (delta > 0 && was <= 0) {
+            removeCallbacks(gridUpdate)
+            post(gridUpdate)
+        } else if (delta == 0) {
+            removeCallbacks(gridUpdate)
+            // The last step of the slide lays the view out in this same pass.
+            post(gridUpdate)
+        }
+    }
+
+    /**
+     * Height that something laid over the terminal has taken from this view. The grid keeps that height, so that
+     * opening the composer reflows nothing, and the last line stays in view just above it.
+     */
+    var covered = 0
+        set(v) {
+            if (v == field) return
+            field = v
+            // The size usually changes along with it, and asks for the grid itself.
+            removeCallbacks(gridUpdate)
+            postDelayed(gridUpdate, 70)
+        }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        if (ahead != 0 && oldw == w) return
         removeCallbacks(gridUpdate)
-        // The keyboard slides in over many frames. Resizing once at the end avoids a storm of reflows.
-        if (oldw == w && oldh != 0) postDelayed(gridUpdate, 90) else updateGrid()
+        // Something else is sliding, such as a panel of keys. Resizing once at the end avoids a storm of reflows.
+        if (oldw == w && oldh != 0) postDelayed(gridUpdate, 70) else updateGrid()
     }
 
     private val gridUpdate = Runnable { updateGrid() }
@@ -167,8 +247,9 @@ class TerminalView(context: Context) : View(context) {
     private fun updateGrid() {
         val m = metrics ?: return
         if (width == 0 || height == 0 || preview != null) return
+        if (ahead < 0) return
         session?.setGrid(
-            GridSize(max(2, (width - 2 * pad) / m.cellW), max(2, (height - pad) / m.cellH), m.cellW, m.cellH),
+            GridSize(max(2, (width - 2 * pad) / m.cellW), max(2, (height + ahead + covered) / m.cellH), m.cellW, m.cellH),
         )
     }
 
@@ -186,15 +267,23 @@ class TerminalView(context: Context) : View(context) {
         if (painter == null || painterFor !== t) {
             painter = GridPainter(t, m, theme.selection)
             painterFor = t
+            drawn.clear()
+            curX = -1f
             t.invalidate()
             changed = true
         }
+        val f = frame
+        val before = f.scrollOffset
+        val lines = takeScroll(t, m)
         if (changed) {
             changed = false
-            if (!t.update(frame)) return
+            val size = f.cols to f.rows
+            if (!t.update(f)) return
+            if (size != f.cols to f.rows) curX = -1f
             record(canvas, m)
+            watchState()
         }
-        val f = frame
+        if (lines != null) limitScroll(m, lines, f.scrollOffset - before)
         if (f.background != lastBackground) {
             lastBackground = f.background
             val bg = edgeColor()
@@ -205,24 +294,31 @@ class TerminalView(context: Context) : View(context) {
         val gridW = f.cols * m.cellW
         val gridH = f.rows * m.cellH
         val room = (width - 2 * pad).toFloat()
-        scale = min(1f, min(room / gridW, if (preview != null) 1f else max(0.2f, (height - pad).toFloat() / gridH)))
-        if (preview != null) scale = room / gridW
+        scale = when {
+            preview != null -> room / gridW
+            fitted -> min(1f, room / gridW)
+            else -> min(1f, min(room / gridW, height.toFloat() / gridH))
+        }
+        gridTop = restTop(f, m)
         canvas.save()
-        canvas.translate(pad.toFloat(), 0f)
-        canvas.clipRect(-pad.toFloat(), 0f, width.toFloat(), height.toFloat())
+        if (zoom != 1f) canvas.scale(zoom, zoom, 0f, zoomY)
+        canvas.translate(pad.toFloat(), gridTop)
         canvas.scale(scale, scale)
         if (preview != null) {
             // Keep the end of a tall screen in view, where the prompt is.
-            val visible = height / scale
-            val used = (lastRow(f) + 2).coerceIn(1, f.rows) * m.cellH
-            canvas.translate(0f, -max(0f, used - visible))
+            canvas.translate(0f, -max(0f, min(f.rows, f.used() + 1) * m.cellH - height / scale))
         }
-        val first = if (shift > 0 && f.overscanAbove > 0) -1 else 0
+        val first = if ((shift > 0 || gridTop > 0) && f.overscanAbove > 0) -1 else 0
         for (y in first until f.rows) {
+            val hard = canvas.isHardwareAccelerated
+            val node = if (hard) shown.getOrNull(y + 1) ?: continue else null
+            val at = y * m.cellH + slide
+            if ((at + m.cellH) * scale + gridTop < -m.cellH || at * scale + gridTop > height + m.cellH) continue
             canvas.save()
-            canvas.translate(0f, y * m.cellH + shift)
-            val node = nodes.getOrNull(y + 1)
-            if (canvas.isHardwareAccelerated && node != null && node.hasDisplayList()) canvas.drawRenderNode(node) else painter!!.row(canvas, f, y)
+            canvas.translate(0f, at)
+            // Android drops the drawing of a row that stayed out of sight, as rows above a shortened view do.
+            if (node != null && !node.hasDisplayList()) paint(node, y, f.cols * m.cellW + m.cellW, m.cellH)
+            if (node != null) canvas.drawRenderNode(node) else painter!!.row(canvas, f, y)
             canvas.restore()
         }
         if (preview == null) {
@@ -232,15 +328,42 @@ class TerminalView(context: Context) : View(context) {
         }
         canvas.restore()
         drawScrollbar(canvas)
+        drawEdges(canvas)
     }
 
-    private fun lastRow(f: NativeTerminal.Frame): Int {
-        for (y in f.rows - 1 downTo 0) for (x in 0 until f.cols) {
-            val i = f.index(x, y)
-            if (f.cells.get(i) > 0x20 || f.cells.get(i + 2) != 0) return y
+    /**
+     * Keeps the last line on screen while the view and the grid differ in height, as they do while a keyboard
+     * slides. Ghostty takes rows away and gives them back at the top, so the resize that follows moves nothing.
+     */
+    private fun restTop(f: NativeTerminal.Frame, m: CellMetrics): Float {
+        if (preview != null || !fitted || scale < 0.99f) return 0f
+        val grid = f.rows * m.cellH
+        return when {
+            height < grid -> min(0, height - f.used() * m.cellH).toFloat()
+            f.altScreen || f.used() >= f.rows -> (height - grid).toFloat()
+            else -> 0f
         }
-        return 0
     }
+
+    private var wasAtEnd = true
+    private var wasPassword = false
+
+    /** Passes on the changes in a new frame that matter outside the drawing. */
+    private fun watchState() {
+        if (preview != null) return
+        val end = frame.atBottom
+        if (end != wasAtEnd) {
+            wasAtEnd = end
+            post { host?.onAtEnd(end) }
+        }
+        if (frame.passwordInput != wasPassword) {
+            wasPassword = frame.passwordInput
+            // So that the keyboard neither suggests nor remembers what's typed into a password prompt.
+            post { inputMethods.restartInput(this) }
+        }
+    }
+
+    private val inputMethods get() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
 
     /** The color of a full-screen program's edge, so its picture runs to the edge of the phone. */
     private fun edgeColor(): Int {
@@ -253,28 +376,40 @@ class TerminalView(context: Context) : View(context) {
     private fun record(canvas: Canvas, m: CellMetrics) {
         val f = frame
         if (!canvas.isHardwareAccelerated) return
-        val full = nodeCols != f.cols || nodeRows != f.rows
-        nodeCols = f.cols
-        nodeRows = f.rows
-        while (nodes.size < f.rows + 2) nodes += RenderNode("row")
+        shown.clear()
+        taken.clear()
         val w = f.cols * m.cellW + m.cellW
-        for (y in -1..f.rows) {
-            val node = nodes[y + 1]
-            if (!full && f.dirty.get(y + 1).toInt() == 0 && node.hasDisplayList()) continue
-            node.setPosition(0, 0, w, m.cellH)
-            // Accents and tall fallback glyphs may reach a little past their row.
-            node.setClipToBounds(false)
-            val c = node.beginRecording()
-            try {
-                painter!!.row(c, f, y)
-            } finally {
-                node.endRecording()
+        for (y in -1 until f.rows) {
+            var key = if (y < 0 && f.overscanAbove == 0) 0 else f.hash(y)
+            if (key == 0L) {
+                shown += null
+                continue
             }
+            // Rows that look the same still need a drawing each, because a node can only be in one place.
+            while (!taken.add(key)) key = key * 31 + 17
+            val node = drawn.getOrPut(key) { RenderNode("row") }
+            if (!node.hasDisplayList()) paint(node, y, w, m.cellH)
+            shown += node
+        }
+        val spare = drawn.size - max(200, f.rows * 4)
+        if (spare > 0) drawn.entries.iterator().let { i -> repeat(spare) { i.next(); i.remove() } }
+    }
+
+    private fun paint(node: RenderNode, y: Int, w: Int, h: Int) {
+        node.setPosition(0, 0, w, h)
+        // Accents and tall fallback glyphs may reach a little past their row.
+        node.setClipToBounds(false)
+        val c = node.beginRecording()
+        try {
+            painter!!.row(c, frame, y)
+        } finally {
+            node.endRecording()
         }
     }
 
     // ---- Cursor ----
 
+    private var moved = false
     private var curX = -1f
     private var curY = -1f
     private var tailX = -1f
@@ -290,11 +425,13 @@ class TerminalView(context: Context) : View(context) {
             return
         }
         val tx = (f.cursorX * m.cellW).toFloat()
-        val ty = f.cursorY * m.cellH + shift
+        val ty = f.cursorY * m.cellH + slide
         val now = SystemClock.uptimeMillis()
         val dt = min(50L, now - lastFrameTime).toFloat()
         lastFrameTime = now
-        if (curX < 0 || abs(ty - curY) > height) {
+        // The cursor glides when a program moves it. When the page moves, it goes along.
+        if (curX < 0 || abs(ty - curY) > height || moved) {
+            moved = false
             curX = tx; curY = ty; tailX = tx; tailY = ty
         }
         val moving = hypot(tx - curX, ty - curY) > 0.5f
@@ -410,7 +547,7 @@ class TerminalView(context: Context) : View(context) {
         val p = m.paint(0)
         val w = p.measureText(compose)
         val x = min(frame.cursorX * m.cellW.toFloat(), max(0f, frame.cols * m.cellW - w))
-        val y = frame.cursorY * m.cellH + shift
+        val y = frame.cursorY * m.cellH + slide
         fill.color = blend(frame.background, frame.foreground, 0.18)
         c.drawRect(x, y, x + w, y + m.cellH, fill)
         p.color = frame.foreground
@@ -419,23 +556,66 @@ class TerminalView(context: Context) : View(context) {
         c.drawRect(x, y + m.cellH - m.stroke * 2, x + w, y + m.cellH, fill)
     }
 
-    private var barAlpha = 0f
+    private var barUntil = 0L
+    private var grab = -1f
+
+    private fun showBar() {
+        barUntil = SystemClock.uptimeMillis() + 900
+    }
+
+    private fun barAlpha() = if (grab >= 0) 1f else ((barUntil + 250 - SystemClock.uptimeMillis()) / 250f).coerceIn(0f, 1f)
+
+    /** Puts the scroll bar's thumb in [rect]. False when there's no history to scroll. */
+    private fun thumb(): Boolean {
+        val f = frame
+        if (preview != null || f.altScreen || f.scrollTotal <= f.scrollLen || f.scrollTotal == 0) return false
+        val size = max(36 * density, height.toFloat() * f.scrollLen / f.scrollTotal)
+        val y = (height - size) * f.scrollOffset / max(1, f.scrollTotal - f.scrollLen)
+        val wide = if (grab >= 0) 6f else 3f
+        rect.set(width - (wide + 2.5f) * density, y, width - 2.5f * density, y + size)
+        return true
+    }
 
     private fun drawScrollbar(c: Canvas) {
-        val f = frame
-        if (preview != null || f.scrollTotal <= f.scrollLen || f.scrollTotal == 0) return
-        val scrolling = dragging || !scroller.isFinished
-        barAlpha = if (scrolling || !f.atBottom) 1f else max(0f, barAlpha - 0.06f)
-        if (barAlpha <= 0f) return
-        val h = height.toFloat()
-        val size = max(28 * density, h * f.scrollLen / f.scrollTotal)
-        val top = (h - size) * f.scrollOffset / max(1, f.scrollTotal - f.scrollLen)
-        fill.color = f.foreground
-        fill.alpha = (90 * barAlpha).toInt()
-        rect.set(width - 4 * density, top, width - 1.5f * density, top + size)
-        c.drawRoundRect(rect, 2 * density, 2 * density, fill)
+        val alpha = barAlpha()
+        if (alpha <= 0f || !thumb()) return
+        fill.color = frame.foreground
+        fill.alpha = ((if (grab >= 0) 170 else 100) * alpha).toInt()
+        c.drawRoundRect(rect, 3 * density, 3 * density, fill)
         fill.alpha = 255
-        if (barAlpha < 1f) postInvalidateOnAnimation()
+        if (alpha < 1f) postInvalidateOnAnimation() else if (grab < 0) postInvalidateDelayed(max(1L, barUntil - SystemClock.uptimeMillis()))
+    }
+
+    private fun dragBar(y: Float) {
+        val f = frame
+        thumb()
+        val room = height - rect.height()
+        if (room <= 0) return
+        shift = 0f
+        moved = true
+        term?.scrollToRow(((y - grab) / room * (f.scrollTotal - f.scrollLen)).toInt().coerceIn(0, max(0, f.scrollTotal - f.scrollLen)))
+        refresh()
+    }
+
+    // ---- Overscroll ----
+
+    private val edgeTop = EdgeEffect(context)
+    private val edgeEnd = EdgeEffect(context)
+
+    private fun drawEdges(c: Canvas) {
+        var more = false
+        if (!edgeTop.isFinished) {
+            edgeTop.setSize(width, height)
+            more = edgeTop.draw(c)
+        }
+        if (!edgeEnd.isFinished) {
+            edgeEnd.setSize(width, height)
+            c.save()
+            c.rotate(180f, width / 2f, height / 2f)
+            more = edgeEnd.draw(c) or more
+            c.restore()
+        }
+        if (more) postInvalidateOnAnimation()
     }
 
     // ---- Selection ----
@@ -450,13 +630,13 @@ class TerminalView(context: Context) : View(context) {
         val r = 9 * density / scale
         if (bounds[1] in 0 until frame.rows) {
             val x = bounds[0] * m.cellW.toFloat()
-            val y = bounds[1] * m.cellH + shift
+            val y = bounds[1] * m.cellH + slide
             c.drawRect(x - density, y, x + density, y + m.cellH, handlePaint)
             c.drawCircle(x, y - r * 0.4f, r * 0.7f, handlePaint)
         }
         if (bounds[3] in 0 until frame.rows) {
             val x = (bounds[2] + 1) * m.cellW.toFloat()
-            val y = bounds[3] * m.cellH + shift
+            val y = bounds[3] * m.cellH + slide
             c.drawRect(x - density, y, x + density, y + m.cellH, handlePaint)
             c.drawCircle(x, y + m.cellH + r * 0.4f, r * 0.7f, handlePaint)
         }
@@ -466,9 +646,9 @@ class TerminalView(context: Context) : View(context) {
         val m = metrics ?: return -1
         if (!frame.hasSelection || term?.selectionBounds(bounds) != true) return -1
         val reach = 26 * density
-        fun near(x: Float, y: Float) = hypot(px - (pad + x * scale), py - y * scale) < reach
-        if (near((bounds[2] + 1f) * m.cellW, (bounds[3] + 1f) * m.cellH + shift)) return 1
-        if (near(bounds[0].toFloat() * m.cellW, bounds[1].toFloat() * m.cellH + shift)) return 0
+        fun near(x: Float, y: Float) = hypot(px - (pad + x * scale), py - gridTop - y * scale) < reach
+        if (near((bounds[2] + 1f) * m.cellW, (bounds[3] + 1f) * m.cellH + slide)) return 1
+        if (near(bounds[0].toFloat() * m.cellW, bounds[1].toFloat() * m.cellH + slide)) return 0
         return -1
     }
 
@@ -490,6 +670,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     fun pasteClipboard() {
+        commitTyping()
         val clip = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip ?: return
         val s = (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).coerceToText(context)?.toString() }.joinToString("\n")
         if (s.isNotEmpty()) {
@@ -566,17 +747,35 @@ class TerminalView(context: Context) : View(context) {
                 override fun onGetContentRect(mode: ActionMode, view: View, out: Rect) {
                     val m = metrics ?: return
                     if (term?.selectionBounds(bounds) != true) return
-                    val top = (bounds[1].coerceIn(0, frame.rows) * m.cellH * scale).toInt()
-                    val bottom = ((bounds[3] + 1).coerceIn(0, frame.rows) * m.cellH * scale).toInt()
+                    val above = (gridTop + bounds[1].coerceIn(0, frame.rows) * m.cellH * scale).toInt()
+                    val below = (gridTop + (bounds[3] + 1).coerceIn(0, frame.rows) * m.cellH * scale).toInt()
                     val oneLine = bounds[1] == bounds[3]
                     out.set(
-                        if (oneLine) (pad + bounds[0] * m.cellW * scale).toInt() else 0, top,
-                        if (oneLine) (pad + (bounds[2] + 1) * m.cellW * scale).toInt() else width, bottom + (14 * density).toInt(),
+                        if (oneLine) (pad + bounds[0] * m.cellW * scale).toInt() else 0, above,
+                        if (oneLine) (pad + (bounds[2] + 1) * m.cellW * scale).toInt() else width, below + (14 * density).toInt(),
                     )
                 }
             },
             ActionMode.TYPE_FLOATING,
         )
+    }
+
+    // ---- Search ----
+
+    /** Looks for [text] in the history. Call [findMore] until it returns false to get through all of it. */
+    fun find(text: String) {
+        term?.find(text)
+        refresh()
+    }
+
+    fun findMore(out: IntArray): Boolean = (term?.findMore(out) ?: false).also { refresh() }
+
+    fun findStep(older: Boolean) {
+        shift = 0f
+        moved = true
+        term?.findStep(older)
+        showBar()
+        refresh()
     }
 
     // ---- Touch ----
@@ -586,23 +785,28 @@ class TerminalView(context: Context) : View(context) {
     private var dragging = false
     private var wheelRest = 0f
     private var swiping = false
+    private var stopped = false
+    private var pending = 0f
+    private var pullX = 0.5f
 
     private fun cell(px: Float, py: Float): Pair<Int, Int> {
         val m = metrics!!
         return ((px - pad) / scale / m.cellW).toInt().coerceIn(0, max(0, frame.cols - 1)) to
-            floor((py / scale - shift) / m.cellH).toInt().coerceIn(0, max(0, frame.rows - 1))
+            floor(((py - gridTop) / scale - slide) / m.cellH).toInt().coerceIn(0, max(0, frame.rows - 1))
     }
 
     private val gestures = GestureDetector(
         context,
         object : GestureDetector.SimpleOnGestureListener() {
             override fun onDown(e: MotionEvent): Boolean {
+                // A touch that stops a fling does only that.
+                stopped = !scroller.isFinished
                 scroller.forceFinished(true)
                 return true
             }
 
             override fun onSingleTapUp(e: MotionEvent): Boolean {
-                if (session == null) return true
+                if (session == null || stopped) return true
                 if (frame.hasSelection) {
                     finishSelection()
                     return true
@@ -614,7 +818,6 @@ class TerminalView(context: Context) : View(context) {
                     host?.onOpenLink(link)
                     return true
                 }
-                if (scale < 0.99f) host?.onTapWhileScaled()
                 if (frame.mouseTracking) {
                     mouse(0, 1, e.x, e.y)
                     mouse(1, 1, e.x, e.y)
@@ -626,7 +829,7 @@ class TerminalView(context: Context) : View(context) {
             }
 
             override fun onLongPress(e: MotionEvent) {
-                if (session == null || scaling) return
+                if (session == null || scaling || stopped) return
                 val (x, y) = cell(e.x, e.y)
                 if (term?.selectWord(x, y) == true) {
                     performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
@@ -650,28 +853,23 @@ class TerminalView(context: Context) : View(context) {
                 if (!dragging && !swiping) {
                     val tx = abs(e2.x - (e1?.x ?: e2.x))
                     val ty = abs(e2.y - (e1?.y ?: e2.y))
-                    if (tx > ty * 1.6f) swiping = true else dragging = true
+                    if (tx > ty * 1.3f) swiping = true
+                    else {
+                        dragging = true
+                        // From here on the finger scrolls, however far it strays sideways.
+                        parent?.requestDisallowInterceptTouchEvent(true)
+                    }
                 }
                 if (dragging) scrollBy(-dy, e2.x, e2.y)
                 return true
             }
 
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-                if (session == null || scaling || dragHandle >= 0) return true
-                if (swiping) {
-                    val moved = e2.x - (e1?.x ?: e2.x)
-                    if (abs(moved) > 60 * density || abs(vx) > 900 * density) host?.onSwipe(if (moved < 0) 1 else -1)
-                    return true
-                }
-                if (!frame.altScreen && !frame.mouseTracking) {
-                    flingY = 0
-                    scroller.fling(0, 0, 0, vy.toInt(), 0, 0, Int.MIN_VALUE, Int.MAX_VALUE)
-                    postInvalidateOnAnimation()
-                } else {
-                    flingY = 0
-                    scroller.fling(0, 0, 0, (vy * 0.6f).toInt(), 0, 0, Int.MIN_VALUE, Int.MAX_VALUE)
-                    postInvalidateOnAnimation()
-                }
+                if (session == null || scaling || dragHandle >= 0 || swiping) return true
+                flingY = 0
+                val speed = if (frame.altScreen || frame.mouseTracking) vy * 0.6f else vy
+                scroller.fling(0, 0, 0, speed.toInt(), 0, 0, Int.MIN_VALUE, Int.MAX_VALUE)
+                postInvalidateOnAnimation()
                 return true
             }
         },
@@ -690,12 +888,27 @@ class TerminalView(context: Context) : View(context) {
 
             override fun onScale(d: ScaleGestureDetector): Boolean {
                 pinch *= d.scaleFactor
+                if (settings.pinch == PinchPref.TextSize && session != null) {
+                    zoom = pinched() / settings.fontSize
+                    zoomY = d.focusY
+                    host?.onZoom(pinched(), done = false)
+                    invalidate()
+                }
                 return true
             }
 
             override fun onScaleEnd(d: ScaleGestureDetector) {
-                if (pinch < 0.8f) host?.onPinchIn()
+                if (settings.pinch == PinchPref.Overview) {
+                    if (pinch < 0.8f) host?.onPinchIn()
+                } else if (session != null) {
+                    zoom = 1f
+                    host?.onZoom(pinched(), done = true)
+                    invalidate()
+                }
             }
+
+            /** The text size the fingers ask for, in half points. */
+            private fun pinched() = (round(settings.fontSize * pinch * 2) / 2).coerceIn(6f, 28f)
         },
     ).apply { isQuickScaleEnabled = false }
 
@@ -706,11 +919,29 @@ class TerminalView(context: Context) : View(context) {
             scaling = false
             dragging = false
             swiping = false
+            if (e.x > width - 30 * density && barAlpha() > 0.2f && thumb() && e.y in rect.top - 20 * density..rect.bottom + 20 * density) {
+                grab = e.y - rect.top
+                scroller.forceFinished(true)
+                parent?.requestDisallowInterceptTouchEvent(true)
+                performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                invalidate()
+                return true
+            }
             dragHandle = handleAt(e.x, e.y)
             if (dragHandle >= 0) {
                 actionMode?.hide(ActionMode.DEFAULT_HIDE_DURATION.toLong())
+                parent?.requestDisallowInterceptTouchEvent(true)
                 return true
             }
+        }
+        if (grab >= 0) {
+            if (e.actionMasked == MotionEvent.ACTION_MOVE) dragBar(e.y)
+            if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
+                grab = -1f
+                showBar()
+                invalidate()
+            }
+            return true
         }
         if (dragHandle >= 0) {
             when (e.actionMasked) {
@@ -722,9 +953,11 @@ class TerminalView(context: Context) : View(context) {
                     if (e.y < 24 * density) scrollBy(metrics!!.cellH / 2f, e.x, e.y)
                     if (e.y > height - 24 * density) scrollBy(-metrics!!.cellH / 2f, e.x, e.y)
                     refresh()
+                    magnifier.show(e.x, gridTop + (y + 0.5f) * metrics!!.cellH * scale)
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     dragHandle = -1
+                    magnifier.dismiss()
                     startSelectionMode()
                     // Lets the detector see the end of a long press.
                     gestures.onTouchEvent(e)
@@ -736,96 +969,137 @@ class TerminalView(context: Context) : View(context) {
         gestures.onTouchEvent(e)
         if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
             dragging = false
+            edgeTop.onRelease()
+            edgeEnd.onRelease()
             settle()
             invalidate()
         }
         return true
     }
 
+    private val magnifier by lazy(LazyThreadSafetyMode.NONE) {
+        Magnifier.Builder(this).setSize((132 * density).toInt(), (52 * density).toInt()).setInitialZoom(1.35f).setCornerRadius(26 * density).build()
+    }
+
     override fun performClick(): Boolean = super.performClick()
 
     override fun computeScroll() {
-        if (scroller.computeScrollOffset()) {
-            val dy = scroller.currY - flingY
-            flingY = scroller.currY
-            if (!scrollBy(dy.toFloat(), width / 2f, height / 2f)) scroller.forceFinished(true)
-            if (scroller.isFinished) settle()
-            postInvalidateOnAnimation()
-        }
-    }
-
-    /** Moves the picture by [dy] pixels, where down is toward older output. False at either end. */
-    private fun scrollBy(dy: Float, px: Float, py: Float): Boolean {
-        val m = metrics ?: return false
-        val t = term ?: return false
-        val d = dy / scale
-        if (frame.mouseTracking || frame.altScreen) {
-            wheelRest += d
-            var moved = 0
-            while (abs(wheelRest) >= m.cellH && moved < 40) {
-                val up = wheelRest > 0
-                wheelRest -= if (up) m.cellH else -m.cellH
-                moved++
-                if (frame.mouseTracking) mouse(0, if (up) 4 else 5, px, py)
-                else if (frame.altScroll) session?.key(KeyInput(if (up) "arrow_up" else "arrow_down"))
-            }
-            return true
-        }
-        shift += d
-        var lines = 0
-        while (shift >= m.cellH) {
-            shift -= m.cellH
-            lines--
-        }
-        while (shift < 0) {
-            shift += m.cellH
-            lines++
-        }
-        if (lines != 0) t.scroll(lines)
-        val before = frame.scrollOffset
-        changed = true
-        t.update(frame).also { if (it) changed = false }
-        nodesStale()
-        var free = true
-        // Nothing lies past the ends, so the leftover fraction must not show.
-        if (frame.overscanAbove == 0) {
-            shift = 0f
-            free = d < 0
-        } else if (d < 0 && frame.atBottom && before == frame.scrollOffset && lines > 0) {
-            shift = 0f
-            free = false
-        }
-        if (!settings.smoothScroll) shift = 0f
+        val busy = scroller.computeScrollOffset()
+        if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = if (busy || dragging || grab >= 0) REQUESTED_FRAME_RATE_CATEGORY_HIGH else REQUESTED_FRAME_RATE_CATEGORY_DEFAULT
+        if (!busy) return
+        val dy = scroller.currY - flingY
+        flingY = scroller.currY
+        scrollBy(dy.toFloat(), width / 2f, height / 2f)
+        if (scroller.isFinished) settle()
         postInvalidateOnAnimation()
-        return free
     }
 
-    /** After an update outside onDraw, the dirty rows still need recording. */
-    private fun nodesStale() {
-        nodeCols = -1
-        term?.invalidate()
-        changed = true
+    /** Moves the picture by [dy] pixels, where down is toward older output. History moves with the next frame. */
+    private fun scrollBy(dy: Float, px: Float, py: Float) {
+        val m = metrics ?: return
+        if (term == null || dy == 0f) return
+        if (frame.mouseTracking || frame.altScreen) {
+            wheelRest += dy / scale
+            val steps = (wheelRest / m.cellH).toInt().coerceIn(-40, 40)
+            if (steps == 0) return
+            wheelRest -= steps * m.cellH
+            if (frame.mouseTracking) {
+                // One message for the lot, so a fast flick doesn't flood the connection.
+                val one = mouseBytes(0, if (steps > 0) 4 else 5, px, py) ?: return
+                session?.write(ByteArray(one.size * abs(steps)) { one[it % one.size] })
+            } else if (frame.altScroll) {
+                repeat(abs(steps)) { session?.key(KeyInput(if (steps > 0) "arrow_up" else "arrow_down")) }
+            }
+            return
+        }
+        var d = dy
+        // An edge that's stretched gives way before the text moves.
+        if (d < 0 && EdgeEffectCompat.getDistance(edgeTop) > 0f) d -= EdgeEffectCompat.onPullDistance(edgeTop, d / height, pullX) * height
+        if (d > 0 && EdgeEffectCompat.getDistance(edgeEnd) > 0f) d += EdgeEffectCompat.onPullDistance(edgeEnd, -d / height, 1 - pullX) * height
+        pullX = (px / max(1, width)).coerceIn(0f, 1f)
+        pending += d / scale
+        showBar()
+        postInvalidateOnAnimation()
     }
 
+    /** Applies the scrolling since the last frame. Returns the lines asked for, or null if nothing moved. */
+    private fun takeScroll(t: NativeTerminal, m: CellMetrics): Int? {
+        if (pending == 0f) return null
+        shift += pending
+        pending = 0f
+        val lines = -floor(shift / m.cellH).toInt()
+        shift += lines * m.cellH
+        if (lines != 0) {
+            t.scroll(lines)
+            changed = true
+        }
+        moved = true
+        return lines
+    }
+
+    /** Nothing lies past either end, so what's left of a scroll there stretches the edge instead. */
+    private fun limitScroll(m: CellMetrics, asked: Int, went: Int) {
+        val over = when {
+            frame.overscanAbove == 0 && (shift > 0 || asked < went) -> shift + (went - asked) * m.cellH
+            asked > went && frame.atBottom -> shift + (went - asked) * m.cellH
+            else -> return
+        }
+        shift = 0f
+        if (over == 0f) return
+        val edge = if (over > 0) edgeTop else edgeEnd
+        if (dragging) {
+            EdgeEffectCompat.onPullDistance(edge, abs(over) / height, if (over > 0) pullX else 1 - pullX)
+        } else if (!scroller.isFinished) {
+            edge.onAbsorb(min(6_000, scroller.currVelocity.toInt()))
+            scroller.forceFinished(true)
+        }
+        postInvalidateOnAnimation()
+    }
+
+    /** At the end, lines up the last row, which a finger can leave halfway. */
     private fun settle() {
-        if (shift != 0f && scroller.isFinished && frame.atBottom) {
-            shift = 0f
-            invalidate()
+        if (shift != 0f && scroller.isFinished && !dragging && frame.atBottom) {
+            flingY = 0
+            scroller.startScroll(0, 0, 0, -shift.toInt() - 1, 160)
+            postInvalidateOnAnimation()
         }
     }
 
     fun jumpToEnd() {
         shift = 0f
+        pending = 0f
+        moved = true
         scroller.forceFinished(true)
         term?.scrollToBottom()
         refresh()
     }
 
-    private fun mouse(action: Int, button: Int, px: Float, py: Float) {
-        val m = metrics ?: return
+    fun jumpToStart() = page { it.scrollToTop() }
+    fun scrollLines(lines: Int) = page { it.scroll(lines) }
+    fun scrollPages(pages: Float) = page { it.scroll((pages * frame.rows).toInt()) }
+
+    /** Scrolls to an earlier or later shell prompt. */
+    fun scrollPrompts(by: Int) = page { it.scrollPrompts(by) }
+
+    private inline fun page(f: (NativeTerminal) -> Unit) {
+        val t = term ?: return
+        scroller.forceFinished(true)
+        shift = 0f
+        pending = 0f
+        moved = true
+        f(t)
+        showBar()
+        refresh()
+    }
+
+    private fun mouseBytes(action: Int, button: Int, px: Float, py: Float): ByteArray? {
+        val m = metrics ?: return null
         val f = frame
-        val data = term?.encodeMouse(action, button, (px - pad) / scale, py / scale, m.cellW, m.cellH, f.cols * m.cellW, f.rows * m.cellH) ?: return
-        session?.write(data)
+        return term?.encodeMouse(action, button, (px - pad) / scale, (py - gridTop) / scale, m.cellW, m.cellH, f.cols * m.cellW, f.rows * m.cellH)
+    }
+
+    private fun mouse(action: Int, button: Int, px: Float, py: Float) {
+        mouseBytes(action, button, px, py)?.let { session?.write(it) }
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
@@ -841,51 +1115,82 @@ class TerminalView(context: Context) : View(context) {
 
     fun showKeyboard() {
         requestFocus()
-        post { (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(this, 0) }
+        post { inputMethods.showSoftInput(this, 0) }
     }
 
     fun hideKeyboard() {
-        (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(windowToken, 0)
+        inputMethods.hideSoftInputFromWindow(windowToken, 0)
     }
 
     /** Text an input method is still working on, such as pinyin before a choice. */
     private var compose = ""
 
+    /**
+     * Sends the word the keyboard is still holding, so that whatever comes next reaches the program after it.
+     * The keyboard is told to start over, or it would send the word again.
+     */
+    fun commitTyping() {
+        if (compose.isEmpty()) return
+        val word = compose
+        setCompose("")
+        typeText(word)
+        inputMethods.restartInput(this)
+    }
+
     fun send(k: KeyInput) {
-        jumpIfScrolled()
+        commitTyping()
         val (c, a, s) = mods.take()
-        session?.key(if (c || a || s) k.copy(ctrl = k.ctrl || c, alt = k.alt || a, shift = k.shift || s) else k)
+        val key = if (c || a || s) k.copy(ctrl = k.ctrl || c, alt = k.alt || a, shift = k.shift || s) else k
+        if (host?.onKey(key) == true) return
+        jumpIfScrolled()
+        session?.key(key)
     }
 
     private fun typeText(text: String) {
-        jumpIfScrolled()
+        if (text.isEmpty()) return
         blinkStart = SystemClock.uptimeMillis()
-        if ((mods.ctrl || mods.alt || mods.shift) && text.isNotEmpty()) {
-            val (c, a, s) = mods.take()
-            val head = if (s) text.take(1).uppercase() else text.take(1)
-            session?.key(KeyInput.text(head, ctrl = c, alt = a))
+        val (c, a, s) = mods.take()
+        val head = if (s) text.take(1).uppercase() else text.take(1)
+        // A single letter may continue a shortcut, such as the c of ctrl+b c.
+        if ((c || a || text.length == 1) && host?.onKey(KeyInput.text(head, ctrl = c, alt = a)) == true) {
             if (text.length > 1) session?.type(text.drop(1))
             return
         }
-        session?.type(text)
+        jumpIfScrolled()
+        if (c || a || s) {
+            session?.key(KeyInput.text(head, ctrl = c, alt = a))
+            if (text.length > 1) session?.type(text.drop(1))
+        } else {
+            session?.type(text)
+        }
     }
 
     private fun jumpIfScrolled() {
         if (!frame.atBottom || shift != 0f) jumpToEnd()
     }
 
+    /** The program turned echo off to read a secret, as the server tells it. */
+    var hidden = false
+        set(v) {
+            if (v == field) return
+            field = v
+            commitTyping()
+            inputMethods.restartInput(this)
+        }
+
     override fun onCheckIsTextEditor() = preview == null
 
     override fun onCreateInputConnection(out: EditorInfo): InputConnection? {
         if (preview != null) return null
-        // Without autocorrect, a password-style field makes keyboards commit every letter at once.
-        out.inputType = if (settings.autocorrect) {
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-        } else {
-            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-        }
+        // Never a password field, not even for a password: Gboard pins a row of numbers over the letters on any of
+        // them. Asking it neither to suggest nor to learn keeps what's typed at a prompt out of its dictionary.
+        val secret = hidden || frame.passwordInput
+        val text = InputType.TYPE_CLASS_TEXT
+        out.inputType =
+            if (secret || !settings.autocorrect) text or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            else text or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE or
-            EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            if (secret || settings.incognito) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
         out.initialSelStart = 0
         out.initialSelEnd = 0
         return object : BaseInputConnection(this, false) {
@@ -897,6 +1202,8 @@ class TerminalView(context: Context) : View(context) {
 
             override fun setComposingText(text: CharSequence, newCursorPosition: Int): Boolean {
                 setCompose(text.toString())
+                // A letter for Ctrl, Alt or a key sequence can't wait for the word to end.
+                if (mods.any || host?.inSequence == true) commitTyping()
                 return true
             }
 
@@ -960,17 +1267,11 @@ class TerminalView(context: Context) : View(context) {
         if (e.repeatCount > 0) return true
         if (code == KeyEvent.KEYCODE_BACK) return super.onKeyDown(code, e)
         val hardware = e.device?.isVirtual == false
-        if (e.isCtrlPressed && e.isShiftPressed) when (code) {
-            KeyEvent.KEYCODE_C -> return copySelection()
-            KeyEvent.KEYCODE_V -> {
-                pasteClipboard()
-                return true
-            }
-        }
         val k = HardwareKeys.translate(code, e) ?: return super.onKeyDown(code, e)
-        jumpIfScrolled()
         val (c, a, s) = mods.take()
         val sent = k.copy(ctrl = k.ctrl || c, alt = k.alt || a, shift = k.shift || s)
+        if (host?.onKey(sent) == true) return true
+        jumpIfScrolled()
         session?.key(sent)
         removeCallbacks(repeater)
         repeating = null
@@ -1008,9 +1309,13 @@ class TerminalView(context: Context) : View(context) {
         super.onDetachedFromWindow()
         removeCallbacks(repeater)
         removeCallbacks(blinkTick)
+        removeCallbacks(gridUpdate)
+        magnifier.dismiss()
         actionMode?.finish()
         session?.onChange(null)
         session = null
+        drawn.clear()
+        shown.clear()
     }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {

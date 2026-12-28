@@ -76,6 +76,9 @@ class Graph(private val app: Application) {
     /** Requests from other clients and links, for the UI to carry out. */
     val performs = MutableSharedFlow<Pair<HostHub, HubSignal.Perform>>(extraBufferCapacity = 16)
 
+    /** What this app offers to key bindings, which the UI fills in. */
+    @Volatile var offer: kotlinx.serialization.json.JsonObject? = null
+
     val foreground = MutableStateFlow(false)
     private var stopper: Job? = null
     private val watchers = HashMap<String, Job>()
@@ -137,7 +140,9 @@ class Graph(private val app: Application) {
     private fun syncHosts(list: List<dev.rexile.data.Host>) {
         val old = hubList.value.associateBy { it.host.id }
         val next = list.map { h ->
-            old[h.id]?.also { it.configure(h) } ?: HostHub(h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job]))).also(::watch)
+            old[h.id]?.also { it.configure(h) } ?: HostHub(
+                h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer },
+            ).also(::watch)
         }
         old.values.filter { o -> list.none { it.id == o.host.id } }.forEach {
             closeTerminals(it)
@@ -240,8 +245,8 @@ class Graph(private val app: Application) {
         open[key]?.let { return it }
         val t = TerminalSession(hub, sessionId, blockId, ::theme, ::applyText, CoroutineScope(scope.coroutineContext + Dispatchers.Default))
         open[key] = t
-        val spare = open.entries.filter { (k, v) -> k != key && k.second !in v.hub.visibleBlocks.value }.map { it.key }
-        spare.take((open.size - 4).coerceAtLeast(0)).forEach { open.remove(it)?.close() }
+        val spare = open.entries.filter { (k, v) -> k != key && v.holders == 0 }.map { it.key }
+        spare.take((open.size - 6).coerceAtLeast(0)).forEach { open.remove(it)?.close() }
         return t
     }
 

@@ -14,7 +14,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.put
@@ -45,12 +48,16 @@ class TerminalSession(
     val error = MutableStateFlow<String?>(null)
     val bell = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
+    /** How many views show this. While there are any, it stays connected. */
+    @Volatile var holders = 0
+
     /** Called on a background thread after output changes the screen. */
     private val listener = AtomicReference<(() -> Unit)?>(null)
     fun onChange(f: (() -> Unit)?) = listener.set(f)
 
-    private var grid: GridSize? = null
-    private var owning = false
+    private val grid = MutableStateFlow<GridSize?>(null)
+    private val owning = MutableStateFlow(false)
+    private var release: Job? = null
     @Volatile private var closed = false
 
     init {
@@ -67,10 +74,14 @@ class TerminalSession(
                 hub.online.first { it }
                 hub.ensureAttached(sessionId)
                 val route = hub.route()
+                // Take the size first, so that the snapshot arrives laid out for this screen. A view that's
+                // about to show sets both within a frame or two.
+                withTimeoutOrNull(250) { owning.first { it }; grid.first { it != null } }
+                claimed = false
+                claimOnce()
                 val ticket = hub.ticket(sessionId, blockId, "terminal", TERMINAL_PROTOCOL)
                 val (channel, welcome) = DataChannel.open(route.url, route.http, TERMINAL_PROTOCOL, Handshake.hello(ticket))
                 stream = begin(welcome.nonce)
-                if (owning) claim()
                 if (!follow(stream.term, channel, welcome)) return
                 failures = 0
             } catch (e: CancellationException) {
@@ -184,9 +195,9 @@ class TerminalSession(
 
     /** Tells the server what fits on this screen. It applies while this app owns the block. */
     fun setGrid(g: GridSize) {
-        if (g == grid) return
-        grid = g
-        if (owning) sendGrid(g)
+        if (g == grid.value) return
+        grid.value = g
+        if (owning.value) sendGrid(g)
     }
 
     private fun sendGrid(g: GridSize) {
@@ -202,8 +213,19 @@ class TerminalSession(
         }
     }
 
+    private val claiming = Mutex()
+    @Volatile private var claimed = false
+
+    /** Both the stream and the screen ask for ownership, in either order. Only the first one needs to call. */
+    private suspend fun claimOnce() = claiming.withLock {
+        if (owning.value && !claimed) {
+            claim()
+            claimed = true
+        }
+    }
+
     private suspend fun claim() {
-        val g = grid
+        val g = grid.value
         if (g != null) sendGrid(g)
         sendTheme()
         hub.call("session.own_block") {
@@ -228,16 +250,33 @@ class TerminalSession(
         }
     }
 
-    /** Takes the terminal's size for this screen, or gives it back to the desktop. */
-    fun setOwning(on: Boolean) {
-        if (owning == on) return
-        owning = on
+    /**
+     * Takes the terminal's size for this screen, or gives it back to the desktop after [graceMs]. The wait
+     * keeps a terminal from reflowing twice when someone looks at another one and returns.
+     */
+    @Synchronized
+    fun setOwning(on: Boolean, graceMs: Long = 0) {
+        release?.cancel()
+        release = null
+        if (owning.value == on) return
+        if (!on && graceMs > 0) {
+            release = scope.launch {
+                delay(graceMs)
+                setOwning(false)
+            }
+            return
+        }
+        owning.value = on
         scope.launch {
             runCatching {
                 hub.ensureAttached(sessionId)
-                if (on) claim() else hub.call("session.disown_block") {
-                    put("session_id", sessionId)
-                    putJsonArray("block_ids") { add(blockId) }
+                if (on) claimOnce() else claiming.withLock {
+                    if (owning.value || !claimed) return@withLock
+                    claimed = false
+                    hub.call("session.disown_block") {
+                        put("session_id", sessionId)
+                        putJsonArray("block_ids") { add(blockId) }
+                    }
                 }
             }
         }
@@ -287,7 +326,7 @@ class TerminalSession(
 
     fun close() {
         if (closed) return
-        val wasOwning = owning
+        val wasOwning = owning.value
         closed = true
         onChange(null)
         if (wasOwning) hub.post("session.disown_block") {

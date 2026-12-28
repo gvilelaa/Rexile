@@ -21,39 +21,28 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.Build
-import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Contrast
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Hub
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Key
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Palette
-import androidx.compose.material.icons.rounded.Public
-import androidx.compose.material.icons.rounded.RemoveCircle
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -86,6 +75,7 @@ import dev.rexile.data.CloseLastTab
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.CursorPref
 import dev.rexile.data.CursorTrail
+import dev.rexile.data.PinchPref
 import dev.rexile.data.Settings
 import dev.rexile.data.ShortcutGroup
 import dev.rexile.data.ShortcutItem
@@ -107,11 +97,11 @@ private class Found(val title: String, val page: String, val words: String = "")
 private val index = listOf(
     Found("Label", "general", "device name client"), Found("Remote Control", "general", "automation cli rex do"), Found("App Icon", "general"),
     Found("Keep Connected", "general", "background service notifications"), Found("Activity Notifications", "general", "alerts agents"),
-    Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Match Program Backgrounds", "interface"),
+    Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
     Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
     Found("Improve Text Contrast", "terminal"), Found("Force Theme Palette for Text", "terminal"), Found("Bold Text Uses Bright Colors", "terminal"), Found("Cursor Style", "terminal", "block bar underline"),
-    Found("Blink Speed", "terminal", "cursor"), Found("Cursor Trail", "terminal", "shader effect"), Found("Smooth Scrolling", "terminal"), Found("Fit Terminals to This Screen", "terminal", "resize size"),
-    Found("Prefer Generated Titles", "terminal"), Found("Autocorrect", "keyboard"), Found("Open Keyboard Manually", "keyboard"), Found("Key Repeat", "keyboard", "hardware bluetooth"),
+    Found("Blink Speed", "terminal", "cursor"), Found("Cursor Trail", "terminal", "shader effect"), Found("Smooth Scrolling", "terminal"), Found("Pinch", "terminal", "zoom gesture two fingers"), Found("Fit Terminals to This Screen", "terminal", "resize size"),
+    Found("Prefer Generated Titles", "terminal"), Found("Autocorrect", "keyboard"), Found("Incognito Keyboard", "keyboard", "private learning gboard"), Found("Keyboard Shortcuts", "shortcuts", "bindings keys hardware init.lua"), Found("Suggested Keys", "keyboard", "context smart program"), Found("Open Keyboard Manually", "keyboard"), Found("Key Repeat", "keyboard", "hardware bluetooth"),
     Found("Key Bar Layout", "keybar", "keys esc ctrl"), Found("Shortcut Groups", "groups", "function control agents"), Found("Characters", "keyboard", "symbols"), Found("Joystick", "keyboard", "arrows repeat"),
     Found("Haptic Feedback", "keyboard", "vibration"), Found("Remote Hosts", "hosts", "servers"), Found("SSH Key", "ssh", "public private known hosts trust"), Found("Tailscale", "tailscale", "vpn tailnet headscale"),
     Found("Developer Mode", "developer", "network diagnostics"), Found("About", "about", "version license"),
@@ -128,6 +118,7 @@ fun SettingsScreen(c: Controller, page: String) {
         "themes" -> ThemesPage(c, s, ::set)
         "terminal" -> Page("Terminal", { c.back() }) { TerminalPage(c, s, ::set) }
         "keyboard" -> Page("Keyboard", { c.back() }) { KeyboardPage(s, ::set, ::go) }
+        "shortcuts" -> Page("Keyboard Shortcuts", { c.back() }) { ShortcutsPage(c) }
         "keybar" -> Page("Key Bar Layout", { c.back() }) { KeyBarPage(s, ::set) }
         "groups" -> Page("Shortcut Groups", { c.back() }) { GroupsPage(c, s, ::set) }
         "hosts" -> Page("Remote Hosts", { c.back() }) { HostsPage(c, ::go) }
@@ -144,34 +135,34 @@ private fun ColumnScope.Home(c: Controller, s: Settings, go: (String) -> Unit) {
     val hosts by c.graph.store.hosts.flow.collectAsStateWithLifecycle()
     val ts by c.graph.tailscale.state.collectAsStateWithLifecycle()
     var q by rememberSaveable { mutableStateOf("") }
-    OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().padding(bottom = 22.dp), placeholder = { Text("Search settings") }, singleLine = true, shape = CircleShape)
+    SearchField(q, { q = it }, "Search settings")
     if (q.isNotBlank()) {
         val hits = index.map { it to fuzzy(q, "${it.title} ${it.words}") }.filter { it.second > 0 }.sortedByDescending { it.second }.map { it.first }
-        if (hits.isEmpty()) Text("No setting matches “$q”.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (hits.isEmpty()) Text("No setting matches “$q”.", Modifier.padding(16.dp), color = rx.secondary)
         else Group { hits.forEachIndexed { i, f -> if (i > 0) RowDivider(); SettingRow(f.title, onClick = { go(f.page) }) } }
         return
     }
     Group {
-        SettingRow("General", icon = { IconTile(Icons.Rounded.Settings, 0xFF8E9AA3, 0xFF5E6A73) }, onClick = { go("general") })
+        SettingRow("General", icon = { IconTile(Glyphs.Settings, 0xFF8E9AA3, 0xFF5E6A73) }, onClick = { go("general") })
         RowDivider(58.dp)
-        SettingRow("Remote Hosts", icon = { IconTile(Icons.Rounded.Public, 0xFF4FA3E3, 0xFF2467B8) }, value = hosts.size.takeIf { it > 0 }?.toString(), onClick = { go("hosts") })
+        SettingRow("Remote Hosts", icon = { IconTile(Glyphs.Globe, 0xFF4FA3E3, 0xFF2467B8) }, value = hosts.size.takeIf { it > 0 }?.toString(), onClick = { go("hosts") })
         RowDivider(58.dp)
-        SettingRow("Tailscale", icon = { IconTile(Icons.Rounded.Hub, 0xFF51565C, 0xFF22262A) }, value = if (!s.tailscaleEnabled) "Off" else if (ts.connected) "Connected" else "Not connected", onClick = { go("tailscale") })
+        SettingRow("Tailscale", icon = { IconTile(Glyphs.Network, 0xFF51565C, 0xFF22262A) }, value = if (!s.tailscaleEnabled) "Off" else if (ts.connected) "Connected" else "Not connected", onClick = { go("tailscale") })
     }
     Group {
-        SettingRow("Interface", icon = { IconTile(Icons.Rounded.Contrast, 0xFF6C8CF0, 0xFF3B57C4) }, value = s.colorScheme.name, onClick = { go("interface") })
+        SettingRow("Interface", icon = { IconTile(Glyphs.Contrast, 0xFF6C8CF0, 0xFF3B57C4) }, value = s.colorScheme.name, onClick = { go("interface") })
         RowDivider(58.dp)
-        SettingRow("Themes", icon = { IconTile(Icons.Rounded.Palette, 0xFFF08A5D, 0xFFB8437E) }, value = c.graph.theme(s).name, onClick = { go("themes") })
+        SettingRow("Themes", icon = { IconTile(Glyphs.Palette, 0xFFF08A5D, 0xFFB8437E) }, value = c.graph.theme(s).name, onClick = { go("themes") })
     }
     Group {
-        SettingRow("Terminal", icon = { IconTile(Icons.Rounded.Terminal, 0xFF2C6B4C, 0xFF12382A) }, value = s.font, onClick = { go("terminal") })
+        SettingRow("Terminal", icon = { IconTile(Glyphs.Terminal, 0xFF2C6B4C, 0xFF12382A) }, value = s.font, onClick = { go("terminal") })
         RowDivider(58.dp)
-        SettingRow("Keyboard", icon = { IconTile(Icons.Rounded.Keyboard, 0xFFA3ADB5, 0xFF6F7A83) }, onClick = { go("keyboard") })
+        SettingRow("Keyboard", icon = { IconTile(Glyphs.Keyboard, 0xFFA3ADB5, 0xFF6F7A83) }, onClick = { go("keyboard") })
     }
     Group {
-        SettingRow("Developer", icon = { IconTile(Icons.Rounded.Build, 0xFF7F93A6, 0xFF4B5C6D) }, onClick = { go("developer") })
+        SettingRow("Developer", icon = { IconTile(Glyphs.Wrench, 0xFF7F93A6, 0xFF4B5C6D) }, onClick = { go("developer") })
         RowDivider(58.dp)
-        SettingRow("About", icon = { IconTile(Icons.Rounded.Info, 0xFF3FB27F, 0xFF1F7A58) }, value = BuildConfig.VERSION_NAME, onClick = { go("about") })
+        SettingRow("About", icon = { IconTile(Glyphs.Info, 0xFF3FB27F, 0xFF1F7A58) }, value = BuildConfig.VERSION_NAME, onClick = { go("about") })
     }
 }
 
@@ -193,8 +184,8 @@ private fun General(c: Controller, s: Settings, set: ((Settings) -> Settings) ->
                 val on = s.appIcon == id
                 Column(Modifier.clip(MaterialTheme.shapes.medium).clickable { setIcon(c, id); set { it.copy(appIcon = id) } }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val image = remember(id) { c.context.getDrawable(icon.second)!!.toBitmap(180, 180).asImageBitmap() }
-                    Box(Modifier.border(2.5.dp, if (on) MaterialTheme.colorScheme.primary else Color.Transparent, CircleShape).padding(4.dp)) { Image(image, icon.first, Modifier.size(50.dp)) }
-                    Text(icon.first, Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelSmall, color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.border(2.5.dp, if (on) rx.accent else Color.Transparent, CircleShape).padding(4.dp)) { Image(image, icon.first, Modifier.size(50.dp)) }
+                    Text(icon.first, Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelSmall, color = if (on) rx.accent else rx.secondary)
                 }
             }
         }
@@ -219,11 +210,14 @@ private fun setIcon(c: Controller, name: String) {
 
 @Composable
 private fun Interface(s: Settings, set: ((Settings) -> Settings) -> Unit) {
-    Group("Color scheme") { ChoiceRows(ColorSchemePref.entries.map { it to it.name }, s.colorScheme) { v -> set { it.copy(colorScheme = v) } } }
     Group {
+        SegmentRow("Color Scheme", ColorSchemePref.entries.map { it to it.name }, s.colorScheme) { v -> set { it.copy(colorScheme = v) } }
+        RowDivider()
         ToggleRow("Tint with Theme", s.tintWithTheme, "Color the app to match the terminal") { v -> set { it.copy(tintWithTheme = v) } }
         RowDivider()
         ToggleRow("Match Program Backgrounds", s.matchProgramBackground, "Color the whole screen like a full-screen program") { v -> set { it.copy(matchProgramBackground = v) } }
+        RowDivider()
+        ToggleRow("Opening Animation", s.opening, "When the app starts from scratch") { v -> set { it.copy(opening = v) } }
     }
     Group("Closing the last tab") {
         ChoiceRows(listOf(CloseLastTab.CloseSession to "Closes the session", CloseLastTab.KeepSession to "Keeps the session open, with no tabs"), s.closeLastTab) { v -> set { it.copy(closeLastTab = v) } }
@@ -240,22 +234,21 @@ private fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
     val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) importTheme(c, uri) }
     Page("Themes", { c.back() }, actions = {
         Box {
-            RoundButton(Icons.Rounded.Add, "Add a theme", { add = true })
-            DropdownMenu(add, { add = false }) {
-                DropdownMenuItem({ Text("New from current") }, { add = false; c.push(Screen.ThemeEditor(if (dark) s.darkTheme else s.lightTheme, duplicate = true)) })
-                DropdownMenuItem({ Text("Import a Ghostty or iTerm file") }, { add = false; import.launch(arrayOf("*/*")) })
-                DropdownMenuItem({ Text("Paste a Ghostty theme") }, {
-                    add = false
+            RoundButton(Glyphs.Plus, "Add a theme", { add = true }, size = 44.dp)
+            Menu(add, { add = false }) {
+                item("New from current", Glyphs.Copy) { c.push(Screen.ThemeEditor(if (dark) s.darkTheme else s.lightTheme, duplicate = true)) }
+                item("Import Ghostty or iTerm", Glyphs.File) { import.launch(arrayOf("*/*")) }
+                item("Paste a Ghostty theme", Glyphs.Paste) {
                     val clip = c.context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
                     val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(c.context)?.toString().orEmpty()
                     save(c, Themes.fromGhostty(freeName(c, "Pasted theme"), text))
-                })
+                }
             }
         }
     }) {
-        Group { ChoiceRows(listOf(false to "Used in light mode: ${s.lightTheme}", true to "Used in dark mode: ${s.darkTheme}"), dark) { dark = it } }
+        Segments(listOf(false to "Light", true to "Dark"), dark, { dark = it }, Modifier.padding(bottom = 20.dp))
         val list = (customs + Themes.builtIn).sortedBy { it.isDark != dark }
-        Group(if (dark) "Choose for dark mode" else "Choose for light mode") {
+        Group(if (dark) "Used in dark mode" else "Used in light mode") {
             list.forEachIndexed { i, t ->
                 if (i > 0) RowDivider()
                 ThemeRow(c, t, selected = t.name == if (dark) s.darkTheme else s.lightTheme) { set { if (dark) it.copy(darkTheme = t.name) else it.copy(lightTheme = t.name) } }
@@ -304,17 +297,14 @@ private fun ThemeRow(c: Controller, t: TermTheme, selected: Boolean, onPick: () 
     Row(Modifier.fillMaxWidth().clickable(onClick = onPick).padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
         ThemeSwatch(t, Modifier.width(112.dp))
         Text(t.name, Modifier.padding(start = 14.dp).weight(1f), style = MaterialTheme.typography.bodyLarge)
-        if (selected) Icon(Icons.Rounded.CheckCircle, "Selected", tint = MaterialTheme.colorScheme.primary)
+        if (selected) Icon(Glyphs.Check, "Selected", Modifier.size(19.dp), tint = rx.accent)
         Box {
-            IconButton({ menu = true }) { Icon(androidx.compose.material.icons.Icons.Rounded.Palette, "Options for ${t.name}", Modifier.size(19.dp), tint = MaterialTheme.colorScheme.outline) }
-            DropdownMenu(menu, { menu = false }) {
-                if (t.custom) DropdownMenuItem({ Text("Edit") }, { menu = false; c.push(Screen.ThemeEditor(t.name, duplicate = false)) })
-                DropdownMenuItem({ Text("Duplicate and edit") }, { menu = false; c.push(Screen.ThemeEditor(t.name, duplicate = true)) })
-                DropdownMenuItem({ Text("Copy as Ghostty theme") }, { menu = false; c.copy(Themes.toGhostty(t)) })
-                if (t.custom) DropdownMenuItem({ Text("Delete", color = MaterialTheme.colorScheme.error) }, {
-                    menu = false
-                    c.graph.store.themes.update { l -> l.filterNot { it.name == t.name } }
-                })
+            IconTap(Glyphs.More, "Options for ${t.name}", { menu = true }, size = 18.dp)
+            Menu(menu, { menu = false }) {
+                if (t.custom) item("Edit", Glyphs.Pencil) { c.push(Screen.ThemeEditor(t.name, duplicate = false)) }
+                item("Duplicate and edit", Glyphs.Copy) { c.push(Screen.ThemeEditor(t.name, duplicate = true)) }
+                item("Copy as Ghostty theme", Glyphs.External) { c.copy(Themes.toGhostty(t)) }
+                if (t.custom) item("Delete", Glyphs.Trash, danger = true) { c.graph.store.themes.update { l -> l.filterNot { it.name == t.name } } }
             }
         }
     }
@@ -322,7 +312,7 @@ private fun ThemeRow(c: Controller, t: TermTheme, selected: Boolean, onPick: () 
 
 @Composable
 private fun ThemeSwatch(t: TermTheme, modifier: Modifier = Modifier) = Column(
-    modifier.clip(RoundedCornerShape(9.dp)).background(Color(t.background)).border(0.5.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(9.dp)).padding(horizontal = 9.dp, vertical = 7.dp),
+    modifier.clip(RoundedCornerShape(9.dp)).background(Color(t.background)).border(0.5.dp, rx.strokeSubtle, RoundedCornerShape(9.dp)).padding(horizontal = 9.dp, vertical = 7.dp),
 ) {
     Text(
         buildAnnotatedString {
@@ -367,7 +357,7 @@ fun ThemeEditorScreen(c: Controller, at: Screen.ThemeEditor) {
         }
         c.back()
     }
-    Page(if (at.duplicate) "New theme" else "Edit theme", { c.back() }, actions = { Button(::done) { Text("Save") } }) {
+    Page(if (at.duplicate) "New theme" else "Edit theme", { c.back() }, actions = { BigButton("Save", ::done, height = 42.dp) }) {
         Column(Modifier.imePadding()) {
             ThemeSwatch(draft, Modifier.fillMaxWidth().padding(bottom = 16.dp))
             Field("Name", name, { name = it })
@@ -375,7 +365,7 @@ fun ThemeEditorScreen(c: Controller, at: Screen.ThemeEditor) {
                 (listOf("Background", "Foreground", "Cursor", "Selection") + names).forEach { k ->
                     Box(
                         Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color(of(k)))
-                            .border(if (picked == k) 3.dp else 0.5.dp, if (picked == k) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp)).clickable(onClickLabel = k) { picked = k },
+                            .border(if (picked == k) 3.dp else 0.5.dp, if (picked == k) rx.accent else rx.tertiary, RoundedCornerShape(12.dp)).clickable(onClickLabel = k) { picked = k },
                     )
                 }
             }
@@ -433,7 +423,11 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
         ChoiceRows(listOf(BoldBrightPref.Off to "Never", BoldBrightPref.Always to "Always", BoldBrightPref.LightThemes to "In light themes", BoldBrightPref.DarkThemes to "In dark themes"), s.boldBright) { v -> set { it.copy(boldBright = v) } }
     }
     Group("Cursor") {
-        ChoiceRows(CursorPref.entries.map { it to it.name }, s.cursor) { v -> set { it.copy(cursor = v) } }
+        SegmentRow("Style", CursorPref.entries.map { it to it.name }, s.cursor) { v -> set { it.copy(cursor = v) } }
+        RowDivider()
+        SegmentRow("Blink Speed", BlinkPref.entries.map { it to it.name }, s.cursorBlink) { v -> set { it.copy(cursorBlink = v) } }
+        RowDivider()
+        SegmentRow("Trail", CursorTrail.entries.map { it to it.name }, s.cursorTrail) { v -> set { it.copy(cursorTrail = v) } }
         RowDivider()
         SliderRow("Thickness", s.cursorThickness, 0.5f..3f, 9, { "%.2g dp".format(it) }) { v -> set { it.copy(cursorThickness = v) } }
         RowDivider()
@@ -443,10 +437,10 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
         RowDivider()
         ToggleRow("Force Style", s.cursorForce, "Keep this style when programs ask for another") { v -> set { it.copy(cursorForce = v) } }
     }
-    Group("Blink speed") { ChoiceRows(BlinkPref.entries.map { it to it.name }, s.cursorBlink) { v -> set { it.copy(cursorBlink = v) } } }
-    Group("Cursor trail") { ChoiceRows(CursorTrail.entries.map { it to it.name }, s.cursorTrail) { v -> set { it.copy(cursorTrail = v) } } }
     Group {
         ToggleRow("Smooth Scrolling", s.smoothScroll, "Move by pixels instead of lines") { v -> set { it.copy(smoothScroll = v) } }
+        RowDivider()
+        SegmentRow("Pinch", listOf(PinchPref.TextSize to "Text size", PinchPref.Overview to "Tab overview"), s.pinch) { v -> set { it.copy(pinch = v) } }
         RowDivider()
         ToggleRow("Fit Terminals to This Screen", s.resizeOnOpen, "Off keeps the desktop's size and scales it down") { v -> set { it.copy(resizeOnOpen = v) } }
         RowDivider()
@@ -461,6 +455,8 @@ private fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go:
     Group("On-screen keyboard") {
         ToggleRow("Autocorrect", s.autocorrect, "Lets the keyboard suggest and correct words") { v -> set { it.copy(autocorrect = v) } }
         RowDivider()
+        ToggleRow("Incognito Keyboard", s.incognito, "Asks the keyboard not to learn from what you type here") { v -> set { it.copy(incognito = v) } }
+        RowDivider()
         ToggleRow("Keep Keyboard Open", s.keepKeyboardOpen, "Open it again after the composer") { v -> set { it.copy(keepKeyboardOpen = v) } }
         RowDivider()
         ToggleRow("Open Keyboard Manually", s.manualKeyboard, "Tapping a terminal leaves the keyboard closed") { v -> set { it.copy(manualKeyboard = v) } }
@@ -470,7 +466,9 @@ private fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go:
         RowDivider()
         SettingRow("Shortcut Groups", value = "${s.shortcutGroups.size}", onClick = { go("groups") })
         RowDivider()
-        ToggleRow("Use Symbols", s.useSymbols, "⎋ instead of esc") { v -> set { it.copy(useSymbols = v) } }
+        ToggleRow("Suggested Keys", s.suggestedKeys, "A second row that fits the program on screen") { v -> set { it.copy(suggestedKeys = v) } }
+        RowDivider()
+        ToggleRow("Use Symbols", s.keySymbols, "⎋ instead of esc") { v -> set { it.copy(keySymbols = v) } }
         RowDivider()
         ToggleRow("Haptic Feedback", s.haptics) { v -> set { it.copy(haptics = v) } }
     }
@@ -483,6 +481,8 @@ private fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go:
         SliderRow("Left and Right Interval", s.joystickHorizontal.toFloat(), 20f..300f, 27, { "${it.toInt()} ms" }) { v -> set { it.copy(joystickHorizontal = v.toInt()) } }
     }
     Group("Hardware keyboard") {
+        SettingRow("Keyboard Shortcuts", onClick = { go("shortcuts") })
+        RowDivider()
         ToggleRow("Key Repeat", s.keyRepeat) { v -> set { it.copy(keyRepeat = v) } }
         RowDivider()
         SliderRow("Delay Until Repeat", s.keyRepeatDelay.toFloat(), 150f..1000f, 16, { "${it.toInt()} ms" }) { v -> set { it.copy(keyRepeatDelay = v.toInt()) } }
@@ -493,24 +493,96 @@ private fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go:
 
 @Composable
 private fun KeyBarPage(s: Settings, set: ((Settings) -> Settings) -> Unit) {
-    fun move(i: Int, by: Int) = set { o -> o.copy(barKeys = o.barKeys.toMutableList().apply { if (i + by in indices) add(i + by, removeAt(i)) }) }
-    Group("On the bar") {
-        s.barKeys.forEachIndexed { i, id ->
-            val k = BarKey.of(id) ?: return@forEachIndexed
-            if (i > 0) RowDivider()
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ set { it.copy(barKeys = it.barKeys - id) } }) { Icon(Icons.Rounded.RemoveCircle, "Remove ${k.title}", tint = MaterialTheme.colorScheme.error) }
-                Text(k.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-                IconButton({ move(i, -1) }, enabled = i > 0) { Icon(Icons.Rounded.ArrowUpward, "Move ${k.title} earlier", Modifier.size(20.dp)) }
-                IconButton({ move(i, 1) }, enabled = i < s.barKeys.lastIndex) { Icon(Icons.Rounded.ArrowDownward, "Move ${k.title} later", Modifier.size(20.dp)) }
+    val height = 52.dp
+    var keys by remember(s.barKeys) { mutableStateOf(s.barKeys) }
+    var held by remember { mutableStateOf<String?>(null) }
+    var pull by remember { mutableStateOf(0f) }
+    val haptics = LocalView.current
+    Group("On the bar", "Drag to reorder. Double-tap Control, Alt or Shift on the bar to lock it, and slide up on a key for what its corner shows.") {
+        keys.forEachIndexed { i, id ->
+            val k = BarKey.of(id)?.takeIf { it != BarKey.Palette } ?: return@forEachIndexed
+            androidx.compose.runtime.key(id) {
+                val on = held == id
+                Row(
+                    Modifier.zIndex(if (on) 1f else 0f).graphicsLayer { translationY = if (on) pull else 0f; shadowElevation = if (on) 12.dp.toPx() else 0f }.fillMaxWidth().height(height)
+                        .background(if (on) rx.raised else rx.card).padding(horizontal = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    IconTap(Glyphs.Minus, "Remove ${k.title}", { set { it.copy(barKeys = it.barKeys - id) } }, tint = rx.danger, size = 18.dp)
+                    Text(k.title, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.bodyLarge)
+                    if (k.label.isNotEmpty()) Text(k.label, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = rx.tertiary)
+                    Box(
+                        Modifier.size(44.dp).semantics {
+                            contentDescription = "Reorder ${k.title}"
+                            customActions = listOf(-1 to "Move earlier", 1 to "Move later").filter { i + it.first in keys.indices }.map { (by, label) ->
+                                CustomAccessibilityAction(label) { set { o -> o.copy(barKeys = o.barKeys.toMutableList().apply { add(i + by, removeAt(i)) }) }; true }
+                            }
+                        }.pointerInput(id) {
+                            detectDragGestures({ held = id; pull = 0f }, { held = null; set { it.copy(barKeys = keys) } }, { held = null; keys = s.barKeys }) { change, d ->
+                                change.consume()
+                                pull += d.y
+                                val step = height.toPx()
+                                val at = keys.indexOf(id)
+                                val by = if (pull > step * 0.6f) 1 else if (pull < -step * 0.6f) -1 else 0
+                                if (by != 0 && at + by in keys.indices) {
+                                    keys = keys.toMutableList().apply { add(at + by, removeAt(at)) }
+                                    pull -= by * step
+                                    haptics.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                            }
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Glyphs.UpDown, null, Modifier.size(18.dp), tint = rx.tertiary) }
+                }
             }
         }
     }
-    val more = BarKey.entries.filter { it.id !in s.barKeys }
+    val more = BarKey.entries.filter { it.id !in s.barKeys && it != BarKey.Palette }
     if (more.isNotEmpty()) Group("More keys") {
-        more.forEachIndexed { i, k -> if (i > 0) RowDivider(); SettingRow(k.title, chevron = false, onClick = { set { it.copy(barKeys = it.barKeys + k.id) } }) { Icon(Icons.Rounded.Add, "Add") } }
+        more.forEachIndexed { i, k -> if (i > 0) RowDivider(); SettingRow(k.title, chevron = false, onClick = { set { it.copy(barKeys = it.barKeys + k.id) } }) { Icon(Glyphs.Plus, "Add", Modifier.size(19.dp), tint = rx.accent) } }
     }
     Group { SettingRow("Reset to default", chevron = false, onClick = { set { it.copy(barKeys = Settings().barKeys) } }) }
+}
+
+/** Every key binding as the server resolved it, with the ones from its config file marked. */
+@Composable
+private fun ShortcutsPage(c: Controller) {
+    val hubs by c.graph.hubs.collectAsStateWithLifecycle()
+    val map = hubs.firstNotNullOfOrNull { it.keymap.collectAsStateWithLifecycle().value } ?: Shortcuts.keymap
+    var q by rememberSaveable { mutableStateOf("") }
+    SearchField(q, { q = it }, "Search shortcuts")
+    if (map.problems.isNotEmpty()) Group("Problems in init.lua") { map.problems.forEachIndexed { i, p -> if (i > 0) RowDivider(); Text(p, Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = rx.warning) } }
+    fun title(name: String) = c.action(name)?.title?.trimEnd('…') ?: map.actions.firstOrNull { it.name == name }?.title ?: name
+    val rows = map.bindings.groupBy { Triple(it.mode, it.action, it.args) }.entries.filter { (k, _) -> fuzzy(q, "${title(k.second)} ${k.second}") > 0 }
+    rows.groupBy { (k, _) -> k.first?.let { "$it mode" } ?: c.action(k.second)?.category ?: "Actions" }.forEach { (section, list) ->
+        Group(section) {
+            list.forEachIndexed { i, (k, bindings) ->
+                if (i > 0) RowDivider()
+                val args = k.third?.values?.joinToString(" ") { it.toString().trim('"') }.orEmpty()
+                val file = bindings.first().source?.takeIf { it != "default" }
+                Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(horizontal = 16.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("${title(k.second)} $args".trim(), style = MaterialTheme.typography.bodyLarge)
+                        if (file != null) Text(file, style = MaterialTheme.typography.labelMedium, color = rx.accent)
+                    }
+                    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) { bindings.take(3).forEach { Keycaps(it.keys) } }
+                }
+            }
+        }
+    }
+    Text("Rexile also follows the shortcuts, sequences and modes in your server's init.lua. Bind keys there with rex.bind, then run rex config reload.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = rx.tertiary)
+}
+
+@Composable
+private fun SearchField(value: String, onChange: (String) -> Unit, hint: String) = Row(
+    Modifier.fillMaxWidth().padding(bottom = 22.dp).clip(CircleShape).background(rx.card).height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
+) {
+    Icon(Glyphs.Search, null, Modifier.size(18.dp), tint = rx.secondary)
+    BasicTextField(
+        value, onChange, Modifier.weight(1f).padding(horizontal = 11.dp), singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content), cursorBrush = SolidColor(rx.accent),
+        decorationBox = { inner -> if (value.isEmpty()) Text(hint, color = rx.tertiary); inner() },
+    )
+    if (value.isNotEmpty()) IconTap(Glyphs.Close, "Clear", { onChange("") }, size = 16.dp, reach = 40.dp)
 }
 
 @Composable
@@ -523,7 +595,7 @@ private fun GroupsPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
             g.items.forEachIndexed { i, item ->
                 if (i > 0) RowDivider()
                 SettingRow(item.label, value = if (item.text) "Types “${item.send}”${if (item.enter) " ⏎" else ""}" else item.send) {
-                    IconButton({ edit(g.id) { it.copy(items = it.items - item) } }) { Icon(Icons.Rounded.Close, "Remove ${item.label}", Modifier.size(18.dp)) }
+                    IconTap(Glyphs.Close, "Remove ${item.label}", { edit(g.id) { it.copy(items = it.items - item) } }, size = 16.dp)
                 }
             }
             RowDivider()
@@ -566,7 +638,7 @@ private fun HostsPage(c: Controller, go: (String) -> Unit) {
         }
     }
     Group { SettingRow("Connect to a host…", chevron = false, onClick = { c.pairing = true }) }
-    Group { SettingRow("SSH Key", "The key for ssh:// hosts, and the servers you trust", icon = { Icon(Icons.Rounded.Key, null) }, onClick = { go("ssh") }) }
+    Group { SettingRow("SSH Key", "The key for ssh:// hosts, and the servers you trust", icon = { Icon(Glyphs.Lock, null, Modifier.size(22.dp), tint = rx.secondary) }, onClick = { go("ssh") }) }
 }
 
 @Composable
@@ -597,10 +669,10 @@ private fun SshPage(c: Controller) {
         }
         SettingRow("Remove imported key", chevron = false, danger = true, onClick = { store.setSecret("ssh-key", null); store.setSecret("ssh-passphrase", null); version++ })
     } else {
-        Text("Import a private key", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Import a private key", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
         Field("Private key", pem, { pem = it; error = null }, "-----BEGIN OPENSSH PRIVATE KEY-----", lines = 4, error = error)
         Field("Passphrase", pass, { pass = it }, "If the key has one", secret = true)
-        Button({
+        BigButton("Import", {
             c.attempt {
                 val problem = withContext(Dispatchers.Default) { runCatching { SshLink.inspectKey(pem, pass) }.exceptionOrNull() }
                 if (problem != null) error = problem.message else {
@@ -611,12 +683,12 @@ private fun SshPage(c: Controller) {
                     version++
                 }
             }
-        }, Modifier.padding(bottom = 22.dp), enabled = pem.isNotBlank()) { Text("Import") }
+        }, Modifier.padding(bottom = 22.dp), enabled = pem.isNotBlank())
     }
     if (known.isNotEmpty()) Group("Trusted servers") {
         known.keys.sorted().forEachIndexed { i, h ->
             if (i > 0) RowDivider()
-            SettingRow(h) { IconButton({ store.knownHosts.update { it - h } }) { Icon(Icons.Rounded.Delete, "Forget $h") } }
+            SettingRow(h) { IconTap(Glyphs.Trash, "Forget $h", { store.knownHosts.update { it - h } }) }
         }
     }
 }
@@ -632,7 +704,7 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
     if (s.tailscaleEnabled) {
         val url = ts.authUrl
         when {
-            ts.error != null -> Text(ts.error.orEmpty(), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
+            ts.error != null -> Text(ts.error.orEmpty(), Modifier.padding(16.dp), color = rx.danger)
             ts.connected -> {
                 Group("This device") {
                     SettingRow("Name", value = status.dnsName.ifEmpty { "…" })
@@ -656,15 +728,15 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
             }
             url != null -> {
                 Text("Sign in to add this phone to your tailnet.", Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                Button({ CustomTabsIntent.Builder().build().launchUrl(c.context, Uri.parse(url)) }, Modifier.fillMaxWidth().padding(bottom = 22.dp).heightIn(min = 52.dp)) { Text("Sign in to Tailscale") }
+                BigButton("Sign in to Tailscale", { CustomTabsIntent.Builder().build().launchUrl(c.context, Uri.parse(url)) }, Modifier.fillMaxWidth().padding(bottom = 22.dp))
             }
             else -> Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                Text("Starting…", Modifier.padding(start = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Starting…", Modifier.padding(start = 12.dp), color = rx.secondary)
             }
         }
     }
-    Text("Advanced", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text("Advanced", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
     Field("Preferred hostname", s.tailscaleHostname, { v -> set { it.copy(tailscaleHostname = v.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }) } }, "rexile-phone")
     Field("Control server", s.tailscaleControlUrl, { v -> set { it.copy(tailscaleControlUrl = v.trim()) } }, "Tailscale's own, or a Headscale URL")
     Group(footer = "These apply the next time the built-in Tailscale starts. Tailscale's log upload is off unless you turn it on.") {
@@ -697,10 +769,13 @@ private fun DeveloperPage(c: Controller, s: Settings, set: ((Settings) -> Settin
 
 @Composable
 private fun AboutPage(c: Controller) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Mascot(132.dp, lively = true)
-        Text("Rexile", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.headlineSmall)
-        Text("${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Box(Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(MaterialTheme.shapes.extraLarge).height(210.dp), contentAlignment = Alignment.Center) {
+        Aurora(rx.isDark, Modifier.matchParentSize(), moving = animated())
+        Mascot(140.dp, lively = true)
+    }
+    Column(Modifier.fillMaxWidth().padding(bottom = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Rexile", style = MaterialTheme.typography.headlineMedium)
+        Text("${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}", style = MaterialTheme.typography.bodySmall, color = rx.secondary)
     }
     Group(footer = "Rexile is an independent client for Rex servers. Superlogical didn't make it and doesn't endorse it. It has no account, no analytics and no crash reporting, and connects only to the servers you add.") {
         SettingRow("Copy version info", chevron = false, onClick = { c.copy("Rexile ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}), ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})") })
@@ -709,7 +784,7 @@ private fun AboutPage(c: Controller) {
         listOf(
             "libghostty-vt" to "MIT · Mitchell Hashimoto, Ghostty contributors", "Tailscale tsnet" to "BSD-3-Clause · Tailscale Inc", "JSch" to "BSD-3-Clause · JCraft, Jeremy Norris, Matthias Wiedemann",
             "OkHttp" to "Apache-2.0 · Square", "ZXing" to "Apache-2.0 · ZXing authors", "Bouncy Castle" to "MIT · Legion of the Bouncy Castle",
-            "JetBrains Mono, Geist Mono, Iosevka" to "SIL OFL 1.1", "Nerd Fonts symbols" to "MIT · Ryan L McIntyre",
+            "Inter, JetBrains Mono, Geist Mono, Iosevka" to "SIL OFL 1.1", "Lucide icons" to "ISC · Lucide contributors", "Simple Icons" to "CC0 1.0 · Marks belong to their owners", "Nerd Fonts symbols" to "MIT · Ryan L McIntyre",
         ).forEachIndexed { i, (n, l) -> if (i > 0) RowDivider(); SettingRow(n, l) }
     }
 }

@@ -38,6 +38,20 @@ constexpr uint32_t kGrapheme = 1u << 16;
 constexpr int kCellInts = 4;
 constexpr int kMetaInts = 24;
 
+// A row's fingerprint, so that the UI can reuse a drawing wherever the row
+// moves to. Zero means the row has nothing to draw.
+constexpr uint64_t kHashSeed = 0x9E3779B97F4A7C15ull;
+uint64_t mixHash(uint64_t h, uint64_t v) {
+  h ^= v;
+  h *= 0xFF51AFD7ED558CCDull;
+  return h ^ (h >> 32);
+}
+
+struct Hit {
+  int64_t x0, y0, x1, y1;
+  bool current;
+};
+
 uint32_t argb(GhosttyColorRgb c) {
   return 0xFF000000u | (uint32_t(c.r) << 16) | (uint32_t(c.g) << 8) | c.b;
 }
@@ -94,6 +108,8 @@ struct Term {
   bool forcePalette = false;
   double minContrast = 1.0;
   std::vector<std::string> graphemes;
+  GhosttySearch search = nullptr;
+  std::vector<Hit> hits;  // matches near the viewport, in viewport cells
 
   // Bytes from the network, handed from the socket thread to pump().
   std::mutex qmu;
@@ -110,6 +126,7 @@ struct Term {
   std::string prefix;
 
   ~Term() {
+    if (search) ghostty_search_free(search);
     if (decoder) ghostty_snapshot_decoder_free(decoder);
     if (cells) ghostty_render_state_row_cells_free(cells);
     if (rows) ghostty_render_state_row_iterator_free(rows);
@@ -288,10 +305,47 @@ struct Term {
     return palette[best];
   }
 
+  // Finds where the matches near the viewport are now.
+  void locateHits() {
+    hits.clear();
+    if (!search || restoring) return;
+    ghostty_search_feed(search);
+    GhosttyTerminalScrollbar bar{};
+    ghostty_terminal_get(term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+    auto locate = [&](const GhosttySelection& s, Hit* h) {
+      GhosttyPointCoordinate a{}, b{};
+      if (ghostty_terminal_point_from_grid_ref(term, &s.start, GHOSTTY_POINT_TAG_SCREEN, &a) != GHOSTTY_SUCCESS ||
+          ghostty_terminal_point_from_grid_ref(term, &s.end, GHOSTTY_POINT_TAG_SCREEN, &b) != GHOSTTY_SUCCESS)
+        return false;
+      *h = {a.x, int64_t(a.y) - int64_t(bar.offset), b.x, int64_t(b.y) - int64_t(bar.offset), false};
+      return true;
+    };
+    Hit chosen{};
+    GhosttySelection sel{};
+    bool hasChosen = ghostty_search_get(search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &sel) == GHOSTTY_SUCCESS && locate(sel, &chosen);
+    GhosttySelectionBuffer q{};
+    ghostty_search_get(search, GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &q);
+    if (q.len == 0) return;
+    std::vector<GhosttySelection> found(q.len);
+    q.ptr = found.data();
+    q.cap = found.size();
+    if (ghostty_search_get(search, GHOSTTY_SEARCH_DATA_VIEWPORT_MATCHES, &q) != GHOSTTY_SUCCESS) return;
+    for (size_t i = 0; i < q.len; i++) {
+      Hit h{};
+      if (!locate(found[i], &h)) continue;
+      h.current = hasChosen && h.x0 == chosen.x0 && h.y0 == chosen.y0;
+      hits.push_back(h);
+    }
+  }
+
   // Copies dirty rows into buf and describes the frame in meta. Returns the
   // number of ints that buf needs when it's too small, else 0.
-  jint update(int32_t* buf, jlong bufInts, uint8_t* dirtyRows, jlong dirtyCap, jint* meta) {
+  jint update(int32_t* buf, jlong bufInts, uint8_t* dirtyRows, jlong dirtyCap, uint64_t* hashes, jint* meta) {
     if (!term) return -1;
+    if (search && !restoring) {
+      locateHits();
+      forceFull = true;
+    }
     if (!restoring) ghostty_render_state_update(rs, term);
     uint16_t cols = 0, rowCount = 0;
     ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);
@@ -323,7 +377,7 @@ struct Term {
         int32_t y = 0;
         ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_VIEWPORT_Y, &y);
         if (y < -1 || y > rowCount) continue;
-        copyRow(buf + size_t(y + 1) * cols * kCellInts, cols, colors);
+        hashes[y + 1] = copyRow(buf + size_t(y + 1) * cols * kCellInts, cols, y, colors);
         dirtyRows[y + 1] = 1;
       }
       ghostty_render_state_clean(rs);
@@ -369,7 +423,9 @@ struct Term {
     return 0;
   }
 
-  void copyRow(int32_t* out, uint16_t cols, const GhosttyRenderStateColors& colors) {
+  uint64_t copyRow(int32_t* out, uint16_t cols, int32_t y, const GhosttyRenderStateColors& colors) {
+    uint64_t hash = kHashSeed;
+    bool blank = true;
     GhosttyRenderStateRowSelection sel = GHOSTTY_INIT_SIZED(GhosttyRenderStateRowSelection);
     bool hasSel = ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_SELECTION, &sel) == GHOSTTY_SUCCESS;
     ghostty_render_state_row_get(rows, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, &cells);
@@ -413,12 +469,22 @@ struct Term {
       if (hasSel && x >= sel.start_x && x <= sel.end_x) flags |= kSelected;
       if (link) flags |= kLink;
 
+      for (const Hit& h : hits) {
+        if (y < h.y0 || y > h.y1 || (y == h.y0 && x < h.x0) || (y == h.y1 && x > h.x1)) continue;
+        hasBg = true;
+        bg = h.current ? colors.palette[3] : mix(colors.background, colors.palette[3], 0.34);
+        fg = h.current ? colors.background : colors.foreground;
+        break;
+      }
+
       uint32_t len = 0;
+      uint64_t text = cp;
       if (cp) ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_LEN, &len);
       if (cp && len > 1) {
         uint8_t utf8[256];
         GhosttyBuffer gb{utf8, sizeof(utf8), 0};
         if (ghostty_render_state_row_cells_get(cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_GRAPHEMES_UTF8, &gb) == GHOSTTY_SUCCESS) {
+          for (size_t i = 0; i < gb.len; i++) text = mixHash(text, utf8[i]);
           cp = uint32_t(graphemes.size());
           graphemes.emplace_back(reinterpret_cast<char*>(utf8), gb.len);
           flags |= kGrapheme;
@@ -428,7 +494,11 @@ struct Term {
       out[1] = int32_t(argb(fg));
       out[2] = hasBg ? int32_t(argb(bg)) : 0;
       out[3] = int32_t(flags);
+      if ((text > 0x20) || hasBg || (flags & ~kSpacer)) blank = false;
+      hash = mixHash(hash, (text << 32) ^ uint32_t(out[1]));
+      hash = mixHash(hash, (uint64_t(uint32_t(out[2])) << 32) ^ flags);
     }
+    return blank ? 0 : (hash ? hash : 1);
   }
 
   bool refAt(int x, int y, GhosttyGridRef* ref) {
@@ -512,7 +582,7 @@ JNI(void, nCloseInput)(JNIEnv*, jobject, jlong h) {
 
 JNI(jint, nPump)(JNIEnv*, jobject, jlong h) { return T(h)->pump(); }
 
-JNI(jint, nUpdate)(JNIEnv* env, jobject, jlong h, jobject buf, jobject dirty, jintArray meta) {
+JNI(jint, nUpdate)(JNIEnv* env, jobject, jlong h, jobject buf, jobject dirty, jobject hashes, jintArray meta) {
   auto* t = T(h);
   jint m[kMetaInts] = {};
   jint r;
@@ -520,7 +590,8 @@ JNI(jint, nUpdate)(JNIEnv* env, jobject, jlong h, jobject buf, jobject dirty, ji
     std::lock_guard<std::mutex> l(t->mu);
     // Both arrive as ByteBuffers, so their capacities are in bytes.
     r = t->update(static_cast<int32_t*>(env->GetDirectBufferAddress(buf)), env->GetDirectBufferCapacity(buf) / jlong(sizeof(int32_t)),
-                  static_cast<uint8_t*>(env->GetDirectBufferAddress(dirty)), env->GetDirectBufferCapacity(dirty), m);
+                  static_cast<uint8_t*>(env->GetDirectBufferAddress(dirty)), env->GetDirectBufferCapacity(dirty),
+                  static_cast<uint64_t*>(env->GetDirectBufferAddress(hashes)), m);
   }
   if (r == 0) env->SetIntArrayRegion(meta, 0, kMetaInts, m);
   return r;
@@ -557,14 +628,81 @@ JNI(void, nSetTextOptions)(JNIEnv*, jobject, jlong h, jboolean boldBright, jbool
   t->forceFull = true;
 }
 
-JNI(void, nScroll)(JNIEnv*, jobject, jlong h, jint delta, jboolean toBottom) {
+// kind: 0 by lines, 1 to the end, 2 to the start, 3 to a row, 4 by prompts.
+JNI(void, nScroll)(JNIEnv*, jobject, jlong h, jint kind, jint value) {
   auto* t = T(h);
   std::lock_guard<std::mutex> l(t->mu);
   if (!t->term || t->restoring) return;
   GhosttyTerminalScrollViewport v{};
-  v.tag = toBottom ? GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM : GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
-  v.value.delta = delta;
+  switch (kind) {
+    case 1: v.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_BOTTOM; break;
+    case 2: v.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_TOP; break;
+    case 3:
+      v.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_ROW;
+      v.value.row = size_t(std::max(value, 0));
+      break;
+    case 4:
+      v.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA_PROMPT;
+      v.value.delta_prompt = value;
+      break;
+    default:
+      v.tag = GHOSTTY_TERMINAL_SCROLL_VIEWPORT_DELTA;
+      v.value.delta = value;
+  }
   ghostty_terminal_scroll_viewport(t->term, v);
+}
+
+// Looks for text, or stops looking when it's empty.
+JNI(void, nFind)(JNIEnv* env, jobject, jlong h, jbyteArray needle) {
+  auto* t = T(h);
+  jsize n = env->GetArrayLength(needle);
+  std::string s(size_t(n), '\0');
+  env->GetByteArrayRegion(needle, 0, n, reinterpret_cast<jbyte*>(s.data()));
+  std::lock_guard<std::mutex> l(t->mu);
+  t->forceFull = true;
+  if (!t->term || t->restoring) return;
+  if (s.empty()) {
+    if (t->search) ghostty_search_free(t->search);
+    t->search = nullptr;
+    t->hits.clear();
+    return;
+  }
+  if (!t->search && ghostty_search_new(nullptr, &t->search, t->term) != GHOSTTY_SUCCESS) return;
+  GhosttyString str{reinterpret_cast<const uint8_t*>(s.data()), s.size()};
+  ghostty_search_set(t->search, GHOSTTY_SEARCH_OPT_NEEDLE, &str);
+}
+
+// Searches a little more. Writes the matches so far and the chosen one, or -1. True while there's more to read.
+JNI(jboolean, nFindMore)(JNIEnv* env, jobject, jlong h, jintArray out) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  jint v[2] = {0, -1};
+  bool more = false;
+  if (t->search && t->term && !t->restoring) {
+    GhosttySearchStatus st = GHOSTTY_SEARCH_STATUS_FEED_REQUIRED;
+    ghostty_search_feed(t->search);
+    // Bounded, so that output and drawing never wait long for a big history.
+    for (int i = 0; i < 64; i++) {
+      if (ghostty_search_tick(t->search, &st) != GHOSTTY_SUCCESS || st == GHOSTTY_SEARCH_STATUS_COMPLETE) break;
+      if (st == GHOSTTY_SEARCH_STATUS_FEED_REQUIRED) ghostty_search_feed(t->search);
+    }
+    more = st != GHOSTTY_SEARCH_STATUS_COMPLETE;
+    size_t total = 0, at = 0;
+    ghostty_search_get(t->search, GHOSTTY_SEARCH_DATA_TOTAL_MATCHES, &total);
+    v[0] = jint(total);
+    if (ghostty_search_get(t->search, GHOSTTY_SEARCH_DATA_SELECTED_INDEX, &at) == GHOSTTY_SUCCESS) v[1] = jint(at);
+  }
+  env->SetIntArrayRegion(out, 0, 2, v);
+  return more;
+}
+
+// Chooses the next match toward older output, or toward newer, and scrolls to it.
+JNI(jboolean, nFindStep)(JNIEnv*, jobject, jlong h, jboolean older) {
+  auto* t = T(h);
+  std::lock_guard<std::mutex> l(t->mu);
+  if (!t->search || !t->term || t->restoring) return false;
+  t->forceFull = true;
+  return (older ? ghostty_search_select_next(t->search) : ghostty_search_select_prev(t->search)) == GHOSTTY_SUCCESS;
 }
 
 JNI(void, nInvalidate)(JNIEnv*, jobject, jlong h) {

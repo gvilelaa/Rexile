@@ -5,6 +5,7 @@ import dev.rexile.term.Links
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.Themes
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -59,6 +60,72 @@ class NativeTerminalTest {
         val t = open(40, 4, "\u001b]8;;https://rex.example/x\u001b\\here\u001b]8;;\u001b\\ not")
         assertEquals("https://rex.example/x", t.hyperlink(2, 0))
         assertEquals(null, t.hyperlink(6, 0))
+        t.free()
+    }
+
+    /** Scrolling reuses the drawing of a row by its fingerprint, so the same row has to keep it wherever it goes. */
+    @Test fun rowsKeepTheirFingerprintsWhenTheyMove() {
+        val t = open(20, 5, (1..50).joinToString("\r\n") { "line $it 👩‍💻" })
+        val f = NativeTerminal.Frame()
+        t.update(f)
+        val before = (0..4).map(f::hash)
+        assertEquals(5, before.toSet().size)
+        t.scroll(-2)
+        t.update(f)
+        assertEquals(before.take(3), (2..4).map(f::hash))
+        t.scrollToBottom()
+        t.selectWord(0, 0)
+        t.update(f)
+        assertNotEquals("A selection changes how a row looks", before[0], f.hash(0))
+        t.free()
+    }
+
+    @Test fun countsRowsInUse() {
+        val t = open(20, 6, "a\r\nb")
+        val f = NativeTerminal.Frame()
+        t.update(f)
+        assertEquals(2, f.used())
+        assertEquals(0L, f.hash(4))
+        t.writeLocal("\r\n\r\n".encodeToByteArray())
+        t.update(f)
+        assertEquals("The cursor's row counts", 4, f.used())
+        t.free()
+    }
+
+    @Test fun findsTextInTheHistory() {
+        val t = open(30, 5, (1..400).joinToString("\r\n") { if (it % 100 == 7) "needle $it" else "hay $it" })
+        val out = IntArray(2)
+        t.find("NEEDLE")
+        while (t.findMore(out)) Unit
+        assertEquals(4, out[0])
+        val f = NativeTerminal.Frame()
+        assertTrue(t.findStep(older = true))
+        t.findMore(out)
+        assertEquals(0, out[1])
+        t.update(f)
+        assertTrue("needle 307" in Links.screenText(f))
+        val y = Links.screenText(f).lines().indexOfFirst { it.startsWith("needle 307") }
+        assertNotEquals("The match is painted", 0, f.cells.get(f.index(0, y) + 2))
+        assertEquals(0, f.cells.get(f.index(8, y) + 2))
+        t.findStep(older = true)
+        t.update(f)
+        assertTrue("needle 207" in Links.screenText(f))
+        t.find("")
+        t.update(f)
+        assertEquals(0, (0 until f.rows).sumOf { r -> (0 until f.cols).count { f.cells.get(f.index(it, r) + 2) != 0 } })
+        t.free()
+    }
+
+    @Test fun jumpsBetweenPrompts() {
+        fun prompt(i: Int) = "\u001b]133;A\u001b\\$ \u001b]133;B\u001b\\cmd $i\r\n\u001b]133;C\u001b\\" + (1..8).joinToString("") { "out $i.$it\r\n" } + "\u001b]133;D\u001b\\"
+        val t = open(30, 5, (1..6).joinToString("", transform = ::prompt))
+        t.scrollPrompts(-1)
+        val f = NativeTerminal.Frame()
+        t.update(f)
+        assertTrue(Links.screenText(f), Links.screenText(f).startsWith("$ cmd 6"))
+        t.scrollPrompts(-2)
+        t.update(f)
+        assertTrue(Links.screenText(f), Links.screenText(f).startsWith("$ cmd 4"))
         t.free()
     }
 

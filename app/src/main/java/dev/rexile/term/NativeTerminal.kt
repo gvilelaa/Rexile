@@ -3,6 +3,7 @@ package dev.rexile.term
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.IntBuffer
+import java.nio.LongBuffer
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.read
 import kotlin.concurrent.write
@@ -29,10 +30,10 @@ class NativeTerminal {
     fun pump(): Int = alive(EV_CLOSED) { nPump(it) }
 
     fun update(frame: Frame): Boolean = alive(false) {
-        val need = nUpdate(it, frame.cellBytes, frame.dirty, frame.meta)
+        val need = nUpdate(it, frame.cellBytes, frame.dirty, frame.hashBytes, frame.meta)
         if (need > 0) {
             frame.grow(need)
-            nUpdate(it, frame.cellBytes, frame.dirty, frame.meta) == 0
+            nUpdate(it, frame.cellBytes, frame.dirty, frame.hashBytes, frame.meta) == 0
         } else {
             need == 0
         }
@@ -43,8 +44,22 @@ class NativeTerminal {
     fun setTextOptions(boldBright: Boolean, forcePalette: Boolean, contrast: Double) =
         alive(Unit) { nSetTextOptions(it, boldBright, forcePalette, contrast) }
 
-    fun scroll(delta: Int) = alive(Unit) { nScroll(it, delta, false) }
-    fun scrollToBottom() = alive(Unit) { nScroll(it, 0, true) }
+    fun scroll(delta: Int) = alive(Unit) { nScroll(it, 0, delta) }
+    fun scrollToBottom() = alive(Unit) { nScroll(it, 1, 0) }
+    fun scrollToTop() = alive(Unit) { nScroll(it, 2, 0) }
+
+    /** Puts a row of the history at the top, counted from its start. */
+    fun scrollToRow(row: Int) = alive(Unit) { nScroll(it, 3, row) }
+
+    /** Moves by shell prompts, up when negative. Needs a shell that marks its prompts. */
+    fun scrollPrompts(delta: Int) = alive(Unit) { nScroll(it, 4, delta) }
+
+    /** Starts to look for [text] in the screen and its history. Empty text stops the search. */
+    fun find(text: String) = alive(Unit) { nFind(it, text.encodeToByteArray()) }
+
+    /** Searches a little further. [out] gets the matches so far, then the chosen one, or -1. True while there's more. */
+    fun findMore(out: IntArray): Boolean = alive(false) { nFindMore(it, out) }
+    fun findStep(older: Boolean): Boolean = alive(false) { nFindStep(it, older) }
     fun invalidate() = alive(Unit) { nInvalidate(it) }
 
     fun selectWord(x: Int, y: Int) = alive(false) { nSelect(it, 0, x, y) }
@@ -76,13 +91,21 @@ class NativeTerminal {
             private set
         var dirty: ByteBuffer = ByteBuffer.allocateDirect(256)
             private set
+        var hashBytes: ByteBuffer = longs(256)
+            private set
+        private var hashes: LongBuffer = hashBytes.asLongBuffer()
         val meta = IntArray(24)
 
         fun grow(ints: Int) {
             cellBytes = alloc(ints + ints / 4)
             cells = cellBytes.asIntBuffer()
-            dirty = ByteBuffer.allocateDirect(maxOf(256, ints / 4 + 2).coerceAtMost(70_000))
+            val rows = maxOf(256, ints / 4 + 2).coerceAtMost(70_000)
+            dirty = ByteBuffer.allocateDirect(rows)
+            hashBytes = longs(rows)
+            hashes = hashBytes.asLongBuffer()
         }
+
+        private fun longs(n: Int) = ByteBuffer.allocateDirect(n * 8).order(ByteOrder.nativeOrder())
 
         private fun alloc(ints: Int) = ByteBuffer.allocateDirect(ints * 4).order(ByteOrder.nativeOrder())
 
@@ -109,6 +132,16 @@ class NativeTerminal {
         val passwordInput get() = meta[21] != 0
         val atBottom get() = scrollOffset + scrollLen >= scrollTotal
 
+        /** Identifies what a row looks like, wherever it is. Zero for a row with nothing on it. */
+        fun hash(y: Int): Long = hashes.get(y + 1)
+
+        /** How many rows from the top hold something, counting the cursor's. */
+        fun used(): Int {
+            var y = rows - 1
+            while (y > 0 && hash(y) == 0L && !(cursorVisible && cursorY == y)) y--
+            return y + 1
+        }
+
         /** Index of the first int of a cell. [y] may be -1 or [rows] for overscan. */
         fun index(x: Int, y: Int) = ((y + 1) * cols + x) * 4
     }
@@ -121,11 +154,14 @@ class NativeTerminal {
     private external fun nFeed(h: Long, data: ByteArray)
     private external fun nCloseInput(h: Long)
     private external fun nPump(h: Long): Int
-    private external fun nUpdate(h: Long, cells: ByteBuffer, dirty: ByteBuffer, meta: IntArray): Int
+    private external fun nUpdate(h: Long, cells: ByteBuffer, dirty: ByteBuffer, hashes: ByteBuffer, meta: IntArray): Int
     private external fun nGrapheme(h: Long, i: Int): ByteArray?
     private external fun nSetTheme(h: Long, fg: Int, bg: Int, cursor: Int, ansi: IntArray)
     private external fun nSetTextOptions(h: Long, boldBright: Boolean, forcePalette: Boolean, contrast: Double)
-    private external fun nScroll(h: Long, delta: Int, toBottom: Boolean)
+    private external fun nScroll(h: Long, kind: Int, value: Int)
+    private external fun nFind(h: Long, needle: ByteArray)
+    private external fun nFindMore(h: Long, out: IntArray): Boolean
+    private external fun nFindStep(h: Long, older: Boolean): Boolean
     private external fun nInvalidate(h: Long)
     private external fun nSelect(h: Long, kind: Int, x: Int, y: Int): Boolean
     private external fun nSelectDrag(h: Long, which: Int, x: Int, y: Int)

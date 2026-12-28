@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.Rexile" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/launch</item>
+        <item name="android:colorAccent">#0969DA</item>
+        <item name="android:windowSplashScreenBackground">@color/launch</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+    </style>
+</resources>

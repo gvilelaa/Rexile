@@ -8,6 +8,14 @@ import dev.rexile.core.ClientInfo
 import dev.rexile.core.GridSize
 import dev.rexile.core.HostHub
 import dev.rexile.core.KeyInput
+import dev.rexile.core.Keymap
+import dev.rexile.core.LayoutNode
+import dev.rexile.core.Layouts
+import dev.rexile.core.Side
+import dev.rexile.core.Tab
+import dev.rexile.core.leaves
+import dev.rexile.ui.Controller
+import dev.rexile.ui.Shortcuts
 import dev.rexile.core.LinkState
 import dev.rexile.core.PortForwarder
 import dev.rexile.core.StreamState
@@ -163,6 +171,53 @@ class LiveServerTest {
     private suspend fun waitFor(t: TerminalSession, what: String) {
         val ok = runCatching { withTimeout(8_000) { while (what !in text(t)) delay(50) } }.isSuccess
         assertTrue("Didn't find '$what' in:\n${text(t)}", ok)
+    }
+
+    /** Claiming comes before the stream, so nothing is ever drawn at the size of another screen. */
+    @Test fun opensAtThisScreensSize() = runBlocking {
+        val (session, block) = hub.newSession("test")
+        made = session
+        val t = TerminalSession(hub, session, block, { Themes.builtIn[0] }, {}, scope)
+        t.setGrid(GridSize(47, 21, 10, 20))
+        t.setOwning(true)
+        withTimeout(10_000) { t.terminal.first { it != null } }
+        assertEquals(47 to 21, frame(t).let { it.cols to it.rows })
+        t.close()
+    }
+
+    @Test fun rearrangesPanes() = runBlocking {
+        val (session, a) = hub.newSession("test")
+        made = session
+        val b = hub.split(session, a, horizontal = true)
+        suspend fun tabs(ok: (List<Tab>) -> Boolean) = withTimeout(8_000) { hub.state.first { s -> s.views[session]?.tabs?.let(ok) == true } }.views.getValue(session).tabs
+        val tab = tabs { it.single().panes.size == 2 }.single()
+        assertEquals(listOf(a, b), tab.layout!!.leaves())
+        hub.resizePane(session, Layouts.resize(tab.layout!!, a, Side.Right, 0.2f)!!)
+        val wide = tabs { (it.single().layout as? LayoutNode.Split)?.ratio?.let { r -> r > 0.65f } == true }.single()
+        Layouts.balance(wide.layout!!).forEach { hub.resizePane(session, it) }
+        tabs { (it.single().layout as? LayoutNode.Split)?.ratio == 0.5f }
+        hub.moveBlock(session, a, b, Side.Down)
+        tabs { it.single().layout?.leaves() == listOf(b, a) }
+        hub.breakOut(session, a)
+        assertEquals(listOf(listOf(b), listOf(a)), tabs { it.size == 2 && it.all { t -> t.panes.size == 1 } }.map { t -> t.panes.map { it.blockId } })
+    }
+
+    @Test fun listsFolders() = runBlocking {
+        val (session, block) = hub.newSession("test", cwd = "/")
+        made = session
+        val l = hub.listDir(session, block, "/usr/", files = false)
+        assertEquals("ok" to "/usr", l.status to l.path.trimEnd('/'))
+        assertTrue("bin" in l.entries.map { it.name })
+        assertEquals("missing", hub.listDir(session, block, "/nowhere/", files = true).status)
+    }
+
+    /** The server adds its config file to this app's own keys, and knows every action they name. */
+    @Test fun resolvesKeysOnTheServer() = runBlocking {
+        val offer = Shortcuts.offer(Controller(context.graph, context, scope).actions)
+        val m = Keymap.parse(hub.call("client.keymap") { offer.forEach { (k, v) -> put(k, v) } })
+        assertEquals(listOf("ctrl+shift+p"), m.keyFor["client.palette.toggle"])
+        assertTrue(m.bindings.size >= Shortcuts.keymap.bindings.size)
+        assertEquals(emptyList<String>(), m.problems)
     }
 
     @Test fun decodesTheSnapshotAndFollowsOutput() = runBlocking {

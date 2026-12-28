@@ -1,11 +1,23 @@
 package dev.rexile.ui
 
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,51 +26,29 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.AddCircleOutline
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Cloud
-import androidx.compose.material.icons.rounded.Computer
-import androidx.compose.material.icons.rounded.Dns
-import androidx.compose.material.icons.rounded.ExpandMore
-import androidx.compose.material.icons.rounded.FilterList
-import androidx.compose.material.icons.rounded.LaptopMac
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Terminal
-import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,10 +61,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -99,11 +90,11 @@ import dev.rexile.data.Settings
 import kotlinx.coroutines.delay
 
 fun HostIcon.vector(): ImageVector = when (this) {
-    HostIcon.Desktop -> Icons.Rounded.Computer
-    HostIcon.Laptop -> Icons.Rounded.LaptopMac
-    HostIcon.Server -> Icons.Rounded.Dns
-    HostIcon.Cloud -> Icons.Rounded.Cloud
-    HostIcon.Terminal -> Icons.Rounded.Terminal
+    HostIcon.Desktop -> Glyphs.Desktop
+    HostIcon.Laptop -> Glyphs.Laptop
+    HostIcon.Server -> Glyphs.Server
+    HostIcon.Cloud -> Glyphs.Cloud
+    HostIcon.Terminal -> Glyphs.Terminal
 }
 
 private enum class Show(val label: String) { All("All"), Waiting("Waiting on you"), Working("Working"), Done("Done") }
@@ -156,153 +147,250 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
     var show by rememberSaveable { mutableStateOf(Show.All) }
     var onlyHost by rememberSaveable { mutableStateOf<String?>(null) }
     val now = rememberNow()
+    val list = rememberLazyListState()
+    val drag = remember { NewDrag() }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var asked by remember { mutableStateOf(c.filterAsked) }
+    LaunchedEffect(c.filterAsked) { if (c.filterAsked != asked) { asked = c.filterAsked; searching = true } }
 
-    Box(modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        if (hubs.isEmpty()) Welcome(c) else {
-            val states = hubs.map { it to it.state.collectAsStateWithLifecycle().value }
-            LazyColumn(Modifier.fillMaxSize().statusBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 120.dp)) {
+    // Carried near either end, the new tab scrolls the list to bring more sessions within reach.
+    val density = LocalDensity.current
+    var tall by remember { mutableIntStateOf(0) }
+    LaunchedEffect(drag.at != null) {
+        while (drag.at != null) {
+            val y = (drag.at ?: break).y - origin.y
+            with(density) {
+                if (y < 90.dp.toPx()) list.scrollBy(-7.dp.toPx()) else if (y > tall - 170.dp.toPx() && y < tall - 90.dp.toPx()) list.scrollBy(7.dp.toPx())
+            }
+            delay(16)
+        }
+    }
+
+    Box(modifier.fillMaxSize().background(rx.page).onGloballyPositioned { origin = it.positionInRoot(); tall = it.size.height }) {
+        if (hubs.isEmpty()) {
+            Welcome(c)
+            return@Box
+        }
+        val states = hubs.map { it to it.state.collectAsStateWithLifecycle().value }
+        val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val end = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val waiting = states.sumOf { (_, st) -> st.blocks.values.count { it.status?.state == ActivityState.Blocked || it.unread } }
+        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = end + 110.dp)) {
+            var any = false
+            if (settings.activityView) {
+                // Every tab with an agent in it, from every host, grouped by what the agent is doing.
+                val agents = states.filter { (hub, _) -> onlyHost == null || hub.host.id == onlyHost }.flatMap { (hub, st) ->
+                    st.sessions.flatMap { s -> s.tabs.map { TabRow(it, st, settings.generatedTitles) }.filter { it.status != null && it.matches(query, s.label) }.map { Agent(hub, s, it) } }
+                }.sortedByDescending { it.row.status?.updatedAt }
+                for (group in listOf(Show.Waiting, Show.Working, Show.Done)) {
+                    if (show != Show.All && show != group) continue
+                    val rows = agents.filter { groupOf(it.row.state) == group }
+                    if (rows.isEmpty()) continue
+                    any = true
+                    item(key = "g:${group.name}") { ActivityBlock(c, group.label, rows, settings, now, selected, hubs.size > 1, Modifier.animateItem()) }
+                }
+                if (!any) item(key = "none") {
+                    Text(if (query.isNotBlank()) "Nothing matches “$query”." else "No agent has anything to report.", Modifier.fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
+                }
+            } else {
                 for ((hub, st) in states) {
                     if (onlyHost != null && hub.host.id != onlyHost) continue
-                    item(key = "h:${hub.host.id}") { HostHeader(c, hub, st) }
-                    if (st.views.isEmpty()) item(key = "e:${hub.host.id}") { EmptyHost(c, hub, st, settings) }
+                    item(key = "h:${hub.host.id}") {
+                        HostHeader(c, hub, st, Modifier.animateItem().then(if (st.link == LinkState.Online) Modifier.dropTarget(drag, "h:${hub.host.id}") { c.newSessionOn = hub } else Modifier), drag.over == "h:${hub.host.id}")
+                    }
+                    if (st.views.isEmpty()) item(key = "e:${hub.host.id}") { EmptyHost(c, hub, st, settings, Modifier.animateItem()) }
                     for (s in st.sessions) {
                         val rows = s.tabs.map { TabRow(it, st, settings.generatedTitles) }.filter {
-                            it.matches(query, s.label) && when (show) {
-                                Show.All -> true
-                                Show.Waiting -> it.state == ActivityState.Blocked || it.state == ActivityState.Error
-                                Show.Working -> it.state == ActivityState.Working
-                                Show.Done -> it.state == ActivityState.Done
-                            }
+                            it.matches(query, s.label) && (show == Show.All || it.status != null && groupOf(it.state) == show)
                         }
                         if (rows.isEmpty() && (query.isNotBlank() || show != Show.All)) continue
+                        any = true
                         // Two hosts can lead to the same server, so a session's ID alone may repeat.
-                        item(key = "s:${hub.host.id}:${s.id}") { SessionBlock(c, hub, st, s, rows, settings, now, selected, forceOpen = query.isNotBlank()) }
+                        val key = "s:${hub.host.id}:${s.id}"
+                        item(key = key) {
+                            val target = Modifier.animateItem().dropTarget(drag, key) { c.newTab(hub, s.id, rows.firstOrNull()?.info?.process?.cwd) }
+                            SessionBlock(c, hub, st, s, rows, settings, now, selected, forceOpen = query.isNotBlank(), drag.over == key, target)
+                        }
+                    }
+                }
+                if (!any && (query.isNotBlank() || show != Show.All)) item(key = "none") {
+                    Text(if (query.isNotBlank()) "Nothing matches “$query”." else "Nothing here right now.", Modifier.fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
+                }
+            }
+        }
+        Fade(top + 10.dp, Modifier.align(Alignment.TopCenter), down = false)
+        Fade(end + 96.dp, Modifier.align(Alignment.BottomCenter))
+        BottomBar(
+            c, settings, drag, searching, query, show, onlyHost, hubs, waiting > 0,
+            onSearch = { searching = it; if (!it) query = "" }, onQuery = { query = it }, onShow = { show = it }, onHost = { onlyHost = it },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+        Carried(drag, origin)
+    }
+}
+
+private class Agent(val hub: HostHub, val session: SessionView, val row: TabRow)
+
+private fun groupOf(state: ActivityState) = when (state) {
+    ActivityState.Blocked, ActivityState.Error -> Show.Waiting
+    ActivityState.Working -> Show.Working
+    else -> Show.Done
+}
+
+@Composable
+private fun ActivityBlock(c: Controller, title: String, rows: List<Agent>, settings: Settings, now: Long, selected: String?, severalHosts: Boolean, modifier: Modifier) {
+    val key = "group:$title"
+    val collapsed = key in settings.collapsed
+    fun toggle() = c.graph.store.updateSettings { it.copy(collapsed = if (key in it.collapsed) it.collapsed - key else it.collapsed + key) }
+    val turn = animateFloatAsState(if (collapsed) -90f else 0f, label = "chevron")
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(MaterialTheme.shapes.small).clickable(onClick = ::toggle).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = rx.secondary)
+            IconTap(Glyphs.ChevronDown, if (collapsed) "Expand" else "Collapse", ::toggle, Modifier.graphicsLayer { rotationZ = turn.value }, size = 18.dp, reach = 42.dp)
+        }
+        AnimatedVisibility(!collapsed, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card)) {
+                rows.forEachIndexed { i, a ->
+                    if (i > 0) RowDivider(62.dp)
+                    androidx.compose.runtime.key(a.hub.host.id, a.row.tab.id) {
+                        val under = listOfNotNull(a.session.label.ifEmpty { "Session" }, a.hub.host.name.takeIf { severalHosts }).joinToString(" · ")
+                        SwipeRow({ c.closeTab(a.hub, a.session, a.row.tab) }) { TabRowView(c, a.hub, a.session, a.row, under, now, a.row.tab.panes.any { it.blockId == selected }) }
                     }
                 }
             }
-            BottomBar(
-                c, settings, searching, query, show, onlyHost, hubs,
-                onSearch = { searching = it; if (!it) query = "" }, onQuery = { query = it }, onShow = { show = it }, onHost = { onlyHost = it },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
         }
     }
 }
 
 @Composable
-private fun Welcome(c: Controller) = Column(
-    Modifier.fillMaxSize().padding(32.dp).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
-) {
-    Mascot(176.dp, lively = true)
-    Text("Your terminals, still running.", Modifier.padding(top = 26.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-    Text(
-        "Connect to a Rex server on your Mac, PC or a machine in the cloud. Sessions live there, so you can leave and come back whenever you like.",
-        Modifier.padding(top = 10.dp, bottom = 30.dp), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center,
-    )
-    Button({ c.push(Screen.Scanner) }, Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
-        Icon(Icons.Rounded.QrCodeScanner, null, Modifier.size(20.dp))
-        Text("Scan a QR code", Modifier.padding(start = 10.dp))
+private fun Welcome(c: Controller) = Box(Modifier.fillMaxSize()) {
+    Aurora(rx.isDark, Modifier.fillMaxSize(), moving = animated())
+    Column(Modifier.fillMaxSize().navigationBarsPadding().padding(12.dp), verticalArrangement = Arrangement.Bottom, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { Mascot(190.dp, lively = true) }
+        Floating(Modifier.fillMaxWidth().widthIn(max = 480.dp), MaterialTheme.shapes.extraLarge, elevation = 18.dp) {
+            Column(Modifier.padding(horizontal = 22.dp, vertical = 24.dp)) {
+                Text("Meet Rexile.", style = MaterialTheme.typography.headlineLarge)
+                Text("Your terminals,\nstill running.", style = MaterialTheme.typography.headlineLarge, color = rx.secondary)
+                Text(
+                    "Connect to a Rex server on your Mac, PC or a machine in the cloud. Sessions live there, so you can leave and come back whenever you like.",
+                    Modifier.padding(top = 14.dp, bottom = 22.dp), style = MaterialTheme.typography.bodyLarge, color = rx.secondary,
+                )
+                BigButton("Scan a QR code", { c.push(Screen.Scanner) }, Modifier.fillMaxWidth(), Glyphs.Scan)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BigButton("Enter address", { c.push(Screen.HostEditor(null)) }, Modifier.weight(1f), main = false)
+                    BigButton("Tailscale", { c.push(Screen.Settings("tailscale")) }, Modifier.weight(1f), main = false)
+                }
+            }
+        }
     }
-    OutlinedButton({ c.push(Screen.HostEditor(null)) }, Modifier.padding(top = 10.dp).fillMaxWidth().heightIn(min = 54.dp)) { Text("Enter an address") }
-    TextButton({ c.push(Screen.Settings("tailscale")) }, Modifier.padding(top = 6.dp)) { Text("Set up Tailscale first") }
 }
 
 @Composable
-private fun HostHeader(c: Controller, hub: HostHub, st: HostState) {
+private fun HostHeader(c: Controller, hub: HostHub, st: HostState, modifier: Modifier, targeted: Boolean) {
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(hub.host.icon.vector(), null, Modifier.padding(start = 8.dp).size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
-        Text(hub.host.name, Modifier.padding(start = 14.dp).widthIn(max = 230.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Row(modifier.fillMaxWidth().padding(top = 14.dp).clip(MaterialTheme.shapes.small).background(if (targeted) rx.accentSoft else Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
+        Icon(hub.host.icon.vector(), null, Modifier.padding(start = 14.dp).size(23.dp), tint = rx.secondary)
+        Text(hub.host.name, Modifier.padding(start = 16.dp).widthIn(max = 220.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.padding(start = 10.dp)) {
             when (st.link) {
-                LinkState.Connecting, LinkState.Reconnecting -> CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                LinkState.Failed -> Pill("Offline", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.14f))
-                LinkState.Off -> Pill(if (hub.host.enabled) "Paused" else "Off")
+                LinkState.Connecting, LinkState.Reconnecting -> CircularProgressIndicator(Modifier.size(13.dp), color = rx.tertiary, strokeWidth = 1.8.dp)
+                LinkState.Failed -> Pill("Offline", rx.danger, rx.dangerSoft)
+                LinkState.Off -> Pill(if (hub.host.enabled) "Paused" else "Off", rx.secondary)
                 LinkState.Online -> {}
             }
         }
         Spacer(Modifier.weight(1f))
         Box {
-            IconButton({ menu = true }) { Icon(Icons.Rounded.MoreHoriz, "Options for ${hub.host.name}") }
-            DropdownMenu(menu, { menu = false }) {
-                DropdownMenuItem({ Text("New session…") }, { menu = false; c.newSessionOn = hub }, enabled = st.link == LinkState.Online)
-                DropdownMenuItem({ Text("Edit host…") }, { menu = false; c.push(Screen.HostEditor(hub.host.id)) })
-                DropdownMenuItem({ Text("Reconnect") }, { menu = false; hub.restart() }, enabled = hub.host.enabled)
-                DropdownMenuItem({ Text(if (hub.host.enabled) "Turn off" else "Turn on") }, { menu = false; c.graph.store.putHost(hub.host.copy(enabled = !hub.host.enabled)) })
+            IconTap(Glyphs.More, "Options for ${hub.host.name}", { menu = true })
+            Menu(menu, { menu = false }) {
+                item("New session…", Glyphs.Plus, enabled = st.link == LinkState.Online) { c.newSessionOn = hub }
+                item("Edit host…", Glyphs.Pencil) { c.push(Screen.HostEditor(hub.host.id)) }
+                item("Reconnect", Glyphs.Refresh, enabled = hub.host.enabled) { hub.restart() }
+                line()
+                item(if (hub.host.enabled) "Turn off" else "Turn on", Glyphs.Power) { c.graph.store.putHost(hub.host.copy(enabled = !hub.host.enabled)) }
             }
         }
     }
 }
 
 @Composable
-private fun EmptyHost(c: Controller, hub: HostHub, st: HostState, settings: Settings) = Column(
-    Modifier.fillMaxWidth().padding(top = 6.dp).clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainerLow).padding(18.dp),
+private fun EmptyHost(c: Controller, hub: HostHub, st: HostState, settings: Settings, modifier: Modifier) = Column(
+    modifier.fillMaxWidth().padding(top = 6.dp).clip(MaterialTheme.shapes.large).background(rx.card).padding(18.dp),
 ) {
     val failed = st.link == LinkState.Failed || st.error != null
     when {
-        !hub.host.enabled -> Text("This host is off.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        st.link == LinkState.Online -> {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Mascot(64.dp)
-                Column(Modifier.padding(start = 16.dp)) {
-                    Text("No sessions yet", style = MaterialTheme.typography.titleSmall)
-                    TextButton({ c.newSessionOn = hub }, contentPadding = PaddingValues(0.dp)) { Text("Start one") }
-                }
+        !hub.host.enabled -> Text("This host is off.", color = rx.secondary)
+        st.link == LinkState.Online -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Mascot(58.dp)
+            Column(Modifier.padding(horizontal = 16.dp).weight(1f)) {
+                Text("No sessions yet", style = MaterialTheme.typography.titleSmall)
+                Text("Start one and it keeps running here", style = MaterialTheme.typography.bodySmall, color = rx.secondary)
             }
+            BigButton("Start", { c.newSessionOn = hub }, height = 40.dp)
         }
         failed -> {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Mascot(48.dp, asleep = true)
-                Text("Can't connect", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.titleSmall)
-            }
-            Text(st.error.orEmpty(), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                TextButton({ hub.restart() }, contentPadding = PaddingValues(0.dp)) { Text("Try again") }
-                TextButton({ c.push(Screen.HostEditor(hub.host.id)) }, contentPadding = PaddingValues(0.dp)) { Text("Edit host") }
-                if (hub.host.addresses.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) {
-                    TextButton({ c.push(Screen.Settings("tailscale")) }, contentPadding = PaddingValues(0.dp)) { Text("Tailscale") }
+                Column(Modifier.padding(start = 14.dp)) {
+                    Text("Can't connect", style = MaterialTheme.typography.titleSmall)
+                    Text(st.error.orEmpty(), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
                 }
             }
+            Row(Modifier.padding(top = 14.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BigButton("Try again", { hub.restart() }, height = 40.dp)
+                BigButton("Edit host", { c.push(Screen.HostEditor(hub.host.id)) }, main = false, height = 40.dp)
+                if (hub.host.addresses.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) BigButton("Tailscale", { c.push(Screen.Settings("tailscale")) }, main = false, height = 40.dp)
+            }
         }
-        else -> Text("Connecting…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else -> Text("Connecting…", color = rx.secondary)
     }
 }
 
 @Composable
-private fun SessionBlock(c: Controller, hub: HostHub, st: HostState, s: SessionView, rows: List<TabRow>, settings: Settings, now: Long, selected: String?, forceOpen: Boolean) {
+private fun SessionBlock(c: Controller, hub: HostHub, st: HostState, s: SessionView, rows: List<TabRow>, settings: Settings, now: Long, selected: String?, forceOpen: Boolean, targeted: Boolean, modifier: Modifier) {
     val collapsed = s.id in settings.collapsed && !forceOpen
     var menu by remember { mutableStateOf(false) }
     fun toggle() = c.graph.store.updateSettings { it.copy(collapsed = if (s.id in it.collapsed) it.collapsed - s.id else it.collapsed + s.id) }
-    Column(Modifier.fillMaxWidth().animateContentSize()) {
+    val turn = animateFloatAsState(if (collapsed) -90f else 0f, label = "chevron")
+    Box(modifier.fillMaxWidth()) {
+    Column(
+        // The session under a carried tab lights up as a whole.
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(if (targeted) rx.accentSoft else Color.Transparent)
+            .border(1.5.dp, if (targeted) rx.accent else Color.Transparent, MaterialTheme.shapes.large),
+    ) {
         Row(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).combinedClickable(onLongClick = { menu = true }, onClick = ::toggle).padding(start = 8.dp),
+            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).combinedClickable(onLongClick = { menu = true }, onClick = ::toggle).padding(start = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(s.label.ifEmpty { "Session" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (collapsed && rows.any { it.unread }) Box(Modifier.size(8.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
-            IconButton({ c.newTab(hub, s.id, rows.firstOrNull()?.info?.process?.cwd) }) {
-                Icon(Icons.Rounded.AddCircleOutline, "New tab in ${s.label}", Modifier.size(21.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(::toggle) { Icon(Icons.Rounded.ExpandMore, if (collapsed) "Expand" else "Collapse", Modifier.size(22.dp).rotate(if (collapsed) -90f else 0f), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-            DropdownMenu(menu, { menu = false }) {
+            Text(s.label.ifEmpty { "Session" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (collapsed && rows.any { it.unread || it.state == ActivityState.Blocked }) Box(Modifier.size(8.dp).clip(CircleShape).background(rx.accent))
+            IconTap(Glyphs.PlusCircle, "New tab in ${s.label}", { c.newTab(hub, s.id, rows.firstOrNull()?.info?.process?.cwd) }, size = 19.dp, reach = 42.dp)
+            IconTap(Glyphs.ChevronDown, if (collapsed) "Expand" else "Collapse", ::toggle, Modifier.graphicsLayer { rotationZ = turn.value }, size = 18.dp, reach = 42.dp)
+            Menu(menu, { menu = false }) {
                 val all = st.order
                 val i = all.indexOf(s.id)
-                DropdownMenuItem({ Text("Rename…") }, { menu = false; c.rename = RenameRequest(hub, LabelKind.Session, s.id, s.id, s.label) })
-                if (i > 0) DropdownMenuItem({ Text("Move up") }, { menu = false; c.attempt { hub.moveSession(s.id, all[i - 1]) } })
-                if (i in 0 until all.lastIndex) DropdownMenuItem({ Text("Move down") }, { menu = false; c.attempt { hub.moveSession(s.id, all.getOrNull(i + 2)) } })
-                DropdownMenuItem({ Text("Copy link") }, { menu = false; c.copy("rex://session?session=${s.id}") })
-                HorizontalDivider()
-                DropdownMenuItem({ Text("Close session", color = MaterialTheme.colorScheme.error) }, { menu = false; c.closeSession(hub, s) })
+                item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Session, s.id, s.id, s.label) }
+                item("Move up", Glyphs.ArrowUp, enabled = i > 0) { c.attempt { hub.moveSession(s.id, all[i - 1]) } }
+                item("Move down", Glyphs.ArrowDown, enabled = i in 0 until all.lastIndex) { c.attempt { hub.moveSession(s.id, all.getOrNull(i + 2)) } }
+                item("Copy link", Glyphs.Link) { c.copy("rex://session?session=${s.id}") }
+                line()
+                item("Close session", Glyphs.Close, danger = true) { c.closeSession(hub, s) }
             }
         }
-        AnimatedVisibility(!collapsed && rows.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp).clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainerLow)) {
+        AnimatedVisibility(!collapsed && rows.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card)) {
                 rows.forEachIndexed { i, r ->
-                    if (i > 0) RowDivider(58.dp)
-                    SwipeRow({ c.closeTab(hub, s, r.tab) }) { TabRowView(c, hub, s, r, settings.activityMode, now, r.tab.panes.any { it.blockId == selected }) }
+                    if (i > 0) RowDivider(62.dp)
+                    androidx.compose.runtime.key(r.tab.id) {
+                        SwipeRow({ c.closeTab(hub, s, r.tab) }) { TabRowView(c, hub, s, r, null, now, r.tab.panes.any { it.blockId == selected }) }
+                    }
                 }
             }
         }
+    }
+    if (targeted) Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 14.dp).size(30.dp).clip(CircleShape).background(rx.accent), contentAlignment = Alignment.Center) {
+        Icon(Glyphs.Plus, null, Modifier.size(18.dp), tint = rx.onAccent)
+    }
     }
 }
 
@@ -317,87 +405,99 @@ private fun SwipeRow(onClose: () -> Unit, content: @Composable () -> Unit) {
             state.reset()
         }
     }
+    val haptics = androidx.compose.ui.platform.LocalView.current
+    val armed = state.targetValue == SwipeToDismissBoxValue.EndToStart
+    LaunchedEffect(armed) { if (armed) haptics.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
+    val grow = animateFloatAsState(if (armed) 1.15f else 0.85f, label = "arm")
     SwipeToDismissBox(
         state, enableDismissFromStartToEnd = false,
         backgroundContent = {
-            Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Close, "Close", tint = MaterialTheme.colorScheme.onError)
+            Row(Modifier.fillMaxSize().background(if (armed) rx.danger else rx.dangerSoft).padding(horizontal = 22.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Glyphs.Close, "Close", Modifier.size(20.dp).graphicsLayer { scaleX = grow.value; scaleY = grow.value }, tint = if (armed) rx.page else rx.danger)
             }
         },
     ) { content() }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+/** [under] names the session, in the activity view, where rows aren't grouped by it. */
 @Composable
-private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, activity: Boolean, now: Long, selected: Boolean) {
+private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, under: String?, now: Long, selected: Boolean) {
     var menu by remember { mutableStateOf(false) }
-    val color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+    val back = if (selected) rx.accentSoft else rx.card
     Box {
         Row(
-            Modifier.fillMaxWidth().background(color)
-                .combinedClickable(onLongClick = { menu = true }) { r.pane?.let { c.open(hub, s.id, it.blockId) } }
-                .heightIn(min = 54.dp).padding(start = 14.dp, end = 10.dp, top = 9.dp, bottom = 9.dp),
+            Modifier.fillMaxWidth().background(back).combinedClickable(onLongClick = { menu = true }) { r.pane?.let { c.open(hub, s.id, it.blockId) } }
+                .heightIn(min = 54.dp).padding(start = 16.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProgramTile(r.program, 30.dp, r.others, r.unread)
-            Column(Modifier.padding(start = 14.dp).weight(1f)) {
+            ProgramTile(r.program, 31.dp, r.others, r.unread || r.state == ActivityState.Blocked, behind = back)
+            // What it's asking for matters more than where it is.
+            val asking = r.status?.takeIf { r.state == ActivityState.Blocked || r.state == ActivityState.Error }?.let { it.message ?: it.title ?: activityLabel(it.state, it.kind) }
+            Column(Modifier.padding(start = 15.dp).weight(1f)) {
                 Text(
                     buildAnnotatedString {
                         append(r.title)
-                        if (r.detail.isNotEmpty()) withStyle(SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)) { append("  ${r.detail}") }
+                        if (under == null && r.detail.isNotEmpty()) withStyle(SpanStyle(color = rx.secondary)) { append(" ${r.detail}") }
                     },
                     style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                val sub = r.status?.let { it.message ?: it.title ?: activityLabel(it.state, it.kind) }
-                if (activity && sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (under != null) Text(
+                    asking ?: under, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = when (r.state) {
+                        ActivityState.Blocked -> rx.warning
+                        ActivityState.Error -> rx.danger
+                        else -> rx.secondary
+                    },
+                )
             }
-            Column(Modifier.padding(start = 8.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when (r.state) {
-                    ActivityState.Blocked -> Pill("Blocked", MaterialTheme.colorScheme.onPrimaryContainer, MaterialTheme.colorScheme.primaryContainer)
-                    ActivityState.Error -> Pill("Failed", MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.14f))
+                    ActivityState.Blocked -> Pill("Needs you", rx.warning, rx.warningSoft)
+                    ActivityState.Error -> Pill("Failed", rx.danger, rx.dangerSoft)
                     ActivityState.Working -> r.status?.progress?.let { Pill("$it%") } ?: WorkingDots()
                     else -> {}
                 }
-                if (activity && r.status != null) Text(ago(r.status.updatedAt, now), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.outline)
+                if (under != null && r.status != null && r.state != ActivityState.Blocked) Text(ago(r.status.updatedAt, now), style = MaterialTheme.typography.labelSmall, color = rx.tertiary)
             }
-            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.padding(start = 4.dp).size(20.dp), tint = MaterialTheme.colorScheme.outline)
+            Icon(Glyphs.ChevronRight, null, Modifier.padding(start = 8.dp).size(17.dp), tint = rx.tertiary)
         }
-        DropdownMenu(menu, { menu = false }) {
+        Menu(menu, { menu = false }) {
             val i = s.tabs.indexOfFirst { it.id == r.tab.id }
             r.tab.panes.filter { r.tab.panes.size > 1 && it.isTerminal }.forEach { p ->
-                val info = r.st.blocks[p.blockId]
-                DropdownMenuItem({ Text(Programs.find(info).name.ifEmpty { p.label }) }, { menu = false; c.open(hub, s.id, p.blockId) }, leadingIcon = { ProgramTile(Programs.find(info), 22.dp) })
+                val program = Programs.find(r.st.blocks[p.blockId])
+                item(program.name.ifEmpty { p.label }, leading = { ProgramTile(program, 20.dp, behind = rx.raised) }) { c.open(hub, s.id, p.blockId) }
             }
-            if (r.tab.panes.size > 1) HorizontalDivider()
-            DropdownMenuItem({ Text("Rename…") }, { menu = false; c.rename = RenameRequest(hub, LabelKind.Tab, s.id, r.tab.id, r.tab.label) })
-            if (i > 0) DropdownMenuItem({ Text("Move up") }, { menu = false; c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs[i - 1].id) } })
-            if (i < s.tabs.lastIndex) DropdownMenuItem({ Text("Move down") }, { menu = false; c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs.getOrNull(i + 2)?.id) } })
+            if (r.tab.panes.size > 1) line()
+            item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Tab, s.id, r.tab.id, r.tab.label) }
+            item("Move up", Glyphs.ArrowUp, enabled = i > 0) { c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs[i - 1].id) } }
+            item("Move down", Glyphs.ArrowDown, enabled = i < s.tabs.lastIndex) { c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs.getOrNull(i + 2)?.id) } }
             r.st.sessions.filter { it.id != s.id }.take(6).forEach { o ->
-                DropdownMenuItem({ Text("Move to ${o.label}") }, { menu = false; c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } })
+                item("Move to ${o.label}", Glyphs.ArrowRight) { c.attempt { hub.transferTab(s.id, r.tab.id, o.id) } }
             }
-            HorizontalDivider()
-            DropdownMenuItem({ Text("Close tab", color = MaterialTheme.colorScheme.error) }, { menu = false; c.closeTab(hub, s, r.tab) })
+            line()
+            item("Close tab", Glyphs.Close, danger = true) { c.closeTab(hub, s, r.tab) }
         }
     }
 }
 
 @Composable
 private fun BottomBar(
-    c: Controller, settings: Settings, searching: Boolean, query: String, show: Show, onlyHost: String?, hubs: List<HostHub>,
+    c: Controller, settings: Settings, drag: NewDrag, searching: Boolean, query: String, show: Show, onlyHost: String?, hubs: List<HostHub>, waiting: Boolean,
     onSearch: (Boolean) -> Unit, onQuery: (String) -> Unit, onShow: (Show) -> Unit, onHost: (String?) -> Unit, modifier: Modifier,
 ) {
     var filters by rememberSaveable { mutableStateOf(false) }
     val filtered = show != Show.All || onlyHost != null
-    Column(modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AnimatedVisibility(filters) {
-            Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 4.dp) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Show.entries.forEach { FilterChip(show == it, { onShow(it) }, { Text(it.label) }) }
+    Column(modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        AnimatedVisibility(filters, enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(), exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) {
+            Floating(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, elevation = 10.dp) {
+                Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Show.entries.forEach { Chip(it.label, show == it, { onShow(it) }) }
                     }
-                    if (hubs.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(onlyHost == null, { onHost(null) }, { Text("Every host") })
-                        hubs.forEach { h -> FilterChip(onlyHost == h.host.id, { onHost(h.host.id) }, { Text(h.host.name) }) }
+                    if (hubs.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Chip("Every host", onlyHost == null, { onHost(null) })
+                        hubs.forEach { h -> Chip(h.host.name, onlyHost == h.host.id, { onHost(h.host.id) }, h.host.icon.vector()) }
                     }
                 }
             }
@@ -405,37 +505,46 @@ private fun BottomBar(
         if (searching) {
             val focus = remember { FocusRequester() }
             LaunchedEffect(Unit) { focus.requestFocus() }
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 3.dp) {
-                Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Floating(Modifier.fillMaxWidth(), elevation = 10.dp) {
+                Row(Modifier.height(52.dp).padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Glyphs.Search, null, Modifier.size(19.dp), tint = rx.secondary)
                     BasicTextField(
                         query, onQuery, Modifier.weight(1f).padding(horizontal = 12.dp).focusRequester(focus), singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface), cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        decorationBox = { inner -> if (query.isEmpty()) Text("Search sessions", color = MaterialTheme.colorScheme.outline); inner() },
+                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content), cursorBrush = SolidColor(rx.accent),
+                        decorationBox = { inner -> if (query.isEmpty()) Text("Search tabs and folders", color = rx.tertiary); inner() },
                     )
-                    IconButton({ onSearch(false) }) { Icon(Icons.Rounded.Close, "Stop searching") }
+                    IconTap(Glyphs.Close, "Stop searching", { onSearch(false) }, size = 18.dp)
                 }
             }
         } else {
+            var adding by remember { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RoundButton(Icons.Rounded.Settings, "Settings", { c.push(Screen.Settings()) }, size = 50.dp)
-                Spacer(Modifier.width(10.dp))
-                RoundButton(Icons.Rounded.QrCodeScanner, "Connect to a host", { c.pairing = true }, size = 50.dp)
+                // While a tab is being carried, this end takes it for a session of its own.
+                val carrying = drag.at != null
+                val target = hubs.map { it to it.state.collectAsStateWithLifecycle().value }.filter { it.second.link == LinkState.Online }.map { it.first }.let { up -> up.singleOrNull { it.host.id == onlyHost } ?: up.firstOrNull() }
+                RoundButton(
+                    if (carrying) Glyphs.NewTab else Glyphs.Settings, if (carrying) "New session" else "Settings", { c.push(Screen.Settings()) },
+                    Modifier.dropTarget(drag, NewDrag.GEAR) { target?.let { c.newSessionOn = it } }, size = 50.dp, elevation = 6.dp,
+                    container = if (drag.over == NewDrag.GEAR) rx.accent else rx.raised, tint = if (drag.over == NewDrag.GEAR) rx.onAccent else rx.content,
+                )
                 Spacer(Modifier.weight(1f))
-                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, shadowElevation = 1.dp) {
+                Floating {
                     Row {
-                        IconButton({ onSearch(true) }, Modifier.size(50.dp)) { Icon(Icons.Rounded.Search, "Search") }
-                        IconButton({ filters = !filters }, Modifier.size(50.dp)) { Icon(Icons.Rounded.FilterList, "Filter", tint = if (filtered) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
+                        IconTap(Glyphs.Search, "Search", { onSearch(true) }, tint = rx.content, size = 21.dp, reach = 50.dp)
+                        IconTap(Glyphs.Filter, "Filter", { filters = !filters }, tint = if (filtered || filters) rx.accent else rx.content, size = 21.dp, reach = 50.dp)
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                val on = settings.activityMode
+                val on = settings.activityView
                 RoundButton(
-                    if (on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (on) "Hide activity" else "Show activity",
-                    { c.graph.store.updateSettings { it.copy(activityMode = !on) } }, size = 50.dp,
-                    container = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tint = if (on) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    Glyphs.Eye, if (on) "Show by session" else "Show agent activity", { c.graph.store.updateSettings { it.copy(activityView = !on) } }, size = 50.dp, elevation = 6.dp,
+                    container = if (on) rx.accent else rx.raised, tint = if (on) rx.onAccent else rx.content, onLongClick = { c.run("client.activity.next") }, badge = waiting && !on,
                 )
+                Spacer(Modifier.width(10.dp))
+                Box {
+                    AddButton(drag) { adding = true }
+                    NewMenu(c, hubs, onlyHost, adding) { adding = false }
+                }
             }
         }
     }

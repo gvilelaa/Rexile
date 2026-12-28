@@ -72,6 +72,14 @@ class AppStore(context: Context) {
     val knownHosts = JsonStore(File(dir, "known_hosts.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope)
     private val sealed = JsonStore(File(dir, "secrets.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope)
 
+    init {
+        // Saved settings hold every value, so a changed default has to be applied to them once.
+        settings.update { s ->
+            if (s.defaults >= 1) s
+            else s.copy(defaults = 1, autocorrect = true, barKeys = if (s.barKeys == Settings.firstBarKeys) Settings.defaultBarKeys else s.barKeys)
+        }
+    }
+
     val fontDir = File(context.filesDir, "fonts").apply { mkdirs() }
 
     fun secret(name: String): String? = sealed.value[name]?.let { runCatching { SecretBox.open(it) }.getOrNull() }

@@ -8,16 +8,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,7 +38,7 @@ import dev.rexile.net.RexLink
 
 @Composable
 fun Field(label: String, value: String, onChange: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1, keyboard: KeyboardType = KeyboardType.Text, error: String? = null) = OutlinedTextField(
-    value, onChange, Modifier.fillMaxWidth().padding(bottom = 10.dp), label = { Text(label) }, placeholder = { if (hint.isNotEmpty()) Text(hint, color = MaterialTheme.colorScheme.outline) },
+    value, onChange, Modifier.fillMaxWidth().padding(bottom = 10.dp), label = { Text(label) }, placeholder = { if (hint.isNotEmpty()) Text(hint, color = rx.tertiary) },
     singleLine = lines == 1, minLines = lines, shape = MaterialTheme.shapes.medium, isError = error != null, supportingText = error?.let { { Text(it) } },
     visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = if (secret) KeyboardType.Password else keyboard),
@@ -78,23 +71,23 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
         c.home()
     }
 
-    Page(if (old == null) "New host" else host.name, { c.back() }, actions = { RoundButton(Icons.Rounded.Check, "Save", ::save, container = MaterialTheme.colorScheme.primary, tint = MaterialTheme.colorScheme.onPrimary) }) {
+    Page(if (old == null) "New host" else host.name, { c.back() }, actions = { RoundButton(Glyphs.Check, "Save", ::save, size = 44.dp, container = rx.accent, tint = rx.onAccent) }) {
         Column(Modifier.imePadding()) {
             Field("Name", host.name, { host = host.copy(name = it) }, "Studio")
             Field("Addresses, one per line", addresses, { addresses = it; error = null }, "https://studio-rex.tailnet.ts.net", lines = 2, keyboard = KeyboardType.Uri, error = error)
             Text(
                 "Rexile tries them in order. Use a web address, a bare host name, or ssh://you@host to go through SSH.",
-                Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary,
             )
             if (list.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) Group(footer = "Skip this if the Tailscale app already connects this phone.") {
                 SettingRow("This address is on a tailnet", "Set up Rexile's built-in Tailscale", onClick = { save(); if (error == null) c.push(Screen.Settings("tailscale")) })
             }
             Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HostIcon.entries.forEach { i -> FilterChip(host.icon == i, { host = host.copy(icon = i) }, { Icon(i.vector(), i.name) }) }
+                HostIcon.entries.forEach { i -> RoundButton(i.vector(), i.name, { host = host.copy(icon = i) }, size = 46.dp, container = if (host.icon == i) rx.content else rx.control, tint = if (host.icon == i) rx.page else rx.content) }
             }
             if (ssh) {
                 fun edit(f: (SshOptions) -> SshOptions) { host = host.copy(ssh = f(host.ssh)) }
-                Text("SSH", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("SSH", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
                 Group {
                     ToggleRow("Sign in with this device's key", host.ssh.useKey, if (DeviceKey.exists() || store.secret("ssh-key") != null) "Ready" else "No key yet") { v -> edit { it.copy(useKey = v) } }
                     RowDivider()
@@ -103,7 +96,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
                 Field("Password", password, { password = it }, "Optional", secret = true)
                 Field("Jump hosts, one per line", host.ssh.jumps.joinToString("\n"), { v -> edit { it.copy(jumps = v.lines()) } }, "you@bastion.example.com:22", lines = 2)
                 Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ProxyKind.entries.forEach { k -> FilterChip(host.ssh.proxy == k, { edit { it.copy(proxy = k) } }, { Text(when (k) { ProxyKind.None -> "No proxy"; ProxyKind.Socks5 -> "SOCKS5"; ProxyKind.Http -> "HTTP" }) }) }
+                    ProxyKind.entries.forEach { k -> Chip(when (k) { ProxyKind.None -> "No proxy"; ProxyKind.Socks5 -> "SOCKS5"; ProxyKind.Http -> "HTTP" }, host.ssh.proxy == k, { edit { it.copy(proxy = k) } }) }
                 }
                 if (host.ssh.proxy != ProxyKind.None) {
                     Field("Proxy address", host.ssh.proxyAddress, { v -> edit { it.copy(proxyAddress = v) } }, "proxy.example.com:1080")
@@ -111,7 +104,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
                     Field("Proxy password", proxyPassword, { proxyPassword = it }, "Optional", secret = true)
                 }
             }
-            Text("New terminals", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("New terminals", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
             Field("Shell", host.shell, { host = host.copy(shell = it) }, "The server's default")
             Field("Run first", host.startupCommand, { host = host.copy(startupCommand = it) }, "claude")
             Group("Port forwarding", "Opens a port on this phone that leads to one on the server. Links to localhost do this on their own.") {
@@ -127,7 +120,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
     }
     if (deleting) AlertDialog(
         { deleting = false }, title = { Text("Remove ${host.name}?") }, text = { Text("Its sessions keep running on the server. Only this phone forgets it.") },
-        confirmButton = { TextButton({ deleting = false; store.removeHost(host.id); c.home() }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
+        confirmButton = { TextButton({ deleting = false; store.removeHost(host.id); c.home() }) { Text("Remove", color = rx.danger) } },
         dismissButton = { TextButton({ deleting = false }) { Text("Keep") } },
     )
 }
@@ -142,7 +135,7 @@ private fun ForwardRow(f: PortForward, onChange: (PortForward) -> Unit, onRemove
             remote, { v -> remote = v.trim(); onChange(f.copy(remoteHost = remote.substringBeforeLast(':', "127.0.0.1").ifEmpty { "127.0.0.1" }, remotePort = remote.substringAfterLast(':').toIntOrNull() ?: 0)) },
             Modifier.weight(1.3f).padding(start = 8.dp), label = { Text("Server") }, singleLine = true,
         )
-        Switch(f.enabled, { onChange(f.copy(enabled = it)) }, Modifier.padding(start = 8.dp))
-        IconButton(onRemove) { Icon(Icons.Rounded.Delete, "Remove port") }
+        Toggle(f.enabled, { onChange(f.copy(enabled = it)) }, Modifier.padding(start = 8.dp))
+        IconTap(Glyphs.Trash, "Remove port", onRemove)
     }
 }

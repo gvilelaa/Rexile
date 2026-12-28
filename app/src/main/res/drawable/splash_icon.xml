@@ -1,0 +1,2 @@
+<!-- Inside the circle that the system keeps clear. Opening.kt draws the mascot at the same size. -->
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:drawable="@drawable/mascot" android:inset="22%" />

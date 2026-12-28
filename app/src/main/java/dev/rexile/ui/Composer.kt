@@ -1,39 +1,35 @@
 package dev.rexile.ui
 
+import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AttachFile
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Image
-import androidx.compose.material.icons.automirrored.rounded.Send
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,17 +37,25 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.rexile.core.HostHub
 import dev.rexile.core.KeyInput
 import dev.rexile.core.UploadItem
@@ -60,62 +64,101 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.io.IOException
 
 private data class Attachment(val uri: Uri, val name: String)
 
-/** Drafts outlive the sheet, so that closing it by accident loses nothing. */
+/** Drafts outlive the composer, so that closing it by accident loses nothing. */
 private val drafts = HashMap<String, String>()
 
-@OptIn(ExperimentalMaterial3Api::class)
+private fun displayName(context: Context, uri: Uri): String =
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        ?: uri.lastPathSegment ?: "file"
+
+/**
+ * A card over the foot of the terminal for long prompts and files. It stays open after sending, folded to one
+ * line while the typing goes to the terminal.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, initial: String, onClose: () -> Unit) {
+fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, initial: String, onSent: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var text by rememberSaveable { mutableStateOf(initial.ifEmpty { drafts[blockId].orEmpty() }) }
+    // Each pane has its own draft.
+    var text by remember(blockId) { mutableStateOf(drafts[blockId].orEmpty()) }
     val files = remember { mutableStateListOf<Attachment>() }
     var progress by remember { mutableStateOf<Float?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var attaching by rememberSaveable { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
+    // Open and about to take the keyboard, before the focus has arrived.
+    var opening by remember { mutableStateOf(true) }
     val focus = remember { FocusRequester() }
+    val closing by rememberUpdatedState(onClose)
 
-    fun add(list: List<Uri>) = list.forEach { u ->
-        val name = context.contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
-        if (files.none { it.uri == u }) files += Attachment(u, name ?: u.lastPathSegment ?: "file")
+    fun edit(new: String) {
+        text = new
+        drafts[blockId] = new
     }
-    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(20)) { add(it) }
-    val docs = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { add(it) }
+    fun add(list: List<Uri>) = list.forEach { u -> if (files.none { it.uri == u }) files += Attachment(u, displayName(context, u)) }
+
+    LaunchedEffect(initial) { if (initial.isNotEmpty()) edit(initial) }
+    LaunchedEffect(c.shares) {
+        if (c.shares.isNotEmpty()) {
+            add(c.shares)
+            c.shares = emptyList()
+        }
+    }
     LaunchedEffect(Unit) {
-        add(c.shares)
-        c.shares = emptyList()
-        delay(150)
+        delay(120)
         runCatching { focus.requestFocus() }
+        delay(400)
+        opening = false
     }
+    BackHandler { closing() }
 
     fun send(enter: Boolean) {
+        val draft = text
+        val sending = files.toList()
+        val pane = blockId
+        if (progress != null || draft.isBlank() && sending.isEmpty()) return
         error = null
-        progress = if (files.isEmpty()) null else 0f
+        progress = if (sending.isEmpty()) null else 0f
         scope.launch {
             try {
-                if (files.isNotEmpty()) {
-                    val items = withContext(Dispatchers.IO) {
-                        files.map { f ->
-                            // Providers may report no size, or a wrong one, and the server wants it exact.
-                            val bytes = context.contentResolver.openInputStream(f.uri)?.use { it.readBytes() } ?: throw IOException("Couldn't read ${f.name}.")
-                            UploadItem(f.name, bytes.size.toLong()) { bytes.inputStream() }
+                if (sending.isNotEmpty()) {
+                    // The server wants each size exact, and providers may report none or a wrong one. A copy on disk
+                    // gives the size without holding a whole video in memory.
+                    val copies = mutableListOf<File>()
+                    try {
+                        val items = withContext(Dispatchers.IO) {
+                            sending.map { f ->
+                                val copy = File.createTempFile("upload-", null, context.cacheDir).also { copies += it }
+                                val input = context.contentResolver.openInputStream(f.uri) ?: throw IOException("Couldn't read ${f.name}.")
+                                input.use { source -> copy.outputStream().use { source.copyTo(it) } }
+                                UploadItem(f.name, copy.length()) { copy.inputStream() }
+                            }
                         }
+                        hub.upload(sessionId, pane, items) { progress = it }
+                    } finally {
+                        copies.forEach { it.delete() }
                     }
-                    hub.upload(sessionId, blockId, items) { progress = it }
                 }
-                val term = c.graph.terminal(hub, sessionId, blockId)
-                if (text.isNotEmpty()) term.paste((if (files.isNotEmpty()) " " else "") + text)
+                val term = c.graph.terminal(hub, sessionId, pane)
+                if (draft.isNotEmpty()) term.paste((if (sending.isNotEmpty()) " " else "") + draft)
                 if (enter) {
                     // Agents fold a paste into one block first. An early Enter would land inside it.
-                    delay(if (text.length > 400 || files.isNotEmpty()) 350 else 120)
+                    delay(if (draft.length > 400 || sending.isNotEmpty()) 350 else 120)
                     term.key(KeyInput("enter"))
                 }
-                drafts.remove(blockId)
-                text = ""
-                onClose()
+                // Photos taken for this message are this app's own, and no longer needed.
+                sending.filter { it.uri.authority == "${context.packageName}.files" }.forEach { context.contentResolver.delete(it.uri, null, null) }
+                drafts.remove(pane)
+                if (pane == blockId) text = ""
+                files.removeAll(sending)
+                progress = null
+                onSent()
             } catch (e: Exception) {
                 error = e.message ?: "That couldn't be sent."
                 progress = null
@@ -123,34 +166,62 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
         }
     }
 
-    ModalBottomSheet(
-        onDismissRequest = { drafts[blockId] = text; onClose() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-    ) {
-        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp).padding(bottom = 14.dp)) {
-            TextField(
-                text, { text = it; drafts[blockId] = it }, Modifier.fillMaxWidth().heightIn(min = 130.dp, max = 340.dp).focusRequester(focus),
-                placeholder = { Text("Write a prompt or a command") }, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent, focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
-                ),
-            )
-            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                files.forEach { f -> InputChip(false, { files.remove(f) }, { Text(f.name, maxLines = 1) }, trailingIcon = { Icon(Icons.Rounded.Close, "Remove ${f.name}", Modifier.size(16.dp)) }) }
-            }
-            progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth().padding(vertical = 10.dp)) }
-            error?.let { Text(it, Modifier.padding(horizontal = 12.dp, vertical = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }) { Icon(Icons.Rounded.Image, "Attach photos") }
-                IconButton({ docs.launch(arrayOf("*/*")) }) { Icon(Icons.Rounded.AttachFile, "Attach files") }
-                Spacer(Modifier.weight(1f))
-                val ready = progress == null && (text.isNotBlank() || files.isNotEmpty())
-                TextButton({ send(false) }, enabled = ready) { Text("Insert") }
-                Button({ send(true) }, enabled = ready) {
-                    Text("Send")
-                    Icon(Icons.AutoMirrored.Rounded.Send, null, Modifier.padding(start = 8.dp).size(16.dp))
+    // Folded and open are one layout with other margins, so that the field keeps its focus between them.
+    val open = focused || opening || files.isNotEmpty() || progress != null || error != null
+    val side by animateDpAsState(if (open) 14.dp else 46.dp, label = "side")
+    val under by animateDpAsState(if (open) 46.dp else 0.dp, label = "under")
+    val pull = remember { floatArrayOf(0f) }
+    Floating(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(top = 6.dp), RoundedCornerShape(if (open) 26.dp else 24.dp), elevation = 10.dp) {
+        Column(Modifier.animateContentSize().padding(4.dp)) {
+            if (open) Box(
+                Modifier.fillMaxWidth().height(18.dp).semantics { contentDescription = "Drag down to close the composer" }
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures({ pull[0] = 0f }, { if (pull[0] > 24.dp.toPx()) closing() }) { change, d ->
+                            change.consume()
+                            pull[0] += d
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) { Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(rx.stroke)) }
+            if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                files.forEach { f ->
+                    Row(Modifier.clip(CircleShape).background(rx.control).padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Glyphs.Clip, null, Modifier.size(14.dp), tint = rx.secondary)
+                        Text(f.name, Modifier.padding(start = 7.dp).widthIn(max = 170.dp), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        IconTap(Glyphs.Close, "Remove ${f.name}", { files.remove(f) }, size = 14.dp, reach = 34.dp)
+                    }
                 }
+            }
+            progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) }
+            error?.let { Text(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = rx.danger, style = MaterialTheme.typography.bodySmall) }
+            Box(Modifier.fillMaxWidth()) {
+                BasicTextField(
+                    text, ::edit,
+                    Modifier.fillMaxWidth().padding(start = side, end = side, bottom = under).heightIn(min = 40.dp, max = 160.dp).focusRequester(focus)
+                        .onFocusChanged {
+                            focused = it.isFocused
+                            if (it.isFocused) opening = false
+                        },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content), cursorBrush = SolidColor(rx.accent),
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+                    maxLines = if (open) Int.MAX_VALUE else 1,
+                    decorationBox = { inner ->
+                        Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.TopStart) {
+                            if (text.isEmpty()) Text("Type a message", color = rx.tertiary)
+                            inner()
+                        }
+                    },
+                )
+                RoundButton(Glyphs.Plus, "Add to message", { attaching = true }, Modifier.align(Alignment.BottomStart), size = 40.dp, container = rx.control)
+                val ready = progress == null && (text.isNotBlank() || files.isNotEmpty())
+                Box(
+                    Modifier.align(Alignment.BottomEnd).size(40.dp).clip(CircleShape).background(if (ready) rx.accent else rx.control)
+                        .combinedClickable(enabled = ready, role = Role.Button, onLongClickLabel = "Insert without Return", onLongClick = { send(false) }) { send(true) }
+                        .semantics { contentDescription = "Send" },
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Glyphs.ArrowUp, null, Modifier.size(20.dp), tint = if (ready) rx.onAccent else rx.tertiary) }
             }
         }
     }
+    if (attaching) AttachSheet({ attaching = false }, ::add)
 }

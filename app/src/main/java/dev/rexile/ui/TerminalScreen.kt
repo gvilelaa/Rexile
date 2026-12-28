@@ -1,16 +1,31 @@
 package dev.rexile.ui
 
+import dev.rexile.core.bool
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.foundation.Canvas
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,48 +34,55 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.MoreHoriz
-import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -70,12 +92,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.rexile.core.ActivityState
 import dev.rexile.core.HostHub
 import dev.rexile.core.HostState
+import dev.rexile.core.KeyInput
 import dev.rexile.core.LabelKind
 import dev.rexile.core.LinkState
 import dev.rexile.core.Pane
@@ -83,10 +108,25 @@ import dev.rexile.core.Programs
 import dev.rexile.core.SessionView
 import dev.rexile.core.StreamState
 import dev.rexile.core.Tab
+import dev.rexile.core.activityLabel
 import dev.rexile.term.Fonts
 import dev.rexile.term.TermTheme
 import dev.rexile.term.TerminalView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlin.math.abs
+
+/** Colors for what sits on the terminal's own background, which a program may have changed. */
+class Ink(val back: Color) {
+    val dark = TermTheme.luminance(back.toArgbInt()) < 0.5
+    val text = if (dark) Color(0xFFF0F3F6) else Color(0xFF1B1F24)
+    val soft = text.copy(alpha = 0.6f)
+    val faint = text.copy(alpha = 0.4f)
+    val chip = text.copy(alpha = if (dark) 0.1f else 0.065f)
+    val pressed = text.copy(alpha = if (dark) 0.22f else 0.15f)
+}
+
+private fun Color.toArgbInt() = (0xFF shl 24) or ((red * 255).toInt() shl 16) or ((green * 255).toInt() shl 8) or (blue * 255).toInt()
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -102,12 +142,16 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     val found = st.findBlock(at.blockId)
     var active by remember { mutableStateOf<TerminalView?>(null) }
     var composer by remember { mutableStateOf<String?>(null) }
+    val covered = remember { Covered() }
+    var finding by remember { mutableStateOf(false) }
     var background by remember { mutableIntStateOf(theme.background) }
-    val keyboardUp = WindowInsets.isImeVisible
-    val bg = Color(background)
-    val dark = TermTheme.luminance(background) < 0.5
+    var atEnd by remember { mutableStateOf(true) }
+    var zoom by remember { mutableStateOf<Float?>(null) }
+    // Where the keyboard is going, not where it is, so that what changes with it moves along.
+    val keyboardUp = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
+    val ink = remember(background) { Ink(Color(background)) }
 
-    StatusBarStyle(dark, active = !embedded)
+    StatusBarStyle(c, ink.dark, active = !embedded)
     LaunchedEffect(theme) { background = theme.background }
     // Something closed this pane elsewhere, such as "exit" typed in the shell.
     LaunchedEffect(found == null, st.link) {
@@ -121,13 +165,18 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             }
         }
     }
-    LaunchedEffect(at.blockId) { hub.markRead(at.blockId) }
+    LaunchedEffect(at.blockId) {
+        hub.markRead(at.blockId)
+        finding = false
+        atEnd = true
+    }
     val up by rememberUpdatedState(keyboardUp)
-    val view by rememberUpdatedState(active)
+    val window = LocalView.current
     DisposableEffect(Unit) {
         onDispose {
             c.keyboardWasUp = up
-            view?.hideKeyboard()
+            // Through the window, because the terminal's own view may be gone from it already.
+            window.context.getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(window.windowToken, 0)
         }
     }
     LaunchedEffect(active != null) {
@@ -135,121 +184,330 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         c.keyboardWasUp = false
     }
     DisposableEffect(active) {
+        val v = active
         c.terminal = object : TerminalActions {
-            override fun showKeyboard() { active?.showKeyboard() }
-            override fun paste() { active?.pasteClipboard() }
-            override fun selectAll() { active?.selectAll() }
+            override fun showKeyboard() { v?.showKeyboard() }
+            override fun hideKeyboard() { v?.hideKeyboard() }
+            override fun paste() { v?.pasteClipboard() }
+            override val hasSelection get() = v?.hasSelection == true
+            override fun copy() { v?.copySelection() }
+            override fun selectAll() { v?.selectAll() }
             override fun openComposer(text: String) { composer = text }
-            override fun send(text: String) { active?.session()?.type(text) }
+            override fun send(text: String) { v?.session()?.type(text) }
+            override fun key(k: KeyInput) { v?.session()?.key(k) }
+            override fun find() { finding = true }
+            override fun findStep(older: Boolean) { if (finding) v?.findStep(older) else finding = true }
+            override fun scroll(to: ScrollTo) {
+                when (to) {
+                    ScrollTo.Start -> v?.jumpToStart()
+                    ScrollTo.End -> v?.jumpToEnd()
+                    is ScrollTo.Lines -> v?.scrollLines(to.count)
+                    is ScrollTo.Pages -> v?.scrollPages(to.count)
+                    is ScrollTo.Prompts -> v?.scrollPrompts(to.count)
+                }
+            }
         }
         onDispose { c.terminal = null }
     }
     LaunchedEffect(c.shares, c.sharedText) { if (c.shares.isNotEmpty() || c.sharedText != null) composer = c.sharedText.orEmpty().also { c.sharedText = null } }
+    LaunchedEffect(zoom) { if (zoom != null) { delay(700); zoom = null } }
 
     val session = found?.first
     val tab = found?.second
-    Column(Modifier.fillMaxSize().background(bg).statusBarsPadding().imePadding()) {
-        Header(c, hub, st, at, session, tab, found?.third, dark, embedded)
+    val hooks = remember(c) {
+        PaneHooks(
+            onView = { b, v -> if ((c.current as? Screen.Terminal)?.blockId == b) active = v },
+            onBackground = { b, color -> if ((c.current as? Screen.Terminal)?.blockId == b) background = color },
+            onAtEnd = { b, end -> if ((c.current as? Screen.Terminal)?.blockId == b) atEnd = end },
+            onZoom = { size, done ->
+                zoom = size
+                if (done) c.graph.store.updateSettings { it.copy(fontSize = size) }
+            },
+        )
+    }
+    // One padding for the keyboard and the gesture bar, so that nothing jumps where one takes over from the other.
+    val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
+    covered.open = composer != null
+    covered.dock = if (keyboardUp) 0 else with(LocalDensity.current) { 46.dp.roundToPx() }
+    Column(Modifier.fillMaxSize().background(ink.back).statusBarsPadding().windowInsetsPadding(bottom)) {
+        Header(c, hub, st, at, session, tab, found?.third, ink, embedded)
+        AnimatedVisibility(finding, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+            FindBar(active, at.blockId, ink) {
+                finding = false
+                active?.find("")
+                active?.requestFocus()
+            }
+        }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            val wide = maxWidth >= 640.dp && (tab?.panes?.size ?: 1) > 1 && tab?.zoomedBlock == null
-            if (wide && session != null && tab != null) {
-                PaneLayout(c, hub, session, tab, at.blockId, settings.barKeys.hashCode(), { active = it }) { background = it }
-            } else {
-                AnimatedContent(
-                    at.blockId, transitionSpec = {
-                        val d = c.direction
-                        (slideInHorizontally(tween(220)) { it * d } + fadeIn(tween(160))) togetherWith (slideOutHorizontally(tween(220)) { -it * d } + fadeOut(tween(160)))
-                    }, label = "pane",
-                ) { block ->
-                    PaneView(c, hub, at.sessionId, block, focused = block == at.blockId, onView = { if (block == at.blockId) active = it }, onBackground = { if (block == at.blockId) background = it }, onSwipe = c::step)
+            val wide = maxWidth >= 600.dp && (tab?.panes?.size ?: 1) > 1 && tab?.zoomedBlock == null
+            CompositionLocalProvider(LocalCovered provides covered.takeUnless { wide }) {
+            AnimatedContent(
+                Triple(at.hostId, at.sessionId, wide),
+                transitionSpec = {
+                    val d = if (initialState.second == targetState.second) 0 else c.direction
+                    (slideInHorizontally(tween(260)) { it / 3 * d } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(260)) { -it / 3 * d } + fadeOut(tween(140)))
+                }, label = "session",
+            ) { (_, sid, split) ->
+                val s = st.views[sid]
+                val here = s?.id == at.sessionId
+                if (split && here && tab != null) PaneLayout(c, hub, s, tab, at.blockId, hooks)
+                else PanePager(c, hub, sid, s, if (here) at.blockId else null, at.blockId, hooks)
+            }
+            }
+            if (!wide) PaneMap(tab, at.blockId, ink, Modifier.align(Alignment.TopEnd).padding(10.dp))
+            ScrollDown(!atEnd && !finding, ink, Modifier.align(Alignment.BottomEnd).padding(14.dp)) { active?.jumpToEnd() }
+            Hud(zoom?.let { "%.1f pt".format(it) }, Modifier.align(Alignment.Center))
+            c.keyHint?.let { (mode, keys) -> KeyHint(mode, keys, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)) { c.leaveMode() } }
+        }
+        // The composer takes the row's place at once, so that the space it covers adds up in every frame.
+        if (composer == null) AnimatedVisibility(!keyboardUp && session != null, enter = expandVertically(tween(180)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut(tween(90))) {
+            if (session != null) Dock(c, hub, st, session, at.blockId, ink)
+        }
+        composer?.let { text ->
+            // Measured before the terminal above it, which reads this in the same pass.
+            Box(Modifier.layout { m, limits -> val p = m.measure(limits); covered.composer = p.height; layout(p.width, p.height) { p.place(0, 0) } }) {
+                Composer(c, hub, at.sessionId, at.blockId, text, onSent = { active?.showKeyboard() }) {
+                    composer = null
+                    if (keyboardUp) active?.showKeyboard()
                 }
             }
-            if (!keyboardUp && session != null && tab != null) {
-                PaneSwitcher(c, hub, st, session, at.blockId, Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp))
+        }
+        val info = st.blocks[at.blockId]
+        KeyBar(
+            active, settings, keyboardUp, ink, Suggestions.of(Programs.find(info), info?.status), info?.status, composing = composer != null,
+            onComposer = { if (composer == null) composer = "" else { composer = null; active?.showKeyboard() } }, onPalette = { c.palette = PalettePage.Commands },
+        )
+    }
+    if (c.arranging) c.place()?.let { ArrangeSheet(c, it) { c.arranging = false } }
+}
+
+/**
+ * Light or dark icons in the system bars, to suit what's under them. A screen that's leaving is disposed after
+ * the next one appears, so each one says its piece again once the transition is over.
+ */
+@Composable
+fun StatusBarStyle(c: Controller, dark: Boolean, active: Boolean = true) {
+    val view = LocalView.current
+    val light = !rx.isDark
+    val bars = remember(view) { (view.context as? android.app.Activity)?.window?.let { WindowCompat.getInsetsController(it, view) } }
+    LaunchedEffect(dark, active) {
+        if (!active) return@LaunchedEffect
+        bars?.isAppearanceLightStatusBars = !dark
+        delay(500)
+        bars?.isAppearanceLightStatusBars = !dark
+    }
+    DisposableEffect(active, light) {
+        onDispose {
+            // Terminals and the overview set their own.
+            if (active && c.current !is Screen.Terminal && c.current !is Screen.Overview) bars?.isAppearanceLightStatusBars = light
+        }
+    }
+}
+
+/**
+ * Height that the composer has taken from the terminals behind it, less what the row of tabs it replaces gave
+ * back. Plain fields, written and read within one layout pass.
+ */
+private class Covered {
+    var open = false
+    var composer = 0
+    var dock = 0
+    val height get() = if (open) (composer - dock).coerceAtLeast(0) else 0
+}
+
+private val LocalCovered = compositionLocalOf<Covered?> { null }
+
+/** Which pane of a split this is, shown for a moment after moving to another. */
+@Composable
+private fun PaneMap(tab: Tab?, current: String, ink: Ink, modifier: Modifier) {
+    var last by remember { mutableStateOf(current) }
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(current) {
+        if (current == last) return@LaunchedEffect
+        last = current
+        show = true
+        delay(1_400)
+        show = false
+    }
+    val panes = tab?.panes?.filter { it.isTerminal }.orEmpty()
+    AnimatedVisibility(show && panes.size > 1, modifier, enter = fadeIn(tween(100)), exit = fadeOut(tween(260))) {
+        val on = rx.accent
+        val off = ink.text.copy(alpha = 0.25f)
+        Canvas(Modifier.size(width = 46.dp, height = 30.dp).semantics { contentDescription = "Pane position in the split" }) {
+            val left = panes.minOf { it.rect.x }
+            val top = panes.minOf { it.rect.y }
+            val wide = (panes.maxOf { it.rect.x + it.rect.w } - left).coerceAtLeast(0.001f)
+            val tall = (panes.maxOf { it.rect.y + it.rect.h } - top).coerceAtLeast(0.001f)
+            val gap = 2.dp.toPx()
+            panes.forEach { p ->
+                drawRoundRect(
+                    if (p.blockId == current) on else off,
+                    topLeft = Offset((p.rect.x - left) / wide * size.width + gap / 2, (p.rect.y - top) / tall * size.height + gap / 2),
+                    size = Size((p.rect.w / wide * size.width - gap).coerceAtLeast(gap), (p.rect.h / tall * size.height - gap).coerceAtLeast(gap)),
+                    cornerRadius = CornerRadius(3.dp.toPx()),
+                )
             }
         }
-        Box(Modifier.background(MaterialTheme.colorScheme.surfaceContainer).then(if (keyboardUp) Modifier else Modifier.navigationBarsPadding())) {
-            KeyBar(active, settings, keyboardUp, { composer = "" }, { c.palette = true })
-        }
-    }
-    composer?.let { text ->
-        Composer(c, hub, at.sessionId, at.blockId, text) {
-            composer = null
-            if (settings.keepKeyboardOpen && !settings.manualKeyboard) active?.showKeyboard()
-        }
     }
 }
 
-@Composable
-private fun StatusBarStyle(dark: Boolean, active: Boolean) {
-    val view = LocalView.current
-    val system = MaterialTheme.colorScheme.background
-    DisposableEffect(dark, active) {
-        val window = (view.context as? android.app.Activity)?.window
-        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
-        if (active) bars?.isAppearanceLightStatusBars = !dark
-        onDispose { bars?.isAppearanceLightStatusBars = (system.red + system.green + system.blue) / 3 > 0.5f }
-    }
-}
+// ---- Header ----
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Terminal, s: SessionView?, tab: Tab?, pane: Pane?, dark: Boolean, embedded: Boolean) {
+private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Terminal, s: SessionView?, tab: Tab?, pane: Pane?, ink: Ink, embedded: Boolean) {
     val info = st.blocks[at.blockId]
     val program = Programs.find(info)
-    val ink = if (dark) Color(0xFFF1F4F5) else Color(0xFF1C2320)
-    val chip = ink.copy(alpha = if (dark) 0.13f else 0.08f)
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!embedded) RoundButton(Icons.AutoMirrored.Rounded.ArrowBack, "Back to sessions", { c.back() }, size = 42.dp, container = chip, tint = ink)
-        Row(
-            Modifier.weight(1f).padding(horizontal = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClickLabel = "Show tab overview") { s?.let { c.push(Screen.Overview(hub.host.id, it.id)) } }.padding(horizontal = 6.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ProgramTile(program, 28.dp, tab?.panes?.filter { it.blockId != at.blockId }?.map { Programs.find(st.blocks[it.blockId]) }.orEmpty())
-            Column(Modifier.padding(start = 12.dp)) {
-                Text(
-                    buildAnnotatedString {
-                        append(program.name.ifEmpty { pane?.label ?: "Terminal" })
-                        info?.cwd?.let { withStyle(SpanStyle(color = ink.copy(alpha = 0.55f), fontWeight = FontWeight.Normal)) { append("  $it") } }
-                    },
-                    color = ink, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Text(listOfNotNull(s?.label, hub.host.name).joinToString(" · "), color = ink.copy(alpha = 0.55f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    var tabMenu by remember { mutableStateOf(false) }
+    val hosts by c.graph.hubs.collectAsStateWithLifecycle()
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (!embedded) RoundButton(Glyphs.ChevronLeft, "Back to sessions", { c.back() }, size = 42.dp, container = ink.chip, tint = ink.text)
+        else IconTap(Glyphs.Panels, "Toggle sidebar", { c.run("client.sidebar.toggle") }, tint = ink.soft)
+        Box(Modifier.weight(1f)) {
+            var pull by remember { mutableFloatStateOf(0f) }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp))
+                    .combinedClickable(onClickLabel = "Show tab overview", onLongClickLabel = "Tab options", onLongClick = { tabMenu = true }) { s?.let { c.push(Screen.Overview(hub.host.id, it.id)) } }
+                    // Sideways across the title goes to the next session, as sideways across the terminal goes to the next pane.
+                    .pointerInput(at.sessionId) {
+                        detectHorizontalDragGestures({ pull = 0f }, { if (abs(pull) > 48.dp.toPx()) c.stepSession(if (pull < 0) 1 else -1); pull = 0f }, { pull = 0f }) { change, d ->
+                            change.consume()
+                            pull += d
+                        }
+                    }.graphicsLayer { translationX = pull * 0.3f }.padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ProgramTile(program, 30.dp, tab?.panes?.filter { it.blockId != at.blockId }?.map { Programs.find(st.blocks[it.blockId]) }.orEmpty(), behind = ink.back)
+                Column(Modifier.padding(start = 12.dp)) {
+                    Text(
+                        buildAnnotatedString {
+                            append(program.name.ifEmpty { pane?.label ?: "Terminal" })
+                            info?.cwd?.let { withStyle(SpanStyle(color = ink.soft, fontWeight = FontWeight.Medium)) { append(" $it") } }
+                        },
+                        color = ink.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        val offline = st.link != LinkState.Online
+                        Text(
+                            if (offline) "Reconnecting to ${hub.host.name}…" else listOfNotNull(s?.label, hub.host.name.takeIf { hosts.size > 1 }).joinToString(" · "),
+                            Modifier.weight(1f, fill = false), color = if (offline) rx.warning else ink.soft, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                        Icon(Glyphs.ChevronDown, null, Modifier.padding(start = 2.dp, top = 1.dp).size(14.dp), tint = ink.soft)
+                    }
+                }
+            }
+            if (s != null && tab != null) Menu(tabMenu, { tabMenu = false }) {
+                item("Rename tab…", Glyphs.Pencil) { c.run("client.tab.rename") }
+                item("Rename session…", Glyphs.Pencil) { c.run("session.rename") }
+                item("Copy session link", Glyphs.Link) { c.run("session.copy_link") }
+                line()
+                item("Close other tabs", Glyphs.Close, enabled = s.tabs.size > 1) { c.run("client.tab.close_others") }
+                item("Close tab", Glyphs.Close, danger = true) { c.run("client.tab.close") }
             }
         }
         Box {
-            RoundButton(Icons.Rounded.MoreHoriz, "More actions", { menu = true }, size = 42.dp, container = chip, tint = ink)
-            DropdownMenu(menu, { menu = false }) {
-                @Composable
-                fun item(title: String, name: String, danger: Boolean = false) {
-                    val a = c.actions.first { it.name == name }
-                    DropdownMenuItem({ Text(title, color = if (danger) MaterialTheme.colorScheme.error else Color.Unspecified) }, { menu = false; a.run(null) }, enabled = a.enabled())
-                }
-                DropdownMenuItem({ Text("Command Palette…") }, { menu = false; c.palette = true })
-                HorizontalDivider()
-                item("New tab", "tab.new")
-                item("Split right", "pane.split_right")
-                item("Split down", "pane.split_down")
-                item("New floating pane", "pane.new_floating")
-                HorizontalDivider()
-                item("Open composer", "composer.open")
-                if (pane != null && s != null) DropdownMenuItem({ Text("Rename pane…") }, { menu = false; c.rename = RenameRequest(hub, LabelKind.Pane, s.id, pane.blockId, pane.label) })
-                item("Hand off…", "pane.handoff")
-                item("Copy session link", "session.copy_link")
-                info?.ports?.take(4)?.forEach { p -> DropdownMenuItem({ Text("Open localhost:$p") }, { menu = false; c.openLink(hub, "http://localhost:$p") }) }
-                HorizontalDivider()
-                item("Clear terminal", "terminal.clear")
-                item("Close pane", "pane.close", danger = true)
+            RoundButton(Glyphs.More, "More actions", { menu = true }, size = 42.dp, container = ink.chip, tint = ink.text)
+            Menu(menu, { menu = false }) {
+                item("Command palette…", Glyphs.Command) { c.palette = PalettePage.Commands }
+                item("Find…", Glyphs.Search) { c.run("client.find.open") }
+                line()
+                item("New tab", Glyphs.NewTab) { c.run("client.tab.new") }
+                item("Split right", Glyphs.SplitRight) { c.run("pane.split.right") }
+                item("Split down", Glyphs.SplitDown) { c.run("pane.split.down") }
+                item("Arrange panes…", Glyphs.Panels) { c.arranging = true }
+                line()
+                item("Compose…", Glyphs.Compose) { c.run("client.composer.open") }
+                item("Insert path…", Glyphs.Folder) { c.run("pane.insert_path") }
+                item("Hand off…", Glyphs.Handoff) { c.run("pane.handoff") }
+                info?.ports?.take(4)?.forEach { p -> item("Open localhost:$p", Glyphs.External) { c.openLink(hub, "http://localhost:$p") } }
+                line()
+                item("Clear terminal", Glyphs.Eraser) { c.run("com.superlogical.terminal.clear") }
+                item("Close pane", Glyphs.Close, danger = true) { c.run("pane.close") }
             }
         }
     }
 }
 
-/** One terminal, with whatever covers it while it isn't live. */
+// ---- Panes ----
+
+class PaneHooks(
+    val onView: (String, TerminalView) -> Unit,
+    val onBackground: (String, Int) -> Unit,
+    val onAtEnd: (String, Boolean) -> Unit,
+    val onZoom: (Float, Boolean) -> Unit,
+)
+
+/** Phones show one pane at a time. The rest of the session lies to either side, a swipe away. */
+@Composable
+private fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: SessionView?, current: String?, fallback: String, hooks: PaneHooks) {
+    val panes = remember(s) { s?.let(c::panesOf).orEmpty() }
+    val index = panes.indexOfFirst { it.blockId == current }
+    if (index < 0) {
+        // A pane that was only just made, or one from a notification, before the layout has loaded.
+        if (current != null) PaneView(c, hub, sessionId, fallback, focused = true, hooks = hooks)
+        return
+    }
+    val pager = rememberPagerState(index) { panes.size }
+    val ids = panes.map { it.blockId }
+    val now by rememberUpdatedState(ids to current)
+    LaunchedEffect(ids, current) {
+        if (pager.currentPage == index && !pager.isScrollInProgress || pager.targetPage == index && pager.isScrollInProgress) return@LaunchedEffect
+        if (abs(pager.currentPage - index) == 1) pager.animateScrollToPage(index, animationSpec = spring(1f, Spring.StiffnessMediumLow)) else pager.scrollToPage(index)
+    }
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+            val (all, shown) = now
+            val id = all.getOrNull(page) ?: return@collect
+            if (id == shown || shown == null) return@collect
+            c.switchTo(id, towards = if (page > all.indexOf(shown)) 1 else -1)
+            c.attempt { hub.focusBlock(sessionId, id) }
+        }
+    }
+    // Pulling the first pane to the right uncovers the sessions, so it goes back to them.
+    var pull by remember { mutableFloatStateOf(0f) }
+    val far = with(LocalDensity.current) { 84.dp.toPx() }
+    val haptics = LocalView.current
+    val back = remember(pager) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (pull <= 0f || available.x >= 0) return Offset.Zero
+                val take = maxOf(available.x, -pull)
+                pull += take
+                return Offset(take, 0f)
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.x <= 0 || pager.currentPage != 0 || c.stack.size < 2) return Offset.Zero
+                val was = pull
+                pull += available.x
+                if (was < far && pull >= far) haptics.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                return Offset(available.x, 0f)
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val gone = pull
+                pull = 0f
+                if (gone > far || gone > far / 3 && available.x > 1_800) c.back()
+                return if (gone > 0) available else Velocity.Zero
+            }
+        }
+    }
+    val lean by animateDpAsState(with(LocalDensity.current) { (pull * 0.45f).toDp() }, if (pull > 0) spring(1f, Spring.StiffnessHigh) else spring(0.8f, Spring.StiffnessMediumLow), label = "pull")
+    HorizontalPager(
+        pager, Modifier.fillMaxSize().nestedScroll(back).graphicsLayer { translationX = lean.toPx() }, beyondViewportPageCount = 1, pageSpacing = 12.dp, key = { ids.getOrNull(it) ?: it },
+        flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.32f),
+    ) { page ->
+        val p = panes.getOrNull(page) ?: return@HorizontalPager
+        PaneView(c, hub, sessionId, p.blockId, focused = p.blockId == current, holding = pager.targetPage == page, hooks = hooks)
+    }
+}
+
+/** One terminal, with whatever covers it while it isn't live. With [holding], this screen decides its size. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PaneView(
-    c: Controller, hub: HostHub, sessionId: String, blockId: String, focused: Boolean, onView: (TerminalView) -> Unit, onBackground: (Int) -> Unit,
-    onSwipe: (Int) -> Unit, onFocus: () -> Unit = {}, modifier: Modifier = Modifier,
+    c: Controller, hub: HostHub, sessionId: String, blockId: String, focused: Boolean, modifier: Modifier = Modifier, holding: Boolean = true, hooks: PaneHooks, onFocus: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val settings by c.graph.settings.collectAsStateWithLifecycle()
@@ -263,71 +521,105 @@ fun PaneView(
     val fonts = remember(settings.font) { Fonts.load(context, c.graph.store.fontDir, settings.font) }
     var fit by remember(blockId) { mutableStateOf(settings.resizeOnOpen) }
     val owner = st.findBlock(blockId)?.third?.owner
-    val elsewhere = !fit && owner != null && owner != hub.clientId
+    val elsewhere = owner != null && owner != hub.clientId && !(fit && holding)
     val view = remember(blockId) { TerminalView(context) }
+    val covered = LocalCovered.current
+    // Only the server knows that echo is off, so it's asked for as long as the keyboard could be learning.
+    val typing = focused && settings.autocorrect && WindowInsets.isImeVisible
+    LaunchedEffect(session, typing, stream) {
+        while (typing && stream == StreamState.Live) {
+            // Echo off with whole lines read is a password prompt. Full-screen programs turn both off.
+            runCatching { hub.terminal(sessionId, blockId, "input_mode") }.onSuccess { view.hidden = !(it.bool("echo") ?: true) && it.bool("canonical") == true }
+            delay(600)
+        }
+        view.hidden = false
+    }
+    val calls by rememberUpdatedState(hooks)
+    val focus by rememberUpdatedState(onFocus)
 
-    DisposableEffect(blockId) {
-        hub.visibleBlocks.value += blockId
+    DisposableEffect(session) {
+        session.holders++
+        onDispose { session.holders-- }
+    }
+    DisposableEffect(blockId, holding) {
+        if (holding) hub.visibleBlocks.value += blockId
         onDispose { hub.visibleBlocks.value -= blockId }
     }
-    // Hold the size only while it's on screen, so the desktop gets its layout back on leaving.
-    DisposableEffect(blockId, fit, foreground) {
-        session.setOwning(fit && foreground)
-        onDispose { session.setOwning(false) }
+    // Hold the size while it's on screen. The desktop gets its layout back a little after leaving, so that a
+    // look at the next pane doesn't reflow this one twice, and at once when the app goes away.
+    DisposableEffect(blockId, fit, foreground, holding) {
+        val mine = fit && foreground && holding
+        if (mine) session.setOwning(true) else session.setOwning(false, if (foreground) 12_000 else 0)
+        onDispose { if (mine) session.setOwning(false, 5_000) }
     }
-    LaunchedEffect(focused, view) { if (focused) { onView(view); view.requestFocus() } }
+    LaunchedEffect(focused, view) { if (focused) { calls.onView(blockId, view); view.requestFocus() } }
     LaunchedEffect(session) { session.bell.collect { view.performHapticFeedback(android.view.HapticFeedbackConstants.REJECT) } }
     LaunchedEffect(native) { view.invalidate() }
 
+    val ime = WindowInsets.ime
+    val target = WindowInsets.imeAnimationTarget
+    val nav = WindowInsets.navigationBars
     Box(modifier.fillMaxSize()) {
         AndroidView(
-            factory = { view },
+            factory = {
+                view.host = object : TerminalView.Host {
+                    override fun onKey(k: KeyInput) = c.onKey(k)
+                    override val inSequence get() = c.keyHint != null
+                    override fun onPinchIn() = c.push(Screen.Overview(hub.host.id, sessionId))
+                    override fun onZoom(fontSize: Float, done: Boolean) = calls.onZoom(fontSize, done)
+                    override fun onOpenLink(uri: String) = c.openLink(hub, uri)
+                    override fun onDownload(path: String) { c.downloadFile(hub, sessionId, blockId, path) }
+                    override fun onAtEnd(atEnd: Boolean) = calls.onAtEnd(blockId, atEnd)
+                }
+                view.onBackground = { calls.onBackground(blockId, it) }
+                view.setOnFocusChangeListener { _, has -> if (has) focus() }
+                view
+            },
             update = { v ->
                 v.configure(settings, theme, fonts)
                 v.attach(session)
-                v.onBackground = onBackground
-                v.host = object : TerminalView.Host {
-                    override fun onSwipe(direction: Int) = onSwipe(direction)
-                    override fun onPinchIn() = c.push(Screen.Overview(hub.host.id, sessionId))
-                    override fun onOpenLink(uri: String) = c.openLink(hub, uri)
-                    override fun onDownload(path: String) { c.downloadFile(hub, sessionId, blockId, path) }
-                }
-                v.setOnFocusChangeListener { _, has -> if (has) onFocus() }
+                v.fitted = !elsewhere
             },
-            modifier = Modifier.fillMaxSize().semantics { contentDescription = "Terminal" },
+            modifier = Modifier.fillMaxSize().semantics { contentDescription = "Terminal" }.layout { m, limits ->
+                // Read in the same pass that applies the padding, so both always describe the same frame.
+                fun over(i: WindowInsets) = maxOf(i.getBottom(this), nav.getBottom(this))
+                view.covered = covered?.height ?: 0
+                view.planHeight(over(ime) - over(target))
+                val p = m.measure(limits)
+                layout(p.width, p.height) { p.place(0, 0) }
+            },
         )
-        if (elsewhere) {
-            Surface(onClick = { fit = true }, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 3.dp) {
-                Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.PhoneAndroid, null, Modifier.size(16.dp))
+        AnimatedVisibility(elsewhere && holding && stream == StreamState.Live, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), enter = fadeIn(tween(200, 500)), exit = fadeOut()) {
+            Floating {
+                Row(Modifier.combinedClickableOnce { fit = true }.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Glyphs.Phone, null, Modifier.size(15.dp), tint = rx.accent)
                     Text("Sized for another device. Fit to this one", Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
         val waiting = stream != StreamState.Live
-        AnimatedVisibility(waiting, Modifier.align(Alignment.Center), enter = fadeIn(tween(250, delayMillis = 350)), exit = fadeOut()) {
-            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f), shadowElevation = 6.dp) {
+        AnimatedVisibility(waiting, Modifier.align(Alignment.Center), enter = fadeIn(tween(250, delayMillis = 450)), exit = fadeOut()) {
+            Floating(shape = RoundedCornerShape(22.dp), elevation = 12.dp) {
                 Column(Modifier.widthIn(max = 300.dp).padding(horizontal = 22.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    when (stream) {
-                        StreamState.Ended -> Text("This terminal ended.", style = MaterialTheme.typography.titleSmall)
-                        else -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (stream != StreamState.Failed) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Text(
-                                    when {
-                                        stream == StreamState.Failed -> "Can't show this terminal"
-                                        st.link != LinkState.Online -> "Reconnecting to ${hub.host.name}…"
-                                        else -> "Opening…"
-                                    },
-                                    Modifier.padding(start = 10.dp), style = MaterialTheme.typography.titleSmall,
-                                )
-                            }
-                            val why = error ?: st.error.takeIf { st.link == LinkState.Failed }
-                            if (why != null) {
-                                Text(why, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-                                TextButton({ session.retry(); hub.nudge() }) { Text("Try again") }
-                            }
-                        }
+                    if (stream == StreamState.Ended) {
+                        Text("This terminal ended.", style = MaterialTheme.typography.titleSmall)
+                        return@Column
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (stream != StreamState.Failed) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(16.dp), strokeWidth = 2.dp)
+                        Text(
+                            when {
+                                stream == StreamState.Failed -> "Can't show this terminal"
+                                st.link != LinkState.Online -> "Reconnecting to ${hub.host.name}…"
+                                else -> "Opening…"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                    }
+                    val why = error ?: st.error.takeIf { st.link == LinkState.Failed }
+                    if (why != null) {
+                        Text(why, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary, textAlign = TextAlign.Center)
+                        BigButton("Try again", { session.retry(); hub.nudge() }, Modifier.padding(top = 14.dp), main = false, height = 40.dp)
                     }
                 }
             }
@@ -335,55 +627,102 @@ fun PaneView(
     }
 }
 
-/** Tablets and unfolded phones draw the tab as the desktop does: splits, with floating panes on top. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: String, version: Int, onView: (TerminalView) -> Unit, onBackground: (Int) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val w = maxWidth
-        val h = maxHeight
-        tab.panes.filter { it.isTerminal && !it.minimized }.sortedBy { it.floating }.forEach { p ->
-            key(p.blockId, version) {
-                val isFocused = p.blockId == focused
-                val edge = if (isFocused) MaterialTheme.colorScheme.primary.copy(alpha = 0.75f) else MaterialTheme.colorScheme.outlineVariant
-                val shape = RoundedCornerShape(if (p.floating) 14.dp else 8.dp)
-                Box(
-                    Modifier.offset(w * p.rect.x, h * p.rect.y).size(w * p.rect.w, h * p.rect.h).padding(2.dp).clip(shape)
-                        .background(Color(LocalTermTheme.current.background)).border(if (isFocused) 1.5.dp else 1.dp, edge, shape).padding(1.dp),
-                ) {
-                    PaneView(
-                        c, hub, s.id, p.blockId, isFocused, onView, { if (isFocused) onBackground(it) }, onSwipe = {},
-                        onFocus = { if (c.place()?.pane?.blockId != p.blockId) { c.switchTo(p.blockId); hub.post("session.focus_block") { put("session_id", kotlinx.serialization.json.JsonPrimitive(s.id)); put("block_id", kotlinx.serialization.json.JsonPrimitive(p.blockId)) } } },
-                    )
+private fun Modifier.combinedClickableOnce(onClick: () -> Unit) = combinedClickable(onClick = onClick)
+
+// ---- Under the terminal ----
+
+/** Every pane of the session, one tap away, with a line between tabs. Holding one shows what it can do. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, current: String, ink: Ink) {
+    val panes = remember(s) { c.panesOf(s) }
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val i = panes.indexOfFirst { it.blockId == current }
+    LaunchedEffect(i, panes.size) { if (i >= 0) scroll.animateScrollTo(with(density) { (i * 42 - 110).coerceAtLeast(0).dp.roundToPx() }) }
+    Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        if (panes.size > 1) Row(
+            Modifier.weight(1f, fill = false).clip(CircleShape).background(ink.chip).horizontalScroll(scroll).padding(3.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            panes.forEachIndexed { n, p ->
+                val info = st.blocks[p.blockId]
+                val prog = Programs.find(info)
+                val on = p.blockId == current
+                val tab = s.tabs.firstOrNull { t -> t.panes.any { it.blockId == p.blockId } }
+                if (n > 0 && tab?.panes?.none { it.blockId == panes[n - 1].blockId } == true) Box(Modifier.padding(horizontal = 3.dp).width(1.dp).height(16.dp).background(ink.chip))
+                var menu by remember(p.blockId) { mutableStateOf(false) }
+                fun go() {
+                    c.switchTo(p.blockId, towards = if (n >= i) 1 else -1)
+                    c.attempt { hub.focusBlock(s.id, p.blockId) }
+                }
+                Box {
+                    Box(
+                        Modifier.clip(CircleShape).background(if (on) ink.pressed else Color.Transparent)
+                            .combinedClickable(onClickLabel = "Show ${prog.name}", onLongClickLabel = "Pane options", onLongClick = { menu = true }, onClick = ::go).padding(horizontal = 9.dp, vertical = 6.dp),
+                    ) { ProgramTile(prog, 22.dp, dot = info?.unread == true || info?.status?.state == ActivityState.Blocked, behind = ink.back) }
+                    if (tab != null) Menu(menu, { menu = false }) { paneItems(c, Controller.Place(hub, s, tab, p), ::go) }
                 }
             }
         }
+        Box {
+            var add by remember { mutableStateOf(false) }
+            RoundButton(Glyphs.Plus, "New tab. Hold for more", { c.run("client.tab.new") }, size = 38.dp, container = ink.chip, tint = ink.text, onLongClick = { add = true })
+            Menu(add, { add = false }) {
+                item("New tab", Glyphs.NewTab) { c.run("client.tab.new") }
+                item("New tab in folder…", Glyphs.Folder) { c.run("pane.go_to_directory") }
+                item("New session…", Glyphs.Terminal) { c.newSessionOn = hub }
+                line()
+                item("Split right", Glyphs.SplitRight) { c.run("pane.split.right") }
+                item("Split down", Glyphs.SplitDown) { c.run("pane.split.down") }
+                item("Floating pane", Glyphs.Float) { c.run("pane.new_floating") }
+            }
+        }
+        if (panes.size > 1) RoundButton(Glyphs.Panels, "Arrange panes", { c.arranging = true }, size = 38.dp, container = ink.chip, tint = ink.text)
     }
 }
 
-/** The pill of programs at the bottom: every pane of the session, one tap away. */
+/** What can be done with one pane, for its menus. */
 @Composable
-private fun PaneSwitcher(c: Controller, hub: HostHub, st: HostState, s: SessionView, current: String, modifier: Modifier) {
-    val panes = s.tabs.flatMap { it.panes }.filter { it.isTerminal }
-    val dark = LocalTermTheme.current.isDark
-    val back = if (dark) Color(0xE6262D33) else Color(0xF2FFFFFF)
-    Row(modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (panes.size > 1) Surface(shape = CircleShape, color = back, shadowElevation = 4.dp) {
-            Row(Modifier.widthIn(max = 250.dp).horizontalScroll(rememberScrollState()).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                panes.forEachIndexed { i, p ->
-                    val info = st.blocks[p.blockId]
-                    val prog = Programs.find(info)
-                    val on = p.blockId == current
-                    Box(
-                        Modifier.clip(CircleShape).background(if (on) MaterialTheme.colorScheme.primary.copy(alpha = 0.28f) else Color.Transparent)
-                            .clickable(onClickLabel = "Show ${prog.name}") {
-                                val from = panes.indexOfFirst { it.blockId == current }
-                                c.switchTo(p.blockId, towards = if (i >= from) 1 else -1)
-                                c.attempt { hub.focusBlock(s.id, p.blockId) }
-                            }.padding(horizontal = 8.dp, vertical = 5.dp),
-                    ) { ProgramTile(prog, 22.dp, dot = info?.unread == true) }
-                }
-            }
-        }
-        RoundButton(Icons.Rounded.Add, "New tab", { c.actions.first { it.name == "tab.new" }.run(null) }, size = 38.dp, container = back, tint = if (dark) Color.White else Color(0xFF1C2320))
+fun MenuScope.paneItems(c: Controller, p: Controller.Place, show: () -> Unit) {
+    val split = p.tab.panes.size > 1
+    item("Show", Glyphs.Eye, onClick = show)
+    item(if (p.tab.zoomedBlock == p.pane.blockId) "Restore" else "Zoom", if (p.tab.zoomedBlock == p.pane.blockId) Glyphs.Unzoom else Glyphs.Zoom, enabled = split) { c.toggleZoom(p) }
+    item(if (p.pane.floating) "Dock" else "Float", Glyphs.Float, enabled = split) { c.float(p) }
+    item("Move to a new tab", Glyphs.NewTab, enabled = split) { c.breakOut(p) }
+    item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(p.hub, LabelKind.Pane, p.session.id, p.pane.blockId, p.pane.label) }
+    line()
+    item("Close pane", Glyphs.Close, danger = true) { c.closePane(p.hub, p.session.id, p.pane.blockId) }
+}
+
+@Composable
+private fun ScrollDown(show: Boolean, ink: Ink, modifier: Modifier, onClick: () -> Unit) =
+    AnimatedVisibility(show, modifier, enter = fadeIn(tween(120)) + scaleIn(spring(0.7f, Spring.StiffnessMedium), 0.6f), exit = fadeOut(tween(120)) + scaleOut(tween(120), 0.6f)) {
+        RoundButton(Glyphs.ToEnd, "Jump to the newest output", onClick, size = 44.dp, container = rx.raised, tint = rx.content, elevation = 8.dp)
+    }
+
+/** A short message in the middle of the screen, which stays while it fades. */
+@Composable
+private fun Hud(text: String?, modifier: Modifier) {
+    var last by remember { mutableStateOf("") }
+    if (text != null) last = text
+    AnimatedVisibility(text != null, modifier, enter = fadeIn(tween(80)), exit = fadeOut(tween(220))) {
+        Floating(elevation = 10.dp) { Text(last, Modifier.padding(horizontal = 18.dp, vertical = 10.dp), style = MaterialTheme.typography.titleMedium) }
     }
 }
+
+@Composable
+private fun KeyHint(mode: String?, keys: List<String>, modifier: Modifier, onLeave: () -> Unit) = Floating(modifier, elevation = 8.dp) {
+    Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (mode != null) Text("$mode mode", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.accent)
+        if (keys.isNotEmpty()) {
+            Keycaps(keys)
+            Text("…", Modifier.padding(start = 6.dp), color = rx.secondary)
+        }
+        IconTap(Glyphs.Close, "Leave", onLeave, size = 15.dp, reach = 38.dp)
+    }
+}
+
+/** What an agent is asking, in words, for the strip above the keys. */
+fun blockedText(s: dev.rexile.core.ProgramStatus?): String? = s?.takeIf { it.state == ActivityState.Blocked }?.let { it.message ?: it.title ?: activityLabel(it.state, it.kind) }

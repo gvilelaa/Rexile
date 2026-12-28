@@ -10,22 +10,28 @@ Rexile is only a client, so you need a Rex server on another machine. It has no 
 reporting, and it connects only to the servers you add.
 
 > Rexile is an independent project. Superlogical didn't make it and doesn't endorse it. It's written against the
-> API guide that every Rex server publishes at `/llms.txt`, and contains no code, art or icons from Rex. Rex's
+> API guide that every Rex server publishes at `/llms.txt`, and contains no code, art or icons from Rex, though its
+> look and action names follow Rex's on purpose. Rex's
 > [license](https://superlogical.com/terms) restricts using Rex to develop competing products (section 2.2), so read it
 > before you share builds of this app.
 
 ## What it does
 
 - **Real terminal.** The engine is `libghostty-vt`, the core of Ghostty: true color, reflow, graphemes, hyperlinks,
-  selection, scrollback, and pixel-smooth scrolling.
-- **Sessions from every host** in one list, with search, filters and an activity view: working, waiting on you, done.
+  selection, scrollback, and pixel-smooth scrolling. Text rides on the keyboard as it opens, and reflows once.
+- **Find** in the whole history, jumps between shell prompts, and a scroll bar you can drag.
+- **Sessions from every host** in one list, with search and filters. The eye groups agents by what they're doing:
+  waiting on you, working, done. Drag the **+** onto a session to open a tab there.
 - **Notifications** when an agent needs approval or finishes. A tap opens that pane.
 - **Connections that survive.** After a drop, streams resume where they stopped or reload from the server's snapshot,
   so no output is lost.
-- **Input for phones.** A key bar you can rearrange, an arrow joystick, shortcut groups, sticky modifiers, a composer
-  for long prompts with photo and file uploads, and full hardware keyboard support.
-- **Tabs, splits and floating panes.** Phones show one pane at a time and swipe between them. Tablets show the
-  desktop's layout.
+- **Input for phones.** A key bar you can rearrange, with an arrow joystick, modifiers that lock on a double tap, second
+  keys on a slide up, and a row of keys that suits the program on screen. A composer floats over the terminal for long
+  prompts, stays open after sending, and takes recent photos, the camera or files. Pinch to change the text size.
+- **Your key bindings.** Rexile's actions have the names Rex uses, so `rex.bind` in the server's `init.lua` works here
+  too, with sequences such as `ctrl+b>c` and key modes, on hardware keyboards and on the screen's.
+- **Tabs, splits and floating panes.** Phones show one pane at a time and swipe between them. **Arrange panes** maps the
+  tab, to move, resize, float and zoom its panes with a thumb. Tablets show the desktop's layout.
 - **Ways in:** HTTPS or HTTP, built-in Tailscale (no VPN and no Tailscale app), or SSH with jump hosts, SOCKS5 and
   HTTP proxies, imported keys, and a key held in the phone's secure hardware.
 - **Port forwarding**, including links to `localhost` in a terminal, which open on the phone.
@@ -83,9 +89,9 @@ pass the arguments it prints.
 | --- | --- |
 | `app/src/main/cpp` | JNI bridge to `libghostty-vt`: snapshot decoding, stream filtering, cell export |
 | `app/.../term` | Terminal view, painter, box drawing, fonts, themes |
-| `app/.../core` | Rex protocol: control connection, data streams, transfers, tunnels, session state |
+| `app/.../core` | Rex protocol: control connection, data streams, transfers, tunnels, session state, layouts, keymap |
 | `app/.../net` | Routes: direct, Tailscale, SSH |
-| `app/.../ui` | Compose screens |
+| `app/.../ui` | Compose screens. `Theme.kt` has the design tokens, and `Controller.kt` every action |
 | `tsbridge` | Go library that embeds a userspace Tailscale node |
 
 [docs/protocol.md](docs/protocol.md) has the parts of the protocol that the server's guide leaves out.

@@ -78,6 +78,8 @@ class HostHub(
     private val router: Router,
     private val clientInfo: () -> ClientInfo,
     private val scope: CoroutineScope,
+    /** What this app offers to key bindings, as client.keymap takes it. */
+    private val offer: () -> JsonObject? = { null },
 ) {
     @Volatile var host: Host = host
         private set
@@ -86,6 +88,15 @@ class HostHub(
     val state: StateFlow<HostState> = mutable
     private val signalFlow = MutableSharedFlow<HubSignal>(extraBufferCapacity = 64)
     val signals: SharedFlow<HubSignal> = signalFlow
+
+    /** What each key does here, once the server has worked it out from its config file. */
+    private val keys = MutableStateFlow<Keymap?>(null)
+    val keymap: StateFlow<Keymap?> = keys
+
+    private suspend fun loadKeymap(conn: ControlConnection) {
+        val o = offer() ?: return
+        runCatching { Keymap.parse(conn.call("client.keymap") { o.forEach { (k, v) -> put(k, v) } }) }.onSuccess { keys.value = it }
+    }
 
     private class Live(val conn: ControlConnection, val route: Route)
 
@@ -230,6 +241,7 @@ class HostHub(
         mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
         live.value = l
         launch { runCatching { conn.call("server.version") }.getOrNull()?.let { v -> mutable.update { it.copy(serverVersion = v.str("version")) } } }
+        launch { loadKeymap(conn) }
         val pump = launch { for (e in conn.events) handle(conn, e, this@coroutineScope) }
         val reason = conn.closed.await()
         pump.cancel()
@@ -281,6 +293,7 @@ class HostHub(
     private suspend fun handle(conn: ControlConnection, e: RexEvent, scope: CoroutineScope) {
         val p = e.payload
         when (e.type) {
+            "keymap_changed" -> scope.launch { loadKeymap(conn) }
             "session_created", "session_destroyed", "session_moved" -> scope.launch { refreshSessions(conn) }
             "session_event" -> {
                 val sid = p.str("session_id") ?: return
@@ -487,6 +500,69 @@ class HostHub(
         put("session_id", sessionId)
         put("block_id", blockId)
         putJsonArray("bounds") { listOf(0.15, 0.15, 0.7, 0.7).forEach { add(it) } }
+    }
+
+    suspend fun moveBlock(sessionId: String, blockId: String, anchor: String, side: Side) = call("session.move_block") {
+        put("session_id", sessionId)
+        put("block_id", blockId)
+        put("anchor_block_id", anchor)
+        put("direction", if (side.horizontal) "horizontal" else "vertical")
+        put("side", if (side.before) "before" else "after")
+    }
+
+    /** Moves a divider. Dragging sends many of these, so it doesn't wait for an answer. */
+    fun resizePane(sessionId: String, r: Resize) = post("session.resize_pane") {
+        put("session_id", sessionId)
+        put("direction", if (r.horizontal) "horizontal" else "vertical")
+        put("before_block_id", r.before)
+        put("after_block_id", r.after)
+        put("ratio", r.ratio)
+    }
+
+    fun resizeLayer(sessionId: String, layerId: String, b: Rect4) = post("session.resize_layer") {
+        put("session_id", sessionId)
+        put("layer_id", layerId)
+        putJsonArray("bounds") { listOf(b.x, b.y, b.w, b.h).forEach { add(it) } }
+    }
+
+    suspend fun minimize(sessionId: String, layerId: String, on: Boolean) = call("session.set_layer_state") {
+        put("session_id", sessionId)
+        put("layer_id", layerId)
+        put("state", if (on) "minimized" else "normal")
+        if (!on) put("focus", true)
+    }
+
+    /**
+     * Gives a pane a tab of its own. A tab can only start with a new block, so one stands in until the pane
+     * is there.
+     */
+    suspend fun breakOut(sessionId: String, blockId: String) {
+        val stand = call("session.new_window") {
+            put("session_id", sessionId)
+            putJsonObject("layout") { putJsonObject("block") { put("flavor", SHELL_FLAVOR) } }
+        }.arr("block_ids").firstString() ?: throw RexException("internal", "The server made no tab.")
+        try {
+            moveBlock(sessionId, blockId, stand, Side.Left)
+        } finally {
+            call("block.close") {
+                put("session_id", sessionId)
+                put("block_id", stand)
+            }
+        }
+        focusBlock(sessionId, blockId)
+    }
+
+    data class DirEntry(val name: String, val file: Boolean)
+    class Listing(val path: String, val home: String, val status: String, val entries: List<DirEntry>)
+
+    /** Folders, and optionally files, as a program in the terminal sees them. */
+    suspend fun listDir(sessionId: String, blockId: String, path: String, files: Boolean): Listing {
+        val r = terminal(sessionId, blockId, "list_dir") {
+            put("path", path)
+            put("files", files)
+            put("limit", 600)
+        }
+        return Listing(r.str("path").orEmpty(), r.str("home").orEmpty(), r.str("status").orEmpty(), r.arr("entries").objects().map { DirEntry(it.str("name").orEmpty(), it.bool("file")) })
     }
 
     suspend fun moveSession(sessionId: String, before: String?) =

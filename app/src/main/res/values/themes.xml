@@ -1,6 +1,6 @@
 <resources>
     <style name="Theme.Rexile" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/launch</item>
-        <item name="android:colorAccent">#1F8A56</item>
+        <item name="android:colorAccent">#0969DA</item>
     </style>
 </resources>

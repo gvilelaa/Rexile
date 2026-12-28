@@ -20,9 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -111,10 +108,10 @@ fun ScannerScreen(c: Controller) {
             )
             Box(Modifier.align(Alignment.Center).size(250.dp).border(3.dp, Color.White.copy(alpha = 0.9f), RoundedCornerShape(32.dp)))
         }
-        RoundButton(Icons.Rounded.Close, "Close", { c.back() }, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(14.dp), container = Color.Black.copy(alpha = 0.5f), tint = Color.White)
+        RoundButton(Glyphs.Close, "Close", { c.back() }, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(14.dp), container = Color.Black.copy(alpha = 0.5f), tint = Color.White)
         Column(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (granted) hint else "Rexile uses the camera only to read pairing codes.", color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
-            if (!granted) Button({ ask.launch(Manifest.permission.CAMERA) }, Modifier.padding(top = 14.dp)) { Text("Allow camera") }
+            if (!granted) BigButton("Allow camera", { ask.launch(Manifest.permission.CAMERA) }, Modifier.padding(top = 14.dp))
             TextButton({ c.back(); c.push(Screen.HostEditor(null)) }, Modifier.padding(top = 6.dp)) { Text("Enter an address instead", color = Color.White) }
         }
     }

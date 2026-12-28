@@ -38,8 +38,10 @@ private fun theme(name: String, bg: String, fg: String, cursor: String, sel: Str
 
 object Themes {
     val builtIn = listOf(
-        theme("Rexile Dark", "0b1014", "d5dde3", "7ee0a1", "24414a", "1b242b ff7a72 6fd68c e8c269 6cb2ff c79bff 5fd4d6 c3ccd3 55636d ff9d97 93e6aa f5d78e 97c9ff dabaff 8de5e6 f2f6f8"),
-        theme("Rexile Light", "fafbf9", "26302b", "1f8a56", "cfe8da", "26302b c4372f 1f8a4c 9a6700 1f62c9 8a3fc4 0f7f86 6b7671 7a8781 dc5047 2ea663 b87d12 3c7fe6 a55de0 1f9ba3 c9d0cc"),
+        theme("Rexile Dark", "0d1117", "e6edf3", "3485fa", "1d3f6e", "484f58 ff7b72 3fb950 d29922 58a6ff bc8cff 39c5cf b1bac4 6e7681 ffa198 56d364 e3b341 79c0ff d2a8ff 56d4dd ffffff"),
+        theme("Rexile Light", "ffffff", "1f2328", "0667d8", "b9d9ff", "24292f cf222e 116329 9d5c00 0969da 8250df 1b7c83 6e7781 57606a a40e26 1a7f37 c47a00 218bff a475f9 3192aa 8c959f"),
+        theme("Fern Dark", "0b1014", "d5dde3", "7ee0a1", "24414a", "1b242b ff7a72 6fd68c e8c269 6cb2ff c79bff 5fd4d6 c3ccd3 55636d ff9d97 93e6aa f5d78e 97c9ff dabaff 8de5e6 f2f6f8"),
+        theme("Fern Light", "fafbf9", "26302b", "1f8a56", "cfe8da", "26302b c4372f 1f8a4c 9a6700 1f62c9 8a3fc4 0f7f86 6b7671 7a8781 dc5047 2ea663 b87d12 3c7fe6 a55de0 1f9ba3 c9d0cc"),
         theme("Catppuccin Mocha", "1e1e2e", "cdd6f4", "f5e0dc", "45475a", "45475a f38ba8 a6e3a1 f9e2af 89b4fa f5c2e7 94e2d5 bac2de 585b70 f38ba8 a6e3a1 f9e2af 89b4fa f5c2e7 94e2d5 a6adc8"),
         theme("Catppuccin Latte", "eff1f5", "4c4f69", "dc8a78", "ccd0da", "5c5f77 d20f39 40a02b df8e1d 1e66f5 ea76cb 179299 acb0be 6c6f85 d20f39 40a02b df8e1d 1e66f5 ea76cb 179299 bcc0cc"),
         theme("Tokyo Night", "1a1b26", "c0caf5", "c0caf5", "33467c", "15161e f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff a9b1d6 414868 f7768e 9ece6a e0af68 7aa2f7 bb9af7 7dcfff c0caf5"),

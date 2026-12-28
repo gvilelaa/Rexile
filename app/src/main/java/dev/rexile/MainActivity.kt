@@ -14,11 +14,33 @@ import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import android.view.Menu
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.SnackbarData
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import dev.rexile.term.HardwareKeys
+import dev.rexile.ui.BigButton
+import dev.rexile.ui.Floating
+import dev.rexile.ui.Opening
+import dev.rexile.ui.Shortcuts
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -35,8 +57,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -82,11 +102,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // The opening draws over the system's splash screen in the same place, so there's nothing to animate away.
+        if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
         window.isNavigationBarContrastEnforced = false
         // The controller lives as long as the activity, whose config changes never recreate it.
         controller = Controller(graph, this, lifecycleScope)
         graph.systemDark.value = isNight(resources.configuration)
-        setContent { Root(controller) }
+        graph.offer = Shortcuts.offer(controller.actions)
+        val moving = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        val fresh = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN
+        val opening = fresh && moving && graph.settings.value.opening
+        setContent { Root(controller, opening = opening) }
         if (savedInstanceState == null) handle(intent)
     }
 
@@ -98,6 +124,37 @@ class MainActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         graph.systemDark.value = isNight(newConfig)
+    }
+
+    /** Shortcuts still work where no terminal has the keyboard, such as in the sessions list. */
+    override fun onKeyDown(code: Int, e: KeyEvent): Boolean {
+        val k = HardwareKeys.translate(code, e)
+        if (k != null && (k.ctrl || k.alt || k.meta) && controller.onKey(k)) return true
+        return super.onKeyDown(code, e)
+    }
+
+    /** What the system lists when someone holds the Meta key or presses Meta and slash. */
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        val mods = mapOf("ctrl" to KeyEvent.META_CTRL_ON, "alt" to KeyEvent.META_ALT_ON, "shift" to KeyEvent.META_SHIFT_ON, "cmd" to KeyEvent.META_META_ON)
+        val keys = controller.keymap().keyFor
+        controller.actions.filter { it.name in keys }.groupBy { it.category }.forEach { (category, list) ->
+            data += KeyboardShortcutGroup(category, list.mapNotNull { a ->
+                val spec = keys.getValue(a.name).singleOrNull() ?: return@mapNotNull null
+                val key = spec.substringAfterLast('+')
+                val flags = spec.split('+').sumOf { mods[it] ?: 0 }
+                val code = KeyEvent.keyCodeFromString("KEYCODE_" + when (key) {
+                    "left", "right", "up", "down" -> "DPAD_" + key.uppercase()
+                    "pageup" -> "PAGE_UP"
+                    "pagedown" -> "PAGE_DOWN"
+                    "home" -> "MOVE_HOME"
+                    "end" -> "MOVE_END"
+                    else -> key.uppercase()
+                })
+                val title = a.title.trimEnd('…')
+                if (code != KeyEvent.KEYCODE_UNKNOWN) KeyboardShortcutInfo(title, code, flags) else key.singleOrNull()?.let { KeyboardShortcutInfo(title, it, flags) }
+            })
+        }
     }
 
     private fun isNight(c: Configuration) = c.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -130,7 +187,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Root(c: Controller) {
+private fun Root(c: Controller, opening: Boolean) {
     val graph = c.graph
     val settings by graph.settings.collectAsStateWithLifecycle()
     val customs by graph.store.themes.flow.collectAsStateWithLifecycle()
@@ -151,8 +208,12 @@ private fun Root(c: Controller) {
             val top = c.current
             if (wide && (top is Screen.Sessions || top is Screen.Terminal)) {
                 Row(Modifier.fillMaxSize()) {
-                    SessionsScreen(c, (top as? Screen.Terminal)?.blockId, Modifier.width(350.dp).fillMaxHeight())
-                    VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    AnimatedVisibility(settings.sidebar || top !is Screen.Terminal, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
+                        Row(Modifier.width(350.dp)) {
+                            SessionsScreen(c, (top as? Screen.Terminal)?.blockId, Modifier.weight(1f).fillMaxHeight())
+                            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
                     Box(Modifier.weight(1f)) {
                         if (top is Screen.Terminal) TerminalScreen(c, top, embedded = true)
                         else Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -188,18 +249,39 @@ private fun Root(c: Controller) {
                 }
             }
             if (settings.developerMode && settings.networkOverlay) NetworkOverlay(graph, Modifier.align(Alignment.TopCenter))
-            Column(Modifier.align(Alignment.BottomCenter).imePadding().navigationBarsPadding().padding(bottom = 70.dp)) {
+            Column(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp).widthIn(max = 460.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 c.transfer?.let { (label, f) ->
-                    Surface(Modifier.padding(16.dp).fillMaxWidth(), shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainerHighest, shadowElevation = 6.dp) {
+                    Floating(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, elevation = 14.dp) {
                         Column(Modifier.padding(16.dp)) {
-                            Text(label, style = MaterialTheme.typography.bodyMedium)
+                            Text(label, style = MaterialTheme.typography.titleSmall)
                             LinearProgressIndicator({ f }, Modifier.padding(top = 10.dp).fillMaxWidth())
                         }
                     }
                 }
-                SnackbarHost(c.snackbar)
+                SnackbarHost(c.snackbar) { Notice(it) }
             }
             Dialogs(c)
+            var opened by remember { mutableStateOf(!opening) }
+            if (!opened) Opening(dark) { opened = true }
+        }
+    }
+}
+
+/** A message at the top, out of the keyboard's way. Swipe it up to dismiss it. */
+@Composable
+private fun Notice(d: SnackbarData) {
+    var lift by remember(d) { mutableFloatStateOf(0f) }
+    Floating(
+        Modifier.graphicsLayer { translationY = lift; alpha = 1f + lift / 160.dp.toPx() }.pointerInput(d) {
+            detectVerticalDragGestures(onDragEnd = { if (lift < -24.dp.toPx()) d.dismiss() else lift = 0f }, onDragCancel = { lift = 0f }) { change, y ->
+                change.consume()
+                lift = (lift + y).coerceAtMost(0f)
+            }
+        }, elevation = 14.dp,
+    ) {
+        Row(Modifier.heightIn(min = 46.dp).padding(start = 20.dp, end = if (d.visuals.actionLabel != null) 6.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(d.visuals.message, Modifier.weight(1f, fill = false).padding(vertical = 10.dp), style = MaterialTheme.typography.labelLarge)
+            d.visuals.actionLabel?.let { BigButton(it, { d.performAction() }, Modifier.padding(start = 14.dp), height = 34.dp) }
         }
     }
 }

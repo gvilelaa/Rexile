@@ -33,10 +33,14 @@ object BoxDrawing {
     private val path = Path()
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 
-    fun handles(cp: Int): Boolean = cp in 0x2580..0x259F || (cp in 0x2500..0x257F && arms[cp - 0x2500][0] != 'x')
+    /** Play, stop and record signs, which agents print and few phone fonts have. */
+    private fun sign(cp: Int) = cp in 0x23F4..0x23F7 || cp in 0x23F8..0x23FA
+
+    fun handles(cp: Int): Boolean = cp in 0x2580..0x259F || sign(cp) || (cp in 0x2500..0x257F && arms[cp - 0x2500][0] != 'x')
 
     fun draw(c: Canvas, cp: Int, x: Float, y: Float, w: Float, h: Float, p: Paint, stroke: Float) {
         if (cp >= 0x2580) return block(c, cp, x, y, w, h, p)
+        if (sign(cp)) return signs(c, cp, x + w / 2, y + h / 2, minOf(w, h * 0.6f) * 0.5f, p)
         val a = arms[cp - 0x2500]
         val cx = x + ((w - stroke) / 2f).roundToInt() + stroke / 2f
         val cy = y + ((h - stroke) / 2f).roundToInt() + stroke / 2f
@@ -89,6 +93,30 @@ object BoxDrawing {
         if (a[2] != '0') t(a[2]).let { c.drawRect(cx - it / 2, cy - across, cx + it / 2, y + h, p) }
         if (a[1] != '0') t(a[1]).let { c.drawRect(cx - along, cy - it / 2, x + w, cy + it / 2, p) }
         if (a[3] != '0') t(a[3]).let { c.drawRect(x, cy - it / 2, cx + along, cy + it / 2, p) }
+    }
+
+    private fun signs(c: Canvas, cp: Int, cx: Float, cy: Float, r: Float, p: Paint) {
+        val smooth = p.isAntiAlias
+        p.isAntiAlias = true
+        when (cp) {
+            0x23F8 -> {
+                c.drawRect(cx - r * 0.75f, cy - r, cx - r * 0.2f, cy + r, p)
+                c.drawRect(cx + r * 0.2f, cy - r, cx + r * 0.75f, cy + r, p)
+            }
+            0x23F9 -> c.drawRect(cx - r * 0.9f, cy - r * 0.9f, cx + r * 0.9f, cy + r * 0.9f, p)
+            0x23FA -> c.drawCircle(cx, cy, r, p)
+            else -> {
+                // Left, right, up, down.
+                val (dx, dy) = listOf(-1f to 0f, 1f to 0f, 0f to -1f, 0f to 1f)[cp - 0x23F4]
+                path.rewind()
+                path.moveTo(cx + dx * r, cy + dy * r)
+                path.lineTo(cx - dx * r * 0.8f + dy * r, cy - dy * r * 0.8f + dx * r)
+                path.lineTo(cx - dx * r * 0.8f - dy * r, cy - dy * r * 0.8f - dx * r)
+                path.close()
+                c.drawPath(path, p)
+            }
+        }
+        p.isAntiAlias = smooth
     }
 
     private fun block(c: Canvas, cp: Int, x: Float, y: Float, w: Float, h: Float, p: Paint) {

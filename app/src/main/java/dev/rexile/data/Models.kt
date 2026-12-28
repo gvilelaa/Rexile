@@ -52,6 +52,10 @@ enum class BoldBrightPref { Off, Always, LightThemes, DarkThemes }
 @Serializable
 enum class CursorTrail { Off, Warp, Comet, Blaze }
 
+/** What two fingers do on a terminal. */
+@Serializable
+enum class PinchPref { TextSize, Overview }
+
 @Serializable
 enum class CloseLastTab { CloseSession, KeepSession }
 
@@ -76,6 +80,7 @@ data class Settings(
     val tintWithTheme: Boolean = true,
     val closeLastTab: CloseLastTab = CloseLastTab.CloseSession,
     val matchProgramBackground: Boolean = true,
+    val opening: Boolean = true,
     // Themes
     val lightTheme: String = "Rexile Light",
     val darkTheme: String = "Rexile Dark",
@@ -94,19 +99,24 @@ data class Settings(
     val cursorForce: Boolean = false,
     val cursorTrail: CursorTrail = CursorTrail.Off,
     val smoothScroll: Boolean = true,
+    val pinch: PinchPref = PinchPref.TextSize,
     val resizeOnOpen: Boolean = true,
     val generatedTitles: Boolean = true,
     // Keyboard
-    val autocorrect: Boolean = false,
+    val autocorrect: Boolean = true,
+    val incognito: Boolean = false,
     val keepKeyboardOpen: Boolean = true,
     val manualKeyboard: Boolean = false,
     val keyRepeat: Boolean = true,
     val keyRepeatDelay: Int = 400,
     val keyRepeatInterval: Int = 40,
-    val barKeys: List<String> = listOf("esc", "tab", "ctrl", "alt", "joystick", "paste", "shortcuts", "characters", "home", "end", "pgup", "pgdn"),
+    val barKeys: List<String> = defaultBarKeys,
+    /** Which round of new defaults someone's saved settings have been through. */
+    val defaults: Int = 0,
     val shortcutGroups: List<ShortcutGroup> = defaultGroups,
     val characters: String = "~`|/\\-_=+*&^%$#@!?:;'\"<>()[]{}",
-    val useSymbols: Boolean = false,
+    val keySymbols: Boolean = true,
+    val suggestedKeys: Boolean = true,
     val joystickDelay: Int = 300,
     val joystickVertical: Int = 90,
     val joystickHorizontal: Int = 50,
@@ -120,10 +130,19 @@ data class Settings(
     val developerMode: Boolean = false,
     val networkOverlay: Boolean = false,
     // Sessions list
-    val activityMode: Boolean = true,
+    /** The list grouped by what agents are doing, instead of by session. */
+    val activityView: Boolean = false,
     val collapsed: Set<String> = emptySet(),
+    val sidebar: Boolean = true,
+    /** Actions run from the palette, newest first. */
+    val recentActions: List<String> = emptyList(),
 ) {
     companion object {
+        val defaultBarKeys = listOf("esc", "ctrl", "alt", "shift", "tab", "joystick", "paste", "shortcuts", "characters", "home", "end", "pgup", "pgdn")
+
+        /** The key row before it followed Rex's. Someone who never changed it moves to the new one. */
+        val firstBarKeys = listOf("esc", "tab", "ctrl", "alt", "joystick", "paste", "shortcuts", "characters", "home", "end", "pgup", "pgdn")
+
         val defaultGroups = listOf(
             ShortcutGroup(
                 "control", "Control",

@@ -4,7 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -12,16 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -59,7 +56,7 @@ import kotlinx.serialization.json.putJsonArray
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Dialogs(c: Controller) {
-    if (c.palette) CommandPalette(c)
+    c.palette?.let { CommandPalette(c, it) }
     if (c.pairing) ConnectSheet(c)
     c.rename?.let { r ->
         TextDialog("Rename ${r.kind.name.lowercase()}", r.current, "Name", "Rename", { c.rename = null }) { v -> c.attempt { r.hub.setLabel(r.kind, r.sessionId, r.id, v) } }
@@ -101,20 +98,24 @@ fun Dialogs(c: Controller) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ConnectSheet(c: Controller) = ModalBottomSheet({ c.pairing = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 20.dp).navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Mascot(92.dp, Modifier.padding(bottom = 14.dp), lively = true)
-        Text("Connect to a host", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-        Text("Scan the code from your Rex server, or enter its address.", Modifier.padding(top = 6.dp, bottom = 22.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        val clip = c.context.getSystemService(android.content.ClipboardManager::class.java)
-        OutlinedButton({ c.pairing = false; c.push(Screen.HostEditor(null)) }, Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Enter an address") }
-        OutlinedButton({
-            val link = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(c.context)?.toString()?.let(RexLink::parse)
-            if (link != null) c.handle(link) else c.toast("There's no Rex link on the clipboard")
-        }, Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 52.dp)) { Text("Paste a link") }
-        Button({ c.pairing = false; c.push(Screen.Scanner) }, Modifier.padding(top = 8.dp).fillMaxWidth().heightIn(min = 52.dp)) {
-            Icon(Icons.Rounded.QrCodeScanner, null, Modifier.size(20.dp))
-            Text("Scan a QR code", Modifier.padding(start = 10.dp))
+private fun ConnectSheet(c: Controller) = ModalBottomSheet({ c.pairing = false }, shape = Sheet, containerColor = rx.raised, dragHandle = null) {
+    Column(Modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.Center) {
+            Aurora(rx.isDark, Modifier.matchParentSize(), moving = animated())
+            Mascot(104.dp, lively = true)
+        }
+        Column(Modifier.padding(horizontal = 22.dp).padding(top = 20.dp, bottom = 16.dp).navigationBarsPadding()) {
+            Text("Connect to a host", style = MaterialTheme.typography.headlineSmall)
+            Text("Scan the code from your Rex server, or enter its address.", Modifier.padding(top = 4.dp, bottom = 20.dp), color = rx.secondary)
+            val clip = c.context.getSystemService(android.content.ClipboardManager::class.java)
+            BigButton("Scan a QR code", { c.pairing = false; c.push(Screen.Scanner) }, Modifier.fillMaxWidth(), Glyphs.Scan)
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BigButton("Enter address", { c.pairing = false; c.push(Screen.HostEditor(null)) }, Modifier.weight(1f), main = false)
+                BigButton("Paste link", {
+                    val link = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(c.context)?.toString()?.let(RexLink::parse)
+                    if (link != null) c.handle(link) else c.toast("There's no Rex link on the clipboard")
+                }, Modifier.weight(1f), main = false)
+            }
         }
     }
 }
@@ -138,10 +139,10 @@ private fun HandoffSheet(c: Controller, at: Screen.Terminal) {
     val hub = c.graph.hub(at.hostId) ?: return
     var clients by remember { mutableStateOf<List<HostHub.PeerClient>?>(null) }
     LaunchedEffect(at) { clients = runCatching { hub.clients().filter { it.kind == "app" && it.id != hub.clientId } }.getOrDefault(emptyList()) }
-    ModalBottomSheet({ c.handoff = null }, containerColor = MaterialTheme.colorScheme.surfaceContainerHigh) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 20.dp).navigationBarsPadding()) {
+    ModalBottomSheet({ c.handoff = null }, shape = Sheet, containerColor = rx.raised, dragHandle = null) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 22.dp, bottom = 16.dp).navigationBarsPadding()) {
             Text("Hand off this pane", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Text("The other device gets focus on this pane in its session, and its size back.", Modifier.padding(top = 6.dp, bottom = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("The other device gets focus on this pane in its session, and its size back.", Modifier.padding(top = 6.dp, bottom = 16.dp), color = rx.secondary)
             val list = clients
             if (list != null && list.isEmpty()) Text("No other Rex app is connected to ${hub.host.name}.")
             Group {
@@ -208,9 +209,9 @@ private fun ServerPrompt(c: Controller, p: PendingPrompt) {
                                 if (multiple) Checkbox(id in chosen, null)
                                 Column(Modifier.weight(1f)) {
                                     Text(i.str("title").orEmpty(), style = MaterialTheme.typography.bodyLarge)
-                                    i.str("subtitle")?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                    i.str("subtitle")?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = rx.secondary) }
                                 }
-                                i.str("detail")?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                                i.str("detail")?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = rx.secondary) }
                             }
                         }
                     }
