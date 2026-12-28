@@ -5,6 +5,7 @@ import dev.rexile.net.Address
 import dev.rexile.net.Route
 import dev.rexile.net.Router
 import dev.rexile.net.SignInRefused
+import dev.rexile.net.TailnetBlocked
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -66,6 +67,8 @@ enum class LinkState { Off, Connecting, Online, Reconnecting, Failed }
 data class HostState(
     val link: LinkState = LinkState.Off,
     val error: String? = null,
+    /** Whether [error] is the tailnet's access rules keeping this phone out. */
+    val blockedByRules: Boolean = false,
     val route: String? = null,
     val serverVersion: String? = null,
     val serverHostId: String? = null,
@@ -327,7 +330,7 @@ class HostHub(
             mutable.update {
                 it.copy(
                     link = if (wait == null || attempt >= GIVE_UP) LinkState.Failed else LinkState.Reconnecting,
-                    error = readable(error), route = null, drops = it.drops + 1,
+                    error = readable(error), blockedByRules = error is TailnetBlocked && error.byRules, route = null, drops = it.drops + 1,
                 )
             }
             if (wait == null) {
@@ -434,7 +437,7 @@ class HostHub(
         launch {
             jobs.joinAll()
             // The first address says the most: later ones are usually guesses.
-            won.completeExceptionally(failures.firstOrNull { it is RexException && it.code == "forbidden" || it is SignInRefused } ?: failures.firstNotNullOfOrNull { it } ?: IllegalStateException("Couldn't connect."))
+            won.completeExceptionally(failures.firstOrNull { it is RexException && it.code == "forbidden" || it is SignInRefused || it is TailnetBlocked } ?: failures.firstNotNullOfOrNull { it } ?: IllegalStateException("Couldn't connect."))
         }
         var taken = false
         try {

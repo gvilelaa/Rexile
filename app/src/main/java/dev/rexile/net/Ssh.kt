@@ -207,6 +207,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
             }
         } catch (e: JSchException) {
             close()
+            generateSequence<Throwable>(e) { it.cause }.firstOrNull { it is TailnetBlocked }?.let { throw it }
             val m = e.message.orEmpty()
             val refused = "Auth fail" in m || "Auth cancel" in m || "HostKey" in m || "changed" in m && "host key" in m.lowercase()
             throw if (refused) SignInRefused(explain(e), e) else IOException(explain(e), e)

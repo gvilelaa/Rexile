@@ -19,6 +19,7 @@ import (
 	_ "tailscale.com/feature/androidbin"
 	_ "tailscale.com/feature/androiddns"
 	"tailscale.com/ipn"
+	"tailscale.com/net/connreject"
 	"tailscale.com/net/netmon"
 	"tailscale.com/tsnet"
 )
@@ -42,6 +43,42 @@ type node struct {
 	cancel context.CancelFunc
 	addr   string
 	cred   string
+
+	mu       sync.Mutex
+	refusals map[netip.AddrPort]refusal
+}
+
+// refusal is why a peer last turned a connection away.
+type refusal struct {
+	reason string
+	at     time.Time
+}
+
+// How long a refusal explains a failed dial. A dial gives up after 5 seconds.
+const refusalAge = 10 * time.Second
+
+func (n *node) noteRefusal(e connreject.Event) {
+	if e.Direction != connreject.Outgoing || e.Source != connreject.SourceTSMPRecv {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now := time.Now()
+	for k, r := range n.refusals {
+		if now.Sub(r.at) > refusalAge {
+			delete(n.refusals, k)
+		}
+	}
+	n.refusals[e.Dst] = refusal{string(e.Reason), now}
+}
+
+func (n *node) refusedBy(dst netip.AddrPort) string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if r, ok := n.refusals[dst]; ok && time.Since(r.at) <= refusalAge {
+		return r.reason
+	}
+	return ""
 }
 
 var (
@@ -133,7 +170,13 @@ func Start(dir, hostname, controlURL string, shareLogs bool, src InterfaceSource
 		return err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	cur = &node{srv: srv, cancel: cancel, addr: addr, cred: cred}
+	cur = &node{srv: srv, cancel: cancel, addr: addr, cred: cred, refusals: map[netip.AddrPort]refusal{}}
+	// Not part of the Engine interface, so a Tailscale update can take it away. Failures then go unexplained.
+	if eng, ok := srv.Sys().Engine.Get().(interface {
+		SetConnRejectCallback(func(connreject.Event))
+	}); ok {
+		eng.SetConnRejectCallback(cur.noteRefusal)
+	}
 	go watch(ctx, srv, l)
 	return nil
 }
@@ -275,6 +318,42 @@ func StatusJSON() (string, error) {
 	}
 	b, err := json.Marshal(out)
 	return string(b), err
+}
+
+// Refusal says why the peer at host, a name or an address, just turned away a
+// connection to port: "acl" for the tailnet's access rules, "shields" when it
+// takes no connections at all, or "" when it didn't say.
+func Refusal(host string, port int) string {
+	mu.Lock()
+	n := cur
+	mu.Unlock()
+	if n == nil {
+		return ""
+	}
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return n.refusedBy(netip.AddrPortFrom(ip, uint16(port)))
+	}
+	lc, err := n.srv.LocalClient()
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	st, err := lc.Status(ctx)
+	if err != nil {
+		return ""
+	}
+	for _, p := range st.Peer {
+		if !strings.EqualFold(strings.TrimSuffix(p.DNSName, "."), strings.TrimSuffix(host, ".")) {
+			continue
+		}
+		for _, ip := range p.TailscaleIPs {
+			if r := n.refusedBy(netip.AddrPortFrom(ip, uint16(port))); r != "" {
+				return r
+			}
+		}
+	}
+	return ""
 }
 
 // Stop shuts the node down and keeps its sign-in.

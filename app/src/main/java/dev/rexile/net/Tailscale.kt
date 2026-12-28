@@ -23,6 +23,7 @@ import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import java.io.File
+import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 
@@ -110,7 +111,17 @@ class Tailscale(private val context: Context) {
         if (!state.value.connected) return null
         val addr = Tsbridge.proxyAddr().ifEmpty { return null }
         return SocksEndpoint(
-            InetSocketAddress(addr.substringBeforeLast(':'), addr.substringAfterLast(':').toInt()), "tsnet", Tsbridge.proxyPassword(),
+            InetSocketAddress(addr.substringBeforeLast(':'), addr.substringAfterLast(':').toInt()), "tsnet", Tsbridge.proxyPassword(), ::failure,
         )
+    }
+
+    private fun failure(host: String, port: Int): IOException = when (Tsbridge.refusal(host, port.toLong())) {
+        "acl" -> {
+            val me = runCatching { RexJson.decodeFromString(TailStatus.serializer(), Tsbridge.statusJSON()) }.getOrNull()
+            val who = listOfNotNull(me?.dnsName?.substringBefore('.')?.ifEmpty { null }, me?.ip?.ifEmpty { null }?.let { "($it)" }).joinToString(" ").ifEmpty { "this device" }
+            TailnetBlocked("Built-in Tailscale works, but your tailnet's access rules don't let $who reach $host on port $port. Allow it in the rules. It's a separate device from the Tailscale app.", byRules = true)
+        }
+        "shields" -> TailnetBlocked("$host blocks incoming connections in its own Tailscale settings.", byRules = false)
+        else -> IOException("Built-in Tailscale is connected, but $host didn't answer on port $port. Check that the server is on.")
     }
 }

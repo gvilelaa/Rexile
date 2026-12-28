@@ -333,6 +333,8 @@ private fun EmptyHost(c: Controller, hub: HostHub, st: HostState, settings: Sett
             }
             Row(Modifier.padding(top = 14.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BigButton("Try again", { hub.restart() }, height = 40.dp)
+                // Only Tailscale's own control server has this page.
+                if (st.blockedByRules && settings.tailscaleControlUrl.isBlank()) BigButton("Access rules", { c.visit("https://login.tailscale.com/admin/acls") }, main = false, height = 40.dp)
                 BigButton("Edit host", { c.push(Screen.HostEditor(hub.host.id)) }, main = false, height = 40.dp)
                 if (hub.host.addresses.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) BigButton("Tailscale", { c.push(Screen.Settings("tailscale")) }, main = false, height = 40.dp)
             }

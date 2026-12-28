@@ -2,8 +2,11 @@ package tsbridge
 
 import (
 	"net"
+	"net/netip"
 	"testing"
 	"time"
+
+	"tailscale.com/net/connreject"
 )
 
 func TestParseInterfaces(t *testing.T) {
@@ -66,5 +69,30 @@ func TestNetworkChangedLooksAgain(t *testing.T) {
 	case <-q.asked:
 	case <-time.After(3 * time.Second):
 		t.Fatal("the node didn't look at the network again")
+	}
+}
+
+func TestRefusalExplainsOnlyThatDestination(t *testing.T) {
+	if r := Refusal("100.64.0.1", 443); r != "" {
+		t.Fatalf("a stopped node explained %q", r)
+	}
+	n := &node{refusals: map[netip.AddrPort]refusal{}}
+	dst := netip.MustParseAddrPort("100.64.0.1:443")
+	n.noteRefusal(connreject.Event{Direction: connreject.Outgoing, Source: connreject.SourceTSMPRecv, Reason: connreject.ReasonACL, Dst: dst})
+	if r := n.refusedBy(dst); r != "acl" {
+		t.Fatalf("reason = %q", r)
+	}
+	if r := n.refusedBy(netip.MustParseAddrPort("100.64.0.1:7297")); r != "" {
+		t.Fatalf("another port explained %q", r)
+	}
+	// One that this node made up after a timeout isn't the peer's word.
+	other := netip.MustParseAddrPort("100.64.0.2:443")
+	n.noteRefusal(connreject.Event{Direction: connreject.Outgoing, Source: connreject.SourcePendOpenTimeout, Reason: connreject.ReasonTimeout, Dst: other})
+	if r := n.refusedBy(other); r != "" {
+		t.Fatalf("a timeout explained %q", r)
+	}
+	n.refusals[dst] = refusal{"acl", time.Now().Add(-time.Minute)}
+	if r := n.refusedBy(dst); r != "" {
+		t.Fatalf("an old refusal explained %q", r)
 	}
 }

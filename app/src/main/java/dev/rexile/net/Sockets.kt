@@ -11,7 +11,11 @@ import java.net.Socket
 import java.net.SocketAddress
 import javax.net.SocketFactory
 
-data class SocksEndpoint(val address: InetSocketAddress, val user: String, val password: String)
+/** [failure] explains why the proxy couldn't reach a host and port. */
+class SocksEndpoint(val address: InetSocketAddress, val user: String, val password: String, val failure: (String, Int) -> IOException)
+
+/** The server is there, but the tailnet's own settings keep this phone away from it. */
+class TailnetBlocked(message: String, /** Whether the access rules did it, rather than the server's own setting. */ val byRules: Boolean) : IOException(message)
 
 /**
  * Hands host names to the socket instead of resolving them on the phone, where
@@ -69,7 +73,7 @@ class SocksSocketFactory(private val proxy: SocksEndpoint) : PlainSocketFactory(
                 else -> input.readUnsignedByte()
             }
             input.readFully(ByteArray(skip + 2))
-            if (reply != 0) throw IOException("Tailscale couldn't reach $host:$port.")
+            if (reply != 0) throw proxy.failure(host, port)
         }
     }
 }
