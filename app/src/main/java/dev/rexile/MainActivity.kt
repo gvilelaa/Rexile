@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import dev.rexile.data.ColorSchemePref
 import dev.rexile.term.HardwareKeys
 import dev.rexile.ui.BigButton
 import dev.rexile.ui.Floating
@@ -85,6 +86,7 @@ import dev.rexile.ui.HostEditorScreen
 import dev.rexile.ui.Mascot
 import dev.rexile.ui.OverviewScreen
 import dev.rexile.ui.RexileTheme
+import dev.rexile.ui.rx
 import dev.rexile.ui.ScannerScreen
 import dev.rexile.ui.Screen
 import dev.rexile.ui.SessionsScreen
@@ -205,6 +207,16 @@ private fun Root(c: Controller, opening: Boolean) {
     val theme = remember(settings, system, customs) { graph.theme(settings) }
 
     LaunchedEffect(theme, settings.boldBright, settings.forcePalette, settings.improveContrast) { graph.restyle() }
+    LaunchedEffect(settings.colorScheme) {
+        // For what Android draws itself: the splash screen and the menu over selected text. It remembers this.
+        if (android.os.Build.VERSION.SDK_INT >= 31) c.context.getSystemService(android.app.UiModeManager::class.java).setApplicationNightMode(
+            when (settings.colorScheme) {
+                ColorSchemePref.Auto -> android.app.UiModeManager.MODE_NIGHT_AUTO
+                ColorSchemePref.Light -> android.app.UiModeManager.MODE_NIGHT_NO
+                ColorSchemePref.Dark -> android.app.UiModeManager.MODE_NIGHT_YES
+            },
+        )
+    }
     LaunchedEffect(Unit) { graph.performs.collect { (hub, p) -> c.perform(hub, p) } }
     LaunchedEffect(Unit) {
         // Settings and other screens over a terminal don't change where to come back to. The list of sessions does.
@@ -214,6 +226,7 @@ private fun Root(c: Controller, opening: Boolean) {
     RecentShortcuts(c)
 
     RexileTheme(theme, dark, settings.tintWithTheme) {
+        SystemBars(c)
         BackHandler(c.stack.size > 1) { c.back() }
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val wide = maxWidth >= 840.dp
@@ -276,6 +289,21 @@ private fun Root(c: Controller, opening: Boolean) {
             var opened by remember { mutableStateOf(!opening) }
             if (!opened) Opening(dark) { opened = true }
         }
+    }
+}
+
+/** Android colors the icons of its bars for its own light or dark mode, and the app can be in the other one. */
+@Composable
+private fun SystemBars(c: Controller) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val light = !rx.isDark
+    // Terminals and the overview look after their status bar.
+    val own = c.current is Screen.Terminal || c.current is Screen.Overview
+    val black = c.current is Screen.Overview
+    LaunchedEffect(light, own, black) {
+        val bars = (view.context as? android.app.Activity)?.window?.let { androidx.core.view.WindowCompat.getInsetsController(it, view) } ?: return@LaunchedEffect
+        bars.isAppearanceLightNavigationBars = light && !black
+        if (!own) bars.isAppearanceLightStatusBars = light
     }
 }
 
