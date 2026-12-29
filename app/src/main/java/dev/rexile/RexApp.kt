@@ -180,6 +180,9 @@ class Graph(private val app: Application) {
 
     private fun nudge() = hubList.value.forEach { if (it.state.value.link != LinkState.Online) it.nudge() }
 
+    /** Tries one address of a host that's still being edited, and leaves nothing behind on the server. */
+    suspend fun probe(host: dev.rexile.data.Host, address: String): Probe = probe(router, host, address, clientInfo())
+
     private fun clientInfo() = ClientInfo(
         "Rexile", BuildConfig.VERSION_NAME, settings.value.deviceLabel.ifBlank { Build.MODEL ?: "Android" },
     )

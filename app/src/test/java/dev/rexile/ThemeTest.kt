@@ -2,6 +2,7 @@ package dev.rexile
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import dev.rexile.data.Settings
 import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
 import dev.rexile.term.contrast
@@ -80,5 +81,15 @@ class ThemeTest {
         assertEquals(0xFF010101.toInt(), t.cursorText)
         assertEquals(0xFFFEFEFE.toInt(), t.selectionText)
         assertEquals(t, Themes.fromGhostty("x", Themes.toGhostty(t)))
+    }
+
+    @Test fun choosingAThemeRemembersIt() {
+        val (dark, light) = Themes.builtIn
+        val s = Settings(followRex = true).withTheme(dark).withTheme(light).withTheme(dark)
+        assertEquals(listOf(dark.name, light.name), s.recentThemes)
+        assertEquals(false, s.followRex)
+        assertEquals(dark.name to light.name, s.darkTheme to s.lightTheme)
+        val many = Themes.library.take(30).fold(Settings()) { o, t -> o.withTheme(t) }
+        assertEquals(12, many.recentThemes.size)
     }
 }

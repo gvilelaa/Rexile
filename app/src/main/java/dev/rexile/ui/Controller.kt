@@ -40,7 +40,9 @@ sealed interface Screen {
     /** The first steps, whose state is in [Controller.setup]. */
     data object Setup : Screen
     data class HostEditor(val hostId: String?, val address: String = "", val name: String = "") : Screen
-    data class Settings(val page: String = "root") : Screen
+
+    /** [find] is the name of a setting on the page, which it goes to and lights up. */
+    data class Settings(val page: String = "root", val find: String? = null) : Screen
     data class ThemeEditor(val name: String, val duplicate: Boolean) : Screen
 }
 
@@ -110,6 +112,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     internal val drafts = mutableMapOf<Pair<String, String>, ComposerDraft>()
     val snackbar = SnackbarHostState()
     var palette by mutableStateOf<PalettePage?>(null)
+
+    /** Where someone was in the settings, and what they haven't saved there yet. */
+    internal val desk = SettingsDesk()
 
     /** Whether the map of the tab's panes is open. */
     var arranging by mutableStateOf(false)

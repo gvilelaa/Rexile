@@ -248,6 +248,8 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
         SystemBars(c)
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val wide = maxWidth >= 840.dp
+            val roomy = maxWidth >= SETTINGS_WIDE
+            LaunchedEffect(roomy) { c.settingsTurned(roomy) }
             val top = c.current
             val hosts by graph.hubs.collectAsStateWithLifecycle()
             val beside = wide && hosts.isNotEmpty() && (top is Screen.Sessions || top is Screen.Terminal)
@@ -302,7 +304,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
                 Shelf(c, change)
                 change.AnimatedContent(
                     // Switching panes animates inside the terminal screen, not here.
-                    contentKey = { if (it is Screen.Terminal) "terminal" else it },
+                    contentKey = { if (it is Screen.Terminal) "terminal" else if (roomy && c.inSettings(it)) "settings" else it },
                     transitionSpec = {
                         val move = if (targetState is Screen.Overview) {
                             // The view draws back from the terminal until its neighbors are in sight, and goes in again.
@@ -329,9 +331,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
                         is Screen.Overview -> OverviewScreen(c, s)
                         Screen.Scanner -> ScannerScreen(c)
                         Screen.Setup -> SetupScreen(c, intro = opening)
-                        is Screen.HostEditor -> HostEditorScreen(c, s)
-                        is Screen.Settings -> SettingsScreen(c, s.page)
-                        is Screen.ThemeEditor -> ThemeEditorScreen(c, s)
+                        is Screen.HostEditor, is Screen.Settings, is Screen.ThemeEditor -> if (roomy && c.inSettings(s)) SettingsBeside(c, c.current.takeIf(c::inSettings) ?: s) else SettingsAlone(c, s)
                     } }
                 }
             }

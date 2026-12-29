@@ -232,7 +232,7 @@ fun KeyBar(
 private fun KeyGroup(ink: Ink, content: @Composable RowScope.() -> Unit) =
     Row(Modifier.clip(CircleShape).background(ink.chip).padding(3.dp), verticalAlignment = Alignment.CenterVertically, content = content)
 
-private fun symbolOf(k: BarKey): ImageVector? = when (k) {
+internal fun symbolOf(k: BarKey): ImageVector? = when (k) {
     BarKey.Esc -> Glyphs.Escape
     BarKey.Ctrl -> Glyphs.Control
     BarKey.Alt -> Glyphs.Option
@@ -377,7 +377,7 @@ private fun Key(
 
 /** A knob that sends arrows. A flick sends one, and holding it to a side repeats. */
 @Composable
-private fun Joystick(settings: Settings, ink: Ink, onArrow: (String) -> Unit) {
+internal fun Joystick(settings: Settings, ink: Ink, onArrow: (String) -> Unit) {
     val send by rememberUpdatedState(onArrow)
     var knob by remember { mutableStateOf(Offset.Zero) }
     var dir by remember { mutableStateOf<String?>(null) }

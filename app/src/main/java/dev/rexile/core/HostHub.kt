@@ -25,6 +25,15 @@ internal fun reconnectDelay(attempt: Int, fatal: Boolean, background: Boolean): 
     else -> longArrayOf(300, 1_500, 4_000, 8_000, 15_000, 30_000, 60_000)[(attempt - 1).coerceIn(0, 6)]
 }
 
+/** What went wrong with a connection to the host called [name], in words. */
+internal fun readable(e: Throwable, name: String): String = when (e) {
+    is java.net.UnknownHostException -> "Can’t find $name. If it’s on a tailnet, turn on Tailscale."
+    is java.net.ConnectException, is java.net.NoRouteToHostException -> "Nothing answered at that address."
+    is java.net.SocketTimeoutException, is kotlinx.coroutines.TimeoutCancellationException -> "The server took too long to answer."
+    is javax.net.ssl.SSLException -> "The server’s certificate isn’t valid for that address."
+    else -> e.message ?: e.javaClass.simpleName
+}
+
 /** How long an answer may take. A network that has shown itself to be slow gets longer. */
 internal fun patience(rttMs: Long, unansweredBytes: Long, hurry: Boolean): Long =
     (if (hurry) (rttMs * 5).coerceIn(4_000, 12_000) else (rttMs * 10).coerceIn(10_000, 25_000)) + unansweredBytes / 10
@@ -367,13 +376,7 @@ class HostHub(
         }
     }
 
-    private fun readable(e: Throwable): String = when (e) {
-        is java.net.UnknownHostException -> "Can’t find ${host.name}. If it’s on a tailnet, turn on Tailscale."
-        is java.net.ConnectException, is java.net.NoRouteToHostException -> "Nothing answered at that address."
-        is java.net.SocketTimeoutException, is kotlinx.coroutines.TimeoutCancellationException -> "The server took too long to answer."
-        is javax.net.ssl.SSLException -> "The server’s certificate isn’t valid for that address."
-        else -> e.message ?: e.javaClass.simpleName
-    }
+    private fun readable(e: Throwable) = readable(e, host.name)
 
     /** Connects, stays until the connection ends, and returns why it did. */
     private suspend fun session(): Throwable {

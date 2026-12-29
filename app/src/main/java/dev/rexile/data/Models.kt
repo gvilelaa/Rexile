@@ -152,6 +152,8 @@ data class Settings(
     val rexFrom: String = "",
     val lightTheme: String = "Rexile Light",
     val darkTheme: String = "Rexile Dark",
+    /** Themes that someone chose, newest first. */
+    val recentThemes: List<String> = emptyList(),
     // Terminal
     val font: String = "JetBrains Mono",
     val fontSize: Float = 12f,
@@ -220,7 +222,7 @@ data class Settings(
     }
 
     /** Chooses a theme for the light or the dark mode, whichever it's for, and stops following Rex. */
-    fun withTheme(t: TermTheme) = if (t.isDark) copy(darkTheme = t.name, followRex = false) else copy(lightTheme = t.name, followRex = false)
+    fun withTheme(t: TermTheme) = (if (t.isDark) copy(darkTheme = t.name) else copy(lightTheme = t.name)).copy(followRex = false, recentThemes = (listOf(t.name) + (recentThemes - t.name)).take(12))
 
     fun withTrail(t: CursorTrail) = copy(cursorTrail = t, lastTrail = if (t == CursorTrail.Off) lastTrail else t)
 

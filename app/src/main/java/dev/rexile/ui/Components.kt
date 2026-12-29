@@ -356,7 +356,7 @@ fun Menu(open: Boolean, onClose: () -> Unit, offset: DpOffset = DpOffset(0.dp, 6
 @Composable
 fun Group(title: String? = null, footer: String? = null, modifier: Modifier = Modifier, fluid: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.cascade().fillMaxWidth().padding(bottom = 24.dp)) {
-        if (title != null) Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp), color = rx.secondary, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
+        if (title != null) Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp), color = rx.secondary, modifier = Modifier.fillMaxWidth().spotted(title).padding(start = 16.dp, bottom = 8.dp).semantics { heading() })
         Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(rx.card).then(if (fluid && animated()) Modifier.animateContentSize(Motion.size()) else Modifier), content = content)
         if (footer != null) Text(footer, style = MaterialTheme.typography.bodySmall, color = rx.tertiary, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 9.dp))
     }
@@ -369,23 +369,23 @@ fun RowDivider(inset: Dp = 16.dp) = HorizontalDivider(Modifier.padding(start = i
 fun SettingRow(
     title: String, subtitle: String? = null, icon: @Composable (() -> Unit)? = null, value: String? = null, onClick: (() -> Unit)? = null,
     chevron: Boolean = onClick != null, danger: Boolean = false, source: MutableInteractionSource = remember { MutableInteractionSource() }, trailing: @Composable (RowScope.() -> Unit)? = null,
+) = RowBody(title, subtitle, icon, value, if (onClick != null) Modifier.clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick) else Modifier, chevron, danger, source, trailing)
+
+@Composable
+private fun RowBody(title: String, subtitle: String?, icon: @Composable (() -> Unit)?, value: String?, press: Modifier, chevron: Boolean, danger: Boolean, source: MutableInteractionSource, trailing: @Composable (RowScope.() -> Unit)?) = Row(
+    Modifier.fillMaxWidth().spotted(title).then(press).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
-    Row(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(source, LocalIndication.current, onClick = onClick) else Modifier).heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (icon != null) {
-            Box(Modifier.springy(source, 0.9f)) { icon() }
-            Spacer(Modifier.width(14.dp))
-        }
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = if (danger) rx.danger else rx.content)
-            if (subtitle != null) Text(subtitle, Modifier.padding(top = 1.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
-        }
-        if (value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 170.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (trailing != null) trailing()
-        if (chevron) Icon(Glyphs.ChevronRight, null, Modifier.leaning(source).padding(start = 6.dp).size(17.dp), tint = rx.tertiary)
+    if (icon != null) {
+        Box(Modifier.springy(source, 0.9f)) { icon() }
+        Spacer(Modifier.width(14.dp))
     }
+    Column(Modifier.weight(1f)) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = if (danger) rx.danger else rx.content)
+        if (subtitle != null) Text(subtitle, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
+    }
+    if (value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 170.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (trailing != null) trailing()
+    if (chevron) Icon(Glyphs.ChevronRight, null, Modifier.leaning(source).padding(start = 6.dp).size(17.dp), tint = rx.tertiary)
 }
 
 /** A switch whose thumb leans the way it will go while it's held. [row] is what else presses it, such as the row it's in. */
@@ -426,18 +426,24 @@ fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = M
     }
 }
 
+/** The whole row is the switch, for a finger and for a screen reader alike. */
 @Composable
 fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
     val feel = LocalFeel.current
-    SettingRow(title, subtitle, onClick = { feel(if (checked) Feel.Off else Feel.On); onChange(!checked) }, chevron = false, source = source) { Toggle(checked, onChange, Modifier.padding(start = 12.dp), source) }
+    RowBody(
+        title, subtitle, null, null, Modifier.toggleable(checked, source, LocalIndication.current, role = Role.Switch) { feel(if (it) Feel.On else Feel.Off); onChange(it) }, chevron = false, danger = false, source,
+    ) { Box(Modifier.padding(start = 12.dp).clearAndSetSemantics {}) { Toggle(checked, onChange, row = source) } }
 }
 
 @Composable
 fun <T> ChoiceRows(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) = options.forEachIndexed { i, (v, label) ->
     if (i > 0) RowDivider()
     val tap = LocalTap.current
-    SettingRow(label, onClick = { if (v != selected) tap(false); onSelect(v) }, chevron = false) { Tick(v == selected) }
+    val source = remember { MutableInteractionSource() }
+    RowBody(
+        label, null, null, null, Modifier.selectable(v == selected, source, LocalIndication.current, role = Role.RadioButton) { if (v != selected) tap(false); onSelect(v) }, chevron = false, danger = false, source,
+    ) { Tick(v == selected) }
 }
 
 /** A row that copies something, and says so where it was tapped. */
@@ -469,15 +475,15 @@ fun <T> MenuRow(title: String, options: List<Pair<T, String>>, selected: T, subt
 
 /** A few choices that fit on one line under their name. */
 @Composable
-fun <T> SegmentRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-    Text(title, Modifier.padding(bottom = 9.dp), style = MaterialTheme.typography.bodyLarge)
+fun <T> SegmentRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) = Column(Modifier.fillMaxWidth().spotted(title).padding(horizontal = 16.dp, vertical = 13.dp)) {
+    Text(title, Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.bodyLarge)
     Segments(options, selected, onSelect)
 }
 
 @Composable
 fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int = 0, show: (Float) -> String, live: Boolean = false, onChange: (Float) -> Unit) {
     var at by remember(value) { mutableFloatStateOf(value) }
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 7.dp)) {
+    Column(Modifier.fillMaxWidth().spotted(title).padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 7.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Text(show(at), Modifier.clip(RoundedCornerShape(8.dp)).background(rx.control).padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMono.current), color = rx.secondary)
@@ -486,12 +492,16 @@ fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float
     }
 }
 
+/** An icon on a tile of the app's own colors. It gets another tone only to say something, such as yellow for what needs a look. */
 @Composable
-fun IconTile(icon: ImageVector, from: Long, to: Long, size: Dp = 29.dp) = Box(
-    Modifier.size(size).clip(RoundedCornerShape(size * 0.27f)).background(Brush.verticalGradient(listOf(Color(from), Color(to))))
-        .border(0.75.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.3f), Color.White.copy(alpha = 0.05f))), RoundedCornerShape(size * 0.27f)),
-    contentAlignment = Alignment.Center,
-) { Icon(icon, null, Modifier.size(size * 0.58f), tint = Color.White) }
+fun IconTile(icon: ImageVector, size: Dp = 34.dp, tint: Color = rx.content, back: Color = rx.control) = Box(
+    Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(back).border(0.75.dp, rx.sheen, RoundedCornerShape(size * 0.3f)), contentAlignment = Alignment.Center,
+) { SwapIcon(icon, tint, Modifier.size(size * 0.54f)) }
+
+/** The same tile. It had a gradient of its own once, which [from] and [to] still say. */
+@Suppress("UNUSED_PARAMETER")
+@Composable
+fun IconTile(icon: ImageVector, from: Long, to: Long, size: Dp = 34.dp) = IconTile(icon, size)
 
 /** Fades a list out under what floats over its end. */
 @Composable
@@ -502,19 +512,21 @@ fun Fade(height: Dp, modifier: Modifier = Modifier, down: Boolean = true, color:
 
 /**
  * A page whose title starts out large and folds into the bar once it's scrolled. A page that scrolls by itself, such as a
- * long list, passes [scroll] false and gives the bar its small title from the start, or [folded] to say when.
+ * long list, passes [scroll] false and gives the bar its small title from the start, or [folded] to say when. [at] is where
+ * it's scrolled to, for one that has to be there again on the way back. Text reads best up to the usual [width].
  */
 @Composable
-fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, scroll: Boolean = true, subtitle: String? = null, back: Boolean = true, folded: (() -> Boolean)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val state = rememberScrollState()
+fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, scroll: Boolean = true, subtitle: String? = null, back: Boolean = true, folded: (() -> Boolean)? = null, at: ScrollState? = null, width: Dp = 720.dp, content: @Composable ColumnScope.() -> Unit) {
+    val state = at ?: rememberScrollState()
     val edge = with(LocalDensity.current) { 44.dp.toPx() }
-    val small by remember(scroll, folded) { derivedStateOf { if (folded != null) folded() else !scroll || state.value > edge } }
+    val low = lowWindow()
+    val small by remember(scroll, folded, low) { derivedStateOf { if (low) true else if (folded != null) folded() else !scroll || state.value > edge } }
     val k = animateFloatAsState(if (small) 1f else 0f, moving(spring(0.9f, 520f)), label = "title")
     Column(Modifier.fillMaxSize().background(rx.page).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.align(Alignment.CenterHorizontally).widthIn(max = width).fillMaxWidth().height(60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             if (back) RoundButton(Glyphs.ChevronLeft, "Back", onBack, size = 44.dp)
             Text(
-                title, Modifier.weight(1f).padding(horizontal = 14.dp).graphicsLayer { alpha = k.value.coerceIn(0f, 1f); translationY = (1f - k.value) * 10.dp.toPx() }.then(if (small) Modifier else Modifier.clearAndSetSemantics {}),
+                title, Modifier.weight(1f).padding(start = if (back) 14.dp else 4.dp, end = 14.dp).graphicsLayer { alpha = k.value.coerceIn(0f, 1f); translationY = (1f - k.value) * 10.dp.toPx() }.then(if (small) Modifier else Modifier.clearAndSetSemantics {}),
                 style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
             actions()
@@ -522,7 +534,7 @@ fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> 
         Box(Modifier.fillMaxWidth().weight(1f)) {
             val inner = Modifier.fillMaxSize()
             Column(if (scroll) inner.verticalScroll(state) else inner, horizontalAlignment = Alignment.CenterHorizontally) {
-                Column(Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp).padding(top = if (scroll) 6.dp else 0.dp)) {
+                Column(Modifier.widthIn(max = width).padding(horizontal = 16.dp).padding(top = if (scroll) 6.dp else 0.dp)) {
                     if (scroll) PageTitle(title, subtitle)
                     content()
                     if (scroll) Spacer(Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp))
@@ -533,9 +545,13 @@ fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> 
     }
 }
 
+/** A phone on its side has no height to spare for large titles, so the bar has them from the start. */
+@Composable
+private fun lowWindow() = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+
 /** The large title of a page, for pages that scroll by themselves and put it first in their list. */
 @Composable
-fun PageTitle(title: String, subtitle: String? = null) = Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 18.dp)) {
-    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+fun PageTitle(title: String, subtitle: String? = null) = Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = if (lowWindow() && subtitle == null) 6.dp else 18.dp)) {
+    if (!lowWindow()) Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
     if (subtitle != null) Text(subtitle, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
 }
