@@ -6,7 +6,8 @@
 | Go | `tsbridge` | Go |
 | Connected | `app/src/androidTest` | A device or emulator, and a Rex server |
 
-CI runs the first two, with Android lint and `shellcheck`. The connected tests run by hand.
+CI runs the first two, with Android lint and `shellcheck`. It also builds the instrumentation APK.
+Run the connected tests by hand on a disposable device.
 
 ## Unit tests
 
@@ -14,6 +15,7 @@ CI runs the first two, with Android lint and `shellcheck`. The connected tests r
 ./gradlew :app:testDebugUnitTest
 ./gradlew :app:lintDebug
 (cd tsbridge && go test ./...)
+(cd tsbridge && go test -tags "$(paste -sd, build-tags.txt)" ./...)
 ```
 
 They cover addresses, the protocol, layouts, key bindings, suggestions, themes and program detection.
@@ -33,13 +35,17 @@ scripts/test-server.sh &        # a throwaway server on 127.0.0.1:7399, apart fr
 | Test | What it checks |
 | --- | --- |
 | `LiveServerTest` | Streams, input order, layouts, files, forwards, undo, alerts and actions |
-| `AlertActionsTest` | That an alert answers its own question and no other |
+| `AlertActionsTest` | An alert answers only its own question. Its timeout leaves the next question available, including on Android 10. |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
 | `OnboardingTest` | The setup, and windows |
 | `ProgramIconTest` | That every program icon loads |
 | `SshTest` | Keys, jump hosts and host key refusal |
-| `NetworkCostTest`, `RenderCostTest` | What connecting and drawing cost |
+| `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
+| `StorageTest` | Migrations, interrupted writes, retry, insufficient space and cleanup of failed downloads |
+| `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent histories, saved layouts and recovery from partial and full network loss |
+| `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
+| `RenderedRowsTest` | Compare the hardware-rendered pixels of a reused terminal view with a fresh drawing after edits and scrolling |
 
 ### SSH
 
@@ -58,8 +64,10 @@ The test posts an alert with the app closed, then disconnects and checks that a 
 
 ### Costs
 
-`NetworkCostTest` and `RenderCostTest` write their numbers to the log: `adb logcat -s COST`. Compare runs on the same
-device only. [Performance](performance.md) has earlier results.
+The cost tests log their measurements under `COST`. Compare runs on the same device, build type and
+server fixture. [Performance](performance.md) describes how to repeat the comparisons. Check instrumentation
+status codes in raw output (`am instrument -r -w`). A missing server, a server without preview features or
+missing permission can turn a test into an assumption skip (`-4`) even when the summary says `OK`.
 
 ### One emulator, one class
 

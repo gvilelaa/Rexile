@@ -59,10 +59,15 @@ class OnboardingTest {
     /** Goes down the page on screen until [text] is in view. */
     private fun scrollTo(text: String): Unit = repeat(6) {
         SystemClock.sleep(400)
+        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
         val root = automation.rootInActiveWindow ?: return@repeat
         if (match(root, text, exact = true) != null) return
-        fun page(n: AccessibilityNodeInfo): AccessibilityNodeInfo? = if (n.isScrollable) n else (0 until n.childCount).firstNotNullOfOrNull { n.getChild(it)?.let(::page) }
-        page(root)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+        // SCROLL_FORWARD on the theme carousel skips a whole screen of swatches. Only
+        // advance the vertical page that can hide the row on a short display.
+        val down = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
+        fun page(n: AccessibilityNodeInfo): AccessibilityNodeInfo? = if (down in n.actionList) n else
+            (0 until n.childCount).firstNotNullOfOrNull { n.getChild(it)?.let(::page) }
+        page(root)?.performAction(down.id)
     }
 
     private fun click(text: String) {
@@ -240,6 +245,8 @@ class OnboardingTest {
         click("Address")
         type("http://10.0.2.2:1")
         click("Connect")
+        find("Change the address")
+        scrollTo("What went wrong")
         find("What went wrong")
         click("Change the address")
         // The failed one doesn't stay behind.
@@ -251,11 +258,13 @@ class OnboardingTest {
         click("Continue")
         find("Wherever I am")
         reopen()
+        scrollTo("Only while Rexile is open")
         click("Only while Rexile is open")
         click("Continue")
         find("Make it yours")
         assertFalse(store.settings.value.keepConnected)
         click("Dark")
+        scrollTo("Tokyo Night")
         click("Tokyo Night")
         SystemClock.sleep(300)
         assertEquals("TokyoNight", store.settings.value.darkTheme)

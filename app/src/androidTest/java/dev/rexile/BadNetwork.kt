@@ -23,11 +23,17 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
     val connections = AtomicInteger()
     val bytesUp = AtomicLong()
     val bytesDown = AtomicLong()
+    private val forwardedUp = AtomicLong()
 
     /** Methods called, and other WebSocket messages by kind, with how many of each. */
     val sent = ConcurrentHashMap<String, AtomicInteger>()
 
-    private class Link(val a: Socket, val b: Socket) { @Volatile var dead = false }
+    private class Link(val a: Socket, val b: Socket) {
+        @Volatile var dead = false
+        @Volatile var lostUplink = false
+        @Volatile var control = false
+        fun blocked(from: Socket) = dead || (lostUplink && from === a)
+    }
     private val links = Collections.synchronizedSet(HashSet<Link>())
 
     init {
@@ -44,7 +50,7 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                             Thread.sleep(delayMs * 2)
                             val link = Link(a, Socket(host, port).apply { tcpNoDelay = true })
                             links += link
-                            carry(link, a, link.b, bytesUp, Frames())
+                            carry(link, a, link.b, bytesUp, Frames(link))
                             carry(link, link.b, a, bytesDown, null)
                         }.onFailure { runCatching { a.close() } }
                     }
@@ -64,7 +70,7 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                     if (n < 0) break
                     count.addAndGet(n.toLong())
                     frames?.add(buf, n)
-                    if (!link.dead) queue.put(System.nanoTime() + delayMs * 1_000_000 to buf.copyOf(n))
+                    if (!link.blocked(from)) queue.put(System.nanoTime() + delayMs * 1_000_000 to buf.copyOf(n))
                 }
             }
             queue.put(System.nanoTime() + delayMs * 1_000_000 to ByteArray(0))
@@ -76,9 +82,10 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                     val (due, data) = queue.take()
                     val wait = due - System.nanoTime()
                     if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
-                    if (link.dead) continue
                     if (data.isEmpty()) break
+                    if (link.blocked(from)) continue
                     out.write(data)
+                    if (from === link.a) forwardedUp.addAndGet(data.size.toLong())
                 }
             }
             if (!link.dead) { runCatching { from.close() }; runCatching { to.close() }; links -= link }
@@ -86,15 +93,17 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
     }
 
     /** Reads the app's masked WebSocket frames far enough to name them. */
-    private inner class Frames {
+    private inner class Frames(private val link: Link) {
         private var rest = ByteArray(0)
         private var open = false
 
         fun add(b: ByteArray, n: Int) {
             rest += b.copyOf(n)
             if (!open) {
-                val i = String(rest, Charsets.ISO_8859_1).indexOf("\r\n\r\n")
+                val header = String(rest, Charsets.ISO_8859_1)
+                val i = header.indexOf("\r\n\r\n")
                 if (i < 0) return
+                link.control = header.startsWith("GET /api/control ")
                 open = true
                 rest = rest.copyOfRange(i + 4, rest.size)
             }
@@ -130,8 +139,11 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
 
     val messages get() = sent.values.sumOf { it.get() }
 
+    /** Seeing a method in the proxy's input doesn't mean it has left the delay queue yet. */
+    fun forwarded(method: String) = sent.containsKey(method) && forwardedUp.get() >= bytesUp.get()
+
     fun reset() {
-        connections.set(0); bytesUp.set(0); bytesDown.set(0); sent.clear()
+        connections.set(0); bytesUp.set(0); bytesDown.set(0); forwardedUp.set(0); sent.clear()
     }
 
     /** Ends every connection, as a network that's lost does. */
@@ -142,6 +154,12 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
 
     /** Lets today's connections go silent without ending them, as a change of network can. New ones work. */
     fun strand() = synchronized(links) { links.forEach { it.dead = true } }
+
+    /** Keep data flowing on the other sockets even though control requests no longer get through. */
+    fun strandControl(uplinkOnly: Boolean = false) = synchronized(links) {
+        val control = links.single { it.control }
+        if (uplinkOnly) control.lostUplink = true else control.dead = true
+    }
 
     fun close() {
         up = false
