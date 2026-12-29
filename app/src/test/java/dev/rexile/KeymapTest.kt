@@ -6,6 +6,7 @@ import dev.rexile.core.KeyInput
 import dev.rexile.core.KeySpec
 import dev.rexile.core.Keymap
 import dev.rexile.core.RexJson
+import dev.rexile.core.ServerOs
 import dev.rexile.ui.Shortcuts
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
@@ -101,5 +102,13 @@ class KeymapTest {
         assertEquals(emptyList<String>(), one.prefix)
         assertEquals(KeyEngine.Outcome.Taken, e.press(KeyInput.parse("ctrl+x")!!))
         assertEquals(listOf("ctrl+x"), (e.press(KeyInput.parse("ctrl+s")!!) as KeyEngine.Outcome.Run).prefix)
+    }
+
+    @Test fun readsTheServersSystem() {
+        assertEquals(ServerOs.Mac, ServerOs.of("darwin_arm64"))
+        assertEquals(ServerOs.Windows, ServerOs.of("windows_amd64"))
+        assertEquals(ServerOs.Linux, ServerOs.of("linux_arm64"))
+        assertEquals(ServerOs.Linux, ServerOs.of("freebsd_amd64"))
+        assertNull(ServerOs.of(null))
     }
 }

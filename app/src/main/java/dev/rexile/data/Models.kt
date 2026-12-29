@@ -1,5 +1,6 @@
 package dev.rexile.data
 
+import dev.rexile.core.ServerOs
 import dev.rexile.core.ActivityState
 import dev.rexile.core.RexJson
 import dev.rexile.term.TermTheme
@@ -37,6 +38,8 @@ data class Host(
     val startupCommand: String = "",
     val shell: String = "",
     val forwards: List<PortForward> = emptyList(),
+    /** What the server said it runs on the last time, which counts while it's away. */
+    val os: ServerOs? = null,
 )
 
 @Serializable

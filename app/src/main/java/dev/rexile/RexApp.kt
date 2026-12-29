@@ -344,6 +344,11 @@ class Graph(private val app: Application) {
             launch { hub.state.map { it.link == LinkState.Online }.distinctUntilChanged().collect { up -> if (!up) prompts.update { l -> l.filterNot { it.hub === hub } } } }
             launch { hub.state.map { it.blocks }.distinctUntilChanged().collect { notifier.settle(hub, it) } }
             launch { hub.visibleBlocks.collect { on -> on.forEach { notifier.seen(hub, it) } } }
+            // Saves what the server runs on. Watching the list too restores it after an edit that had an older copy.
+            launch {
+                combine(hub.state.map { it.os }.distinctUntilChanged(), store.hosts.flow) { os, hosts -> hosts.firstOrNull { it.id == hub.host.id && os != null && it.os != os }?.copy(os = os) }
+                    .collect { it?.let(store::putHost) }
+            }
             hub.signals.collect { s ->
                 when (s) {
                     is HubSignal.Status -> {

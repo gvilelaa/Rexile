@@ -40,6 +40,8 @@ data class HostState(
     val blockedByRules: Boolean = false,
     val route: String? = null,
     val serverVersion: String? = null,
+    /** Null until the server says. */
+    val os: ServerOs? = null,
     val serverHostId: String? = null,
     val apiRevision: Int? = null,
     val hostsRevision: Long = 0,
@@ -531,7 +533,7 @@ class HostHub(
         if (run == null || run != versionFrom || mutable.value.serverVersion == null) launch {
             runCatching { conn.call("server.version") }.getOrNull()?.let { v ->
                 versionFrom = run
-                mutable.update { it.copy(serverVersion = v.str("rex_version") ?: v.str("version")) }
+                mutable.update { it.copy(serverVersion = v.str("rex_version") ?: v.str("version"), os = ServerOs.of(v.str("platform")) ?: it.os) }
             }
         }
         launch { loadKeymap(conn, status?.obj("config")?.let { Triple(run, it.long("generation"), it.str("hash")) }) }

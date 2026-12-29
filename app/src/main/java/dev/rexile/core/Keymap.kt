@@ -5,6 +5,21 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
+/** The system a server runs on. */
+enum class ServerOs {
+    Mac, Windows, Linux;
+
+    companion object {
+        /** Reads the platform of server.version, such as darwin_arm64. Anything else that isn't Windows is a Unix like Linux. */
+        fun of(platform: String?): ServerOs? = when (platform?.substringBefore('_')) {
+            null, "" -> null
+            "darwin" -> Mac
+            "windows" -> Windows
+            else -> Linux
+        }
+    }
+}
+
 /** A key with its modifiers, written the way Rex's config file does: ctrl+shift+p, or ctrl+[KeyP] by position. */
 object KeySpec {
     private val order = listOf("ctrl", "alt", "shift", "cmd")
