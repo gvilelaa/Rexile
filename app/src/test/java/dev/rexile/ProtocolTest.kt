@@ -1,5 +1,7 @@
 package dev.rexile
 
+import dev.rexile.core.*
+import dev.rexile.ui.TabRow
 import dev.rexile.core.ActivityState
 import dev.rexile.core.BlockInfo
 import dev.rexile.core.Handshake
@@ -110,6 +112,18 @@ class ProtocolTest {
         assertEquals("Node.js", p("node", "/srv/app/server.js"))
         assertEquals("Shell", p("-zsh"))
         assertEquals("mytool", p("mytool"))
+    }
+
+    @Test fun namesTabs() {
+        fun row(title: String?, process: String, label: String = "Window 1a2b3c4d"): String {
+            val pane = Pane("b", "shell", TERMINAL, null, Rect4.Full, "l", floating = false, minimized = false)
+            val info = BlockInfo(title = title, process = ProcessInfo(process, "/usr/bin/$process", null, null, "/home/a/Dev/app"))
+            return TabRow(Tab("t", label, "b", null, listOf(pane)), HostState(blocks = mapOf("b" to info)), generated = true).title
+        }
+        assertEquals("Fix the login", row("✳ Fix the login", "claude"))
+        assertEquals("Release", row("✳ Fix the login", "claude", label = "Release"))
+        assertEquals("app", row("a@box:~/Dev/app", "zsh"))
+        assertEquals("Claude Code", row("", "claude"))
     }
 
     @Test fun encodesKeys() {

@@ -68,7 +68,13 @@ class TabRow(val tab: Tab, st: HostState, private val generated: Boolean, privat
 
     /** Rex labels an unnamed tab "Window 1a2b3c4d", which says nothing to a person. */
     private val named = tab.label.takeIf { it.isNotBlank() && !generatedLabel.matches(it) }
-    val title: String = (if (onlyPane != null && tab.panes.size > 1) status?.title else named) ?: pane?.displayName ?: info?.title?.takeIf { !generated && it.isNotBlank() } ?: program.name.ifEmpty { "Terminal" }
+    /** An agent names its terminal after the task, which is no shell title, so it shows either way. */
+    private val said = info?.title?.takeIf { !generated || program.agent }?.let(::withoutMark)?.ifBlank { null }
+    private val split = onlyPane != null && tab.panes.size > 1
+
+    /** The name someone or something gave this, if any did. */
+    val heading: String? = (if (split) status?.title else named) ?: pane?.displayName ?: said
+    val title: String = heading ?: folder(info) ?: program.name.ifEmpty { "Terminal" }
     val detail: String = info?.cwd.orEmpty()
 
     override fun equals(other: Any?) = other is TabRow && other.tab == tab && other.infos == infos && other.generated == generated
@@ -76,6 +82,10 @@ class TabRow(val tab: Tab, st: HostState, private val generated: Boolean, privat
 
     fun matches(q: String, session: String) = q.isBlank() || listOf(title, detail, session, status?.message.orEmpty(), status?.title.orEmpty(), status?.app.orEmpty(), info?.title.orEmpty(), pane?.label.orEmpty()).any { it.contains(q.trim(), ignoreCase = true) }
 }
+
+/** What tells one idle shell from another. */
+private fun folder(info: BlockInfo?): String? =
+    info?.cwd?.takeIf { Programs.find(info) == Programs.shell }?.let { it.trimEnd('/').substringAfterLast('/').ifEmpty { "/" } }
 
 @Composable
 fun rememberNow(): Long {

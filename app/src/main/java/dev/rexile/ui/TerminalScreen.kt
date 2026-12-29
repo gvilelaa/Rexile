@@ -327,6 +327,8 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
         if (menu && st.link == LinkState.Online && pane?.creator == dev.rexile.core.TERMINAL) runCatching { hub.refreshPorts(at.sessionId, at.blockId) }
     }
     val hosts by c.graph.hubs.collectAsStateWithLifecycle()
+    val settings by c.graph.settings.collectAsStateWithLifecycle()
+    val heading = tab?.let { TabRow(it, st, settings.generatedTitles, at.blockId).heading }
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!embedded) RoundButton(Glyphs.ChevronLeft, "Back to sessions", { c.back() }, size = 42.dp, container = ink.chip, tint = ink.text)
         else IconTap(Glyphs.Panels, "Toggle sidebar", { c.run("client.sidebar.toggle") }, tint = ink.soft)
@@ -348,7 +350,7 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
                 Column(Modifier.padding(start = 12.dp)) {
                     Text(
                         buildAnnotatedString {
-                            append(pane?.displayName ?: program.name.ifEmpty { pane?.label ?: "Terminal" })
+                            append(heading ?: program.name.ifEmpty { pane?.label ?: "Terminal" })
                             info?.cwd?.let { withStyle(SpanStyle(color = ink.soft, fontWeight = FontWeight.Medium)) { append(" $it") } }
                         },
                         color = ink.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,

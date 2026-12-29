@@ -186,6 +186,17 @@ fun sameTitle(a: String?, b: String?): Boolean {
     return a.isNotEmpty() && b.isNotEmpty() && !a[0].isLetterOrDigit() && !b[0].isLetterOrDigit() && rest(a) == rest(b)
 }
 
+/** A title without the mark an agent puts in front, which turns while it works. */
+fun withoutMark(title: String): String {
+    var i = 0
+    while (i < title.length) {
+        val c = title.codePointAt(i)
+        if (!Character.isWhitespace(c) && Character.getType(c).toByte().let { it != Character.OTHER_SYMBOL && it != Character.MATH_SYMBOL && it != Character.PRIVATE_USE } && c != '*'.code && c != '·'.code) break
+        i += Character.charCount(c)
+    }
+    return title.substring(i)
+}
+
 /** What a program says with OSC 9;4, the older way to report progress. A null percentage means it's busy. */
 data class ProgressReport(val state: ActivityState, val progress: Int?)
 
