@@ -1,0 +1,66 @@
+# Security policy
+
+Rexile holds the keys to your terminals, so security reports come before everything else.
+
+## Supported versions
+
+Only the latest stable release gets fixes. Pre-releases get them in the next pre-release or stable version.
+
+## Report a vulnerability
+
+Please **don't open a public issue**.
+
+Use **[Report a vulnerability](https://github.com/gvilelaa/Rexile/security/advisories/new)** in the repository's Security
+tab. If that page isn't available to you, open an issue that says only that you have a security report and asks for a
+private channel. Leave out every detail.
+
+A good report has the Rexile version, the Android version, how the phone reaches the server, the steps, and what an
+attacker gains. Remove real addresses, keys and terminal output.
+
+Rexile is maintained in spare time, so there's no guaranteed response time and no bounty. You'll be credited in the
+release notes unless you'd rather not be.
+
+## What's in scope
+
+- The app, its embedded Tailscale node (`tsbridge`) and its native terminal bridge
+- Secrets that leave the phone, or that another app can read
+- Output from a server, a program or a link that makes Rexile do something you didn't ask for
+- Host key checks, sign-ins and the choice of route
+- The published APKs and the scripts that build them
+
+Problems in the Rex server or its own apps go to [Superlogical](https://www.superlogical.com/rex). Problems in Ghostty,
+Tailscale, JSch or another library go to that project, but do say so here if Rexile makes them worse.
+
+## How Rexile protects you
+
+| Risk | What Rexile does |
+| --- | --- |
+| Someone reads the app's files | Secrets are encrypted with AES-256-GCM, with a key that stays in Android Keystore. Backups and device transfers leave the app's data out. |
+| A device SSH key gets copied | The P-256 or P-384 key is created in Android Keystore, in secure hardware where the phone has it, and can't be exported. |
+| A server pretends to be another | SSH host keys are trusted only after you confirm the fingerprint. A key that changes is refused. |
+| Another app uses the embedded Tailscale node | Its SOCKS5 proxy listens on loopback only and asks for credentials. |
+| A link hides where it goes | Rexile asks first when a link's text names another site or when it opens another app. |
+| A program sets the clipboard | A terminal can write to it only while its pane is on screen and in front. |
+| Another device controls the phone's app | Remote Control is off until you turn it on. |
+
+### What it can't protect
+
+- **Plain HTTP on an open network.** `http://` is allowed because Rex uses it inside tailnets, which encrypt the traffic
+  themselves. Anywhere else, use HTTPS, SSH or Tailscale.
+- **A server you don't trust.** Whoever runs the server sees what you type and send there.
+- **An unlocked phone.** Rexile has no lock of its own.
+
+## Check that an APK is genuine
+
+Every release has a `SHA256SUMS.txt`, and every APK is signed with the same certificate:
+
+```
+SHA-256: 8e15c24ad52480fc44a76d879f66e0646b4ea3d43363ba81a6c79138e93ec080
+```
+
+```sh
+sha256sum -c SHA256SUMS.txt
+apksigner verify --print-certs rexile-*-arm64-v8a.apk
+```
+
+Android refuses an update that has another signature.
