@@ -44,8 +44,14 @@ notes() {
   fi
   local dl="$url/releases/download/$tag"
   printf '%s\n\n## 📦 Download\n\n' "$body"
-  printf '[%s](%s/%s), for phones and tablets with Android 10 or later.\n\n' "$apk" "$dl" "$apk"
-  printf '## 🔒 SHA-256 checksum\n\n```\n%s\n```\n\nAlso in [SHA256SUMS.txt](%s/SHA256SUMS.txt).\n' "$(cat "$sums")" "$dl"
+  printf '| File | For |\n| --- | --- |\n'
+  printf '| **[%s](%s/%s)** | Phones and tablets with Android 10 or later, 64-bit ARM |\n' "$apk" "$dl" "$apk"
+  printf '| [SHA256SUMS.txt](%s/SHA256SUMS.txt) | Checking the download |\n\n' "$dl"
+  printf 'New to Rexile? Start with [Getting started](%s/blob/main/docs/getting-started.md).\n\n' "$url"
+  printf '## 🔒 SHA-256 checksum\n\n```\n%s\n```\n\n' "$(cat "$sums")"
+  printf '[Check that an APK is genuine](%s/blob/main/SECURITY.md#check-that-an-apk-is-genuine) also has the fingerprint of the signing certificate.\n' "$url"
+  # The changelog defines its links to the pre-releases at the end, which the release page doesn't have.
+  [ "$heading" = Unreleased ] || printf '\n%s\n' "$(grep -F "[$version-" CHANGELOG.md | grep '^\[[^]]*\]: ' || true)"
   [ -n "$previous" ] || return 0
   printf '\n## 📜 Changes since %s\n\nDated %s. [Compare on GitHub](%s/compare/%s...%s) · [Changelog](%s/blob/main/CHANGELOG.md)\n\n' \
     "${previous#v}" "$(git log -1 --format=%cs)" "$url" "$previous" "$tag" "$url"
@@ -55,7 +61,7 @@ notes() {
 build() {
   unpublished
   local props=keystore.properties
-  [ -f "$props" ] || die "There's no $props. See Build in the README."
+  [ -f "$props" ] || die "There's no $props. See docs/building.md."
   prop() { sed -n "s/^$1=//p" "$props"; }
   local store lineage alias sdk tools
   store="$(prop storeFile)"

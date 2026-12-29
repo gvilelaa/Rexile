@@ -4,8 +4,16 @@ How a version of Rexile is numbered, tried out and published.
 
 ## Version numbers
 
-Rexile follows [Semantic Versioning](https://semver.org). The [table in the README](../README.md#versions) says which
-part goes up. While the first number is 0, anything may still change between releases.
+Rexile follows [Semantic Versioning](https://semver.org). What a release changes for the person
+using it decides which part goes up:
+
+| Number | When | Commits since the last release |
+| --- | --- | --- |
+| Patch, 0.5.1 to **0.5.2** | The same app, but faster, steadier or fixed | No `feat` |
+| Minor, 0.5.2 to **0.6.0** | Something new to use | At least one `feat` |
+| Major, to **1.0.0** | A deliberate step, such as the first stable version or a change that loses settings | A `!` after the type |
+
+If in doubt, choose the smaller one. While the first number is 0, anything may still change between releases.
 
 The version is written once, as `appVersion` in `app/build.gradle.kts`. Android's `versionCode` comes from it:
 `MAJOR × 1000000 + MINOR × 10000 + PATCH × 100 + stage`.
@@ -54,8 +62,10 @@ Only the arm64 APK is published.
    pull request or commit series as the change.
 2. Set `appVersion`. For a stable release, rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`, start an empty
    `[Unreleased]` above it and update the links at the bottom. Pre-releases leave the changelog as it is.
+   Start each section with a sentence or two on what the release is about, on one line, because GitHub's release page keeps
+   every line break. `scripts/release.sh notes` previews the result.
 3. Commit as `chore(release): prepare Rexile X.Y.Z`.
-4. Run the connected tests (see Test in the README).
+4. Run the connected tests (see [Testing](testing.md)).
 5. Run `scripts/release.sh`. It runs the unit tests, builds, signs and writes the checksums.
 6. Install the APK over the last stable one and check that the hosts and settings are still there.
 7. Push, then run `scripts/release.sh publish`. It tags the commit and makes a draft release.
