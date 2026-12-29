@@ -267,7 +267,7 @@ class OnboardingTest {
             val asking = automation.rootInActiveWindow?.packageName?.toString().orEmpty()
             assumeTrue("Android no longer asks", asking.endsWith("permissioncontroller"))
             assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
-            find("Open Android's settings")
+            find("Open Android’s settings")
             click("Continue")
             find("Make it yours")
             assertFalse(store.settings.value.keepConnected)
