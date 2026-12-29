@@ -81,7 +81,8 @@ enum class BarKey(val id: String, val title: String, val label: String, val symb
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun KeyBar(
-    view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, status: ProgramStatus?, composing: Boolean, onComposer: () -> Unit, onPalette: () -> Unit,
+    view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, status: ProgramStatus?, composing: Boolean,
+    blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit,
 ) {
     var panel by remember { mutableStateOf<BarKey?>(null) }
     var tick by remember { mutableIntStateOf(0) }
@@ -132,7 +133,8 @@ fun KeyBar(
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             KeyGroup(ink) {
                 Key("", "Command Palette", ink, icon = Glyphs.Command, onTap = { tap(); onPalette() })
-                Key("", "Composer", ink, icon = Glyphs.Compose, active = composing, onTap = { tap(); onComposer() })
+                if (blockActions) Key("", "Block shortcuts", ink, icon = Glyphs.Keyboard, onTap = { tap(); onBlockActions() })
+                else Key("", "Composer", ink, icon = Glyphs.Compose, active = composing, onTap = { tap(); onComposer() })
             }
             val scroll = rememberScrollState()
             Row(Modifier.weight(1f).clip(CircleShape).background(ink.chip).padding(3.dp).fadeOverflow(scroll).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {

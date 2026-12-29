@@ -8,6 +8,7 @@ import dev.rexile.core.ProcessInfo
 import dev.rexile.core.ProgramStatus
 import dev.rexile.core.Programs
 import dev.rexile.core.RexJson
+import dev.rexile.core.listeningPorts
 import dev.rexile.core.ago
 import dev.rexile.core.parseProgramStatus
 import dev.rexile.core.parseSessionView
@@ -23,6 +24,25 @@ import org.junit.Test
 
 class ProtocolTest {
     private fun json(s: String) = RexJson.parseToJsonElement(s) as JsonObject
+
+    @Test fun usesTerminalUiEvenForCustomCreators() {
+        val view = parseSessionView(json("""{"windows":[{"focused_block_id":"c","layers":[{"blocks":[
+            {"block_id":"a","creator_name":"com.superlogical.terminal"},
+            {"block_id":"b","creator_name":"com.superlogical.fs","flavor":"com.superlogical.fs.browser","ui":["terminal"]},
+            {"block_id":"c","creator_name":"org.example.plugin","ui":["future","terminal"],"availability":{"reason":"offline"}},
+            {"block_id":"d","creator_name":"org.example.headless","ui":["other"]}
+        ]}]}]}"""))
+        val tab = view.tabs.single()
+        assertEquals(listOf("a", "b", "c"), tab.panes.filter { it.isTerminal }.map { it.blockId })
+        assertEquals("Files", tab.panes[1].displayName)
+        assertEquals("offline", tab.primary?.unavailable)
+    }
+
+    @Test fun onlyOffersUsableTcpPorts() {
+        val r = json("""{"ports":[{"port":8080,"protocol":"tcp"},{"port":0,"protocol":"tcp"},{"port":99,"protocol":"udp"},
+            {"port":8080,"protocol":"tcp"},{"port":8081,"protocol":"tcp"},{"port":65536,"protocol":"tcp"}]}""")
+        assertEquals(listOf(8080, 8081), r.listeningPorts())
+    }
 
     @Test fun buildsHandshakeMessages() {
         val hello = Handshake.hello("AAECAwQFBgcICQoLDA0ODw")

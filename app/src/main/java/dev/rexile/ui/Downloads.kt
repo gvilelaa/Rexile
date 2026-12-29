@@ -1,0 +1,96 @@
+package dev.rexile.ui
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.provider.MediaStore
+import android.view.DragEvent
+import androidx.core.graphics.drawable.toDrawable
+import dev.rexile.core.Downloaded
+import dev.rexile.core.TERMINAL
+import dev.rexile.core.plainText
+import dev.rexile.term.TerminalView
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+
+/** Document providers can supply files much larger than memory. Allow cancellation between reads. */
+internal suspend fun InputStream.copyCancellable(out: OutputStream) {
+    val buffer = ByteArray(64 * 1024)
+    while (true) {
+        currentCoroutineContext().ensureActive()
+        val n = read(buffer)
+        if (n < 0) break
+        out.write(buffer, 0, n)
+    }
+}
+
+/** Publish a completed transfer in Downloads without broad storage access or overwriting an existing file. */
+internal suspend fun Downloaded.saveToDownloads(context: Context, type: String): Uri = withContext(Dispatchers.IO) {
+    val resolver = context.contentResolver
+    val values = ContentValues().apply {
+        put(MediaStore.MediaColumns.DISPLAY_NAME, plainText(name).trimStart('.').ifEmpty { "download" })
+        put(MediaStore.MediaColumns.MIME_TYPE, type)
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: throw IOException("Couldn’t create a file in Downloads.")
+    try {
+        val stream = resolver.openOutputStream(uri) ?: throw IOException("Couldn’t open the new file.")
+        stream.use { out -> file.inputStream().use { it.copyCancellable(out) } }
+        currentCoroutineContext().ensureActive()
+        values.clear()
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        if (resolver.update(uri, values, null, null) != 1) throw IOException("Couldn’t finish saving to Downloads.")
+        uri
+    } catch (e: Throwable) {
+        runCatching { resolver.delete(uri, null, null) }.exceptionOrNull()?.let(e::addSuppressed)
+        throw e
+    }
+}
+
+/** Only content URIs covered by Android's drag grant can be sent as files. */
+internal fun ClipData.droppedFiles(): List<Uri>? {
+    if (itemCount == 0) return null
+    return (0 until itemCount).map { index ->
+        getItemAt(index).uri?.takeIf { it.scheme == "content" } ?: return null
+    }.distinct()
+}
+
+/** Send to the shell under the pointer, even when another pane has keyboard focus. */
+internal fun TerminalView.acceptFileDrops(c: Controller) {
+    val activity = c.context as? Activity ?: return
+    setOnDragListener { view, event ->
+        when (event.action) {
+            DragEvent.ACTION_DRAG_STARTED -> {
+                val t = session() ?: return@setOnDragListener false
+                t.hub.state.value.findBlock(t.blockId)?.third?.creator == TERMINAL
+            }
+            DragEvent.ACTION_DRAG_ENTERED -> {
+                view.foreground = 0x4084B6FF.toDrawable()
+                true
+            }
+            DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
+                view.foreground = null
+                true
+            }
+            DragEvent.ACTION_DROP -> {
+                view.foreground = null
+                val t = session() ?: return@setOnDragListener false
+                val pane = t.hub.state.value.findBlock(t.blockId)
+                if (pane?.first?.id != t.sessionId || pane.third.creator != TERMINAL) return@setOnDragListener false
+                val files = event.clipData?.droppedFiles() ?: return@setOnDragListener false
+                val grant = activity.requestDragAndDropPermissions(event) ?: return@setOnDragListener false
+                c.sendFiles(t.hub, t.sessionId, t.blockId, files) { grant.release() }
+                true
+            }
+            else -> true
+        }
+    }
+}

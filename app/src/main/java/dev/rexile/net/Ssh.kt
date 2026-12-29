@@ -86,47 +86,65 @@ private class Wire {
 /** An ECDSA key that lives in the Android Keystore, in secure hardware where there is some. */
 object DeviceKey {
     private const val ALIAS = "rexile.ssh"
-    private const val ALG = "ecdsa-sha2-nistp256"
+    enum class Curve(val bits: Int, val digest: String) {
+        P256(256, KeyProperties.DIGEST_SHA256),
+        P384(384, KeyProperties.DIGEST_SHA384);
+
+        val nameOnWire get() = "nistp$bits"
+        val algorithm get() = "ecdsa-sha2-$nameOnWire"
+    }
+
+    private fun publicKey() = store().getCertificate(ALIAS).publicKey as ECPublicKey
+    private fun curve(key: ECPublicKey) = Curve.entries.single { it.bits == key.params.curve.field.fieldSize }
 
     private fun store() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     fun exists() = store().containsAlias(ALIAS)
     fun delete() = store().deleteEntry(ALIAS)
 
-    fun create() {
+    @Synchronized
+    fun create(curve: Curve = Curve.P256) {
+        check(!exists()) { "This device already has an SSH key." }
         KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
             initialize(
                 KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
-                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
-                    .setDigests(KeyProperties.DIGEST_SHA256)
+                    .setAlgorithmParameterSpec(ECGenParameterSpec("secp${curve.bits}r1"))
+                    .setDigests(curve.digest)
                     .build(),
             )
             generateKeyPair()
         }
     }
 
-    private fun publicBlob(): ByteArray {
-        val w = (store().getCertificate(ALIAS).publicKey as ECPublicKey).w
-        fun fixed(b: BigInteger) = b.toByteArray().let { if (it.size > 32) it.copyOfRange(it.size - 32, it.size) else ByteArray(32 - it.size) + it }
-        return Wire().string(ALG).string("nistp256").string(byteArrayOf(4) + fixed(w.affineX) + fixed(w.affineY)).bytes.toByteArray()
+    private fun publicBlob(key: ECPublicKey): ByteArray {
+        val w = key.w
+        val curve = curve(key)
+        val n = curve.bits / 8
+        fun fixed(b: BigInteger) = b.toByteArray().let { if (it.size > n) it.copyOfRange(it.size - n, it.size) else ByteArray(n - it.size) + it }
+        return Wire().string(curve.algorithm).string(curve.nameOnWire).string(byteArrayOf(4) + fixed(w.affineX) + fixed(w.affineY)).bytes.toByteArray()
     }
 
-    fun publicLine(): String = "$ALG ${Base64.encodeToString(publicBlob(), Base64.NO_WRAP)} rexile"
+    fun publicLine(): String {
+        val key = publicKey()
+        return "${curve(key).algorithm} ${Base64.encodeToString(publicBlob(key), Base64.NO_WRAP)} rexile"
+    }
 
-    val identity = object : Identity {
+    val identity get() = object : Identity {
+        private val key = publicKey()
+        private val curve = curve(key)
         override fun setPassphrase(passphrase: ByteArray?) = true
-        override fun getPublicKeyBlob() = publicBlob()
-        override fun getAlgName() = ALG
+        override fun getPublicKeyBlob() = publicBlob(key)
+        override fun getAlgName() = curve.algorithm
         override fun getName() = "rexile-device-key"
         override fun isEncrypted() = false
         override fun clear() {}
         override fun getSignature(data: ByteArray): ByteArray {
-            val der = Signature.getInstance("SHA256withECDSA").run {
+            val der = Signature.getInstance("SHA${curve.bits}withECDSA").run {
                 initSign(store().getKey(ALIAS, null) as PrivateKey)
                 update(data)
                 sign()
             }
             val (r, s) = derInts(der)
-            return Wire().string(ALG).string(Wire().string(r).string(s).bytes.toByteArray()).bytes.toByteArray()
+            return Wire().string(curve.algorithm).string(Wire().string(r).string(s).bytes.toByteArray()).bytes.toByteArray()
         }
     }
 

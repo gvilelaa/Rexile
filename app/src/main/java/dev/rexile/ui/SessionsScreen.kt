@@ -54,8 +54,8 @@ private enum class Show(val label: String) { All("All"), Waiting("Waiting on you
 
 /** What one row of the list shows: a tab, summed up by the pane that matters most. */
 @androidx.compose.runtime.Immutable
-class TabRow(val tab: Tab, st: HostState, private val generated: Boolean) {
-    internal val infos = tab.panes.map { it to st.blocks[it.blockId] }
+class TabRow(val tab: Tab, st: HostState, private val generated: Boolean, private val onlyPane: String? = null) {
+    private val infos = (if (onlyPane == null) tab.panes else tab.panes.filter { onlyPane == it.blockId }).map { it to st.blocks[it.blockId] }
     private val lead = infos.maxByOrNull { it.second?.status?.state?.priority?.coerceAtLeast(1) ?: 0 }
         ?.takeIf { it.second?.status != null } ?: infos.firstOrNull { it.first.blockId == tab.focusedBlock } ?: infos.firstOrNull()
     val pane = lead?.first
@@ -68,13 +68,13 @@ class TabRow(val tab: Tab, st: HostState, private val generated: Boolean) {
 
     /** Rex labels an unnamed tab "Window 1a2b3c4d", which says nothing to a person. */
     private val named = tab.label.takeIf { it.isNotBlank() && !generatedLabel.matches(it) }
-    val title: String = named ?: info?.title?.takeIf { !generated && it.isNotBlank() } ?: program.name.ifEmpty { "Terminal" }
+    val title: String = (if (onlyPane != null && tab.panes.size > 1) status?.title else named) ?: pane?.displayName ?: info?.title?.takeIf { !generated && it.isNotBlank() } ?: program.name.ifEmpty { "Terminal" }
     val detail: String = info?.cwd.orEmpty()
 
     override fun equals(other: Any?) = other is TabRow && other.tab == tab && other.infos == infos && other.generated == generated
     override fun hashCode() = tab.hashCode() * 31 + infos.hashCode()
 
-    fun matches(q: String, session: String) = q.isBlank() || listOf(title, detail, session, status?.message.orEmpty(), info?.title.orEmpty()).any { it.contains(q.trim(), ignoreCase = true) }
+    fun matches(q: String, session: String) = q.isBlank() || listOf(title, detail, session, status?.message.orEmpty(), status?.title.orEmpty(), status?.app.orEmpty(), info?.title.orEmpty(), pane?.label.orEmpty()).any { it.contains(q.trim(), ignoreCase = true) }
 }
 
 @Composable
@@ -138,9 +138,17 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = end + 110.dp)) {
             var any = false
             if (settings.activityView) {
-                // Every tab with an agent in it, from every host, grouped by what the agent is doing.
-                val agents = states.filter { (hub, _) -> onlyHost == null || hub.host.id == onlyHost }.flatMap { (hub, _, sessions) ->
-                    sessions.flatMap { (s, tabs) -> tabs.filter { it.status != null && it.matches(query, s.label) }.map { Agent(hub, s, it) } }
+                // Two agents in a split may be asking two different questions.
+                val agents = states.filter { (hub, _) -> onlyHost == null || hub.host.id == onlyHost }.flatMap { (hub, state, sessions) ->
+                    sessions.flatMap { (s, tabs) ->
+                        tabs.filter { it.status != null }.flatMap { row ->
+                            row.tab.panes.mapNotNull { pane ->
+                                if (state.blocks[pane.blockId]?.status == null) return@mapNotNull null
+                                val agent = if (row.tab.panes.size == 1) row else TabRow(row.tab, state, settings.generatedTitles, pane.blockId)
+                                if (agent.matches(query, s.label)) Agent(hub, s, agent) else null
+                            }
+                        }
+                    }
                 }.sortedByDescending { it.row.status?.updatedAt }
                 for (group in listOf(Show.Waiting, Show.Working, Show.Done)) {
                     if (show != Show.All && show != group) continue
@@ -214,9 +222,12 @@ private fun ActivityBlock(c: Controller, title: String, rows: List<Agent>, setti
             Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card)) {
                 rows.forEachIndexed { i, a ->
                     if (i > 0) RowDivider(62.dp)
-                    androidx.compose.runtime.key(a.hub.host.id, a.row.tab.id) {
+                    androidx.compose.runtime.key(a.hub.host.id, a.row.pane?.blockId) {
                         val under = listOfNotNull(a.session.label.ifEmpty { "Session" }, a.hub.host.name.takeIf { severalHosts }).joinToString(" · ")
-                        SwipeRow({ c.closeTab(a.hub, a.session, a.row.tab) }) { TabRowView(c, a.hub, a.session, a.row, under, now, a.row.tab.panes.any { it.blockId == selected }) }
+                        SwipeRow({
+                            if (a.row.tab.panes.size == 1) c.closeTab(a.hub, a.session, a.row.tab)
+                            else a.row.pane?.let { c.closePane(a.hub, a.session.id, it.blockId) }
+                        }) { TabRowView(c, a.hub, a.session, a.row, under, now, a.row.pane?.blockId == selected) }
                     }
                 }
             }
@@ -423,10 +434,10 @@ private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, u
             Icon(Glyphs.ChevronRight, null, Modifier.padding(start = 8.dp).size(17.dp), tint = rx.tertiary)
         }
         Menu(menu, { menu = false }) {
+            val live by hub.state.collectAsStateWithLifecycle()
             val i = s.tabs.indexOfFirst { it.id == r.tab.id }
-            if (r.infos.size > 1) r.infos.forEach { (p, info) ->
-                if (!p.isTerminal) return@forEach
-                val program = Programs.find(info)
+            r.tab.panes.filter { r.tab.panes.size > 1 && it.isTerminal }.forEach { p ->
+                val program = Programs.find(live.blocks[p.blockId])
                 item(program.name.ifEmpty { p.label }, leading = { ProgramTile(program, 20.dp, behind = rx.raised) }) { c.open(hub, s.id, p.blockId) }
             }
             if (r.tab.panes.size > 1) line()

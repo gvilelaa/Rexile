@@ -111,6 +111,17 @@ class TerminalView(context: Context) : View(context) {
     val mods = StickyMods()
     private var session: TerminalSession? = null
     private var preview: NativeTerminal? = null
+    @Volatile private var reflow: NativeTerminal? = null
+    private val expireReflow = Runnable { endReflow() }
+
+    private fun endReflow() {
+        val old = reflow ?: return
+        reflow = null
+        removeCallbacks(expireReflow)
+        old.free()
+        refresh()
+    }
+
     private val term: NativeTerminal? get() = preview ?: session?.terminal?.value
     private var settings = Settings()
     private var theme = Themes.builtIn[0]
@@ -180,6 +191,7 @@ class TerminalView(context: Context) : View(context) {
 
     private val watcher = object : TerminalSession.Watcher {
         override fun onOutput() {
+            if (reflow != null) post(expireReflow)
             if (searching) searchUpdates.trySend(Unit)
             if (!changed) {
                 changed = true
@@ -196,6 +208,7 @@ class TerminalView(context: Context) : View(context) {
 
     fun attach(s: TerminalSession?) {
         if (session === s) return
+        endReflow()
         session?.unwatch(watcher)
         session = s
         shift = 0f
@@ -225,6 +238,7 @@ class TerminalView(context: Context) : View(context) {
         if (metrics?.faces === faces && settings == s && theme == t) return
         val rebuild = metrics == null || s.font != settings.font || s.fontSize != settings.fontSize || s.lineHeight != settings.lineHeight || metrics?.faces !== faces
         val imeChanged = s.autocorrect != settings.autocorrect || s.incognito != settings.incognito
+        if (!s.smoothResize) endReflow()
         settings = s
         if (rebuild) metrics = CellMetrics(faces, s.fontSize * resources.displayMetrics.scaledDensity, s.lineHeight)
         if (rebuild || t != theme) {
@@ -285,9 +299,17 @@ class TerminalView(context: Context) : View(context) {
         val m = metrics ?: return
         if (width == 0 || height == 0 || preview != null) return
         if (ahead < 0) return
-        session?.setGrid(
-            GridSize(max(2, (width - 2 * pad) / m.cellW), max(2, (height + ahead + covered) / m.cellH), m.cellW, m.cellH),
-        )
+        val grid = GridSize(max(2, (width - 2 * pad) / m.cellW), max(2, (height + ahead + covered) / m.cellH), m.cellW, m.cellH)
+        val stream = session ?: return
+        stream.setGrid(grid)
+        if (settings.smoothResize && fitted && ahead == 0 && frame.atBottom && !frame.altScreen &&
+            !frame.hasSelection && !searching && placements.isEmpty() && frame.cols > 0 &&
+            (grid.cols != frame.cols || grid.rows != frame.rows)) {
+            endReflow()
+            reflow = term?.reflow(grid.cols, grid.rows) ?: return
+            postDelayed(expireReflow, 700)
+            refresh()
+        }
     }
 
     // ---- Drawing ----
@@ -295,7 +317,7 @@ class TerminalView(context: Context) : View(context) {
     override fun onDraw(canvas: Canvas) {
         // Compose doesn't clip its views, so a fill would paint over the header.
         canvas.clipRect(0, 0, width, height)
-        val t = term
+        val t = reflow ?: term
         val m = metrics
         if (t == null || m == null) {
             canvas.drawColor(theme.background)
@@ -318,6 +340,8 @@ class TerminalView(context: Context) : View(context) {
             changed = false
             val cols = f.cols
             val rows = f.rows
+            // Reading dirty rows consumes them. Each window needs its own complete frame.
+            if (session?.sharedView == true && t === term) t.invalidate()
             if (!t.update(f)) return
             val resized = cols != f.cols || rows != f.rows
             if (resized) curX = -1f
@@ -1210,6 +1234,7 @@ class TerminalView(context: Context) : View(context) {
 
     @Suppress("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        endReflow()
         if (preview != null) return false
         if (e.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE && metrics != null) return onMouse(e)
         if (e.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -1624,6 +1649,7 @@ class TerminalView(context: Context) : View(context) {
     private fun stopTicks() {
         removeCallbacks(repeater)
         repeating = null
+        endReflow()
         removeCallbacks(blinkTick)
         removeCallbacks(edgeScroll)
         removeCallbacks(imageTick)

@@ -16,7 +16,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
-const val API_REVISION = 31
+const val API_REVISION = 69
 const val CONTROL_PROTOCOL = "rex.control.v1"
 
 class RexException(val code: String, message: String, val status: Int = 0) : Exception(message)

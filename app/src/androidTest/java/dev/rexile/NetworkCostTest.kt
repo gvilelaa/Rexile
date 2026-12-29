@@ -140,10 +140,11 @@ class NetworkCostTest {
         assumeTrue(graph.store.hosts.value.isEmpty() && !graph.foreground.value)
         val original = graph.settings.value
         val (sid, bid) = made.first()
+        val phoneHost = Host(name = "phone", addresses = listOf(net.url))
         val remote = TerminalSession(setup, sid, bid, { Themes.builtIn[0] }, {}, scope, initiallyActive = false)
         try {
             graph.store.updateSettings { it.copy(keepConnected = false, followRex = false) }
-            graph.store.hosts.update { listOf(Host(name = "phone", addresses = listOf(net.url))) }
+            graph.store.hosts.update { listOf(phoneHost) }
             val phone = withTimeout(5_000) { graph.hubs.first { it.isNotEmpty() }.first() }
             val t = withContext(Dispatchers.Main) {
                 graph.enterForeground()
@@ -189,7 +190,7 @@ class NetworkCostTest {
             remote.close()
             withContext(Dispatchers.Main) {
                 if (graph.foreground.value) graph.leaveForeground()
-                graph.closeTerminal(bid)
+                graph.closeTerminal(phoneHost.id, bid)
                 graph.disconnectAll()
                 graph.store.hosts.update { emptyList() }
                 graph.store.updateSettings { original }

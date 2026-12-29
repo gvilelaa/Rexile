@@ -25,6 +25,27 @@ class NativeTerminalTest {
         writeLocal(text.encodeToByteArray())
     }
 
+    @Test fun previewWrapsWithoutChangingTheStream() {
+        val t = open(32, 5, "abcdefghijk")
+        val f = NativeTerminal.Frame()
+        try {
+            val copy = checkNotNull(t.reflow(8, 6))
+            try {
+                assertTrue(copy.update(f))
+                assertEquals(8, f.cols)
+                assertEquals('i', f.cells.get(f.index(0, 1)).toChar())
+            } finally {
+                copy.free()
+            }
+            t.writeLocal("l".encodeToByteArray())
+            assertTrue(t.update(f))
+            assertEquals(32, f.cols)
+            assertEquals('l', f.cells.get(f.index(11, 0)).toChar())
+        } finally {
+            t.free()
+        }
+    }
+
     @Test(timeout = 15_000) fun drainsBurstInOrderAndUnblocksProducerOnClose() {
         val t = open(80, 24)
         t.setNonce(1uL)

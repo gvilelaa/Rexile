@@ -923,6 +923,47 @@ JNI(jboolean, nOpenLocal)(JNIEnv*, jobject, jlong h, jint cols, jint rows) {
   return true;
 }
 
+// Reflow a private snapshot. Resizing the stream terminal ahead of its APC would apply
+// in-flight cursor movements and writes to the wrong grid. Bound work even with a long history.
+JNI(jboolean, nReflow)(JNIEnv*, jobject, jlong h, jlong dest, jint cols, jint rows) {
+  auto* src = T(h);
+  auto* dst = T(dest);  // freshly allocated, not shared with any other thread
+  if (cols < 2 || rows < 2 || cols > 1024 || rows > 1024 || dst->term) return false;
+  std::vector<uint8_t> data;
+  GhosttyWriter writer{
+      [](void* ud, const uint8_t* p, size_t len) {
+        auto& buf = *static_cast<std::vector<uint8_t>*>(ud);
+        if (len > (256u << 10) - buf.size()) return false;
+        buf.insert(buf.end(), p, p + len);
+        return true;
+      },
+      &data};
+  GhosttyResult encoded;
+  {
+    std::unique_lock<std::mutex> l(src->mu, std::try_to_lock);
+    if (!l || !src->term || src->restoring) return false;
+    dst->theme = src->theme;
+    dst->cellW = std::max(1u, src->cellW);
+    dst->cellH = std::max(1u, src->cellH);
+    dst->minContrast = src->minContrast;
+    dst->forcePalette = src->forcePalette;
+    dst->boldBright = src->boldBright;
+    encoded = ghostty_snapshot_encode(src->term, writer);
+  }
+  // READY precedes the history, so even a bounded prefix may have a complete screen.
+  if (data.empty()) return false;
+  GhosttySnapshotDecoder decoder = nullptr;
+  if (ghostty_snapshot_decoder_new_buf(nullptr, &decoder, data.data(), data.size()) != GHOSTTY_SUCCESS) return false;
+  GhosttyTerminal copy = nullptr;
+  auto result = encoded == GHOSTTY_SUCCESS ? ghostty_snapshot_decoder_decode(decoder, &copy)
+                                           : ghostty_snapshot_decoder_ready(decoder, &copy);
+  ghostty_snapshot_decoder_free(decoder);
+  if (result != GHOSTTY_SUCCESS) return false;
+  dst->adopt(copy);
+  dst->phase = 2;
+  return ghostty_terminal_resize(copy, uint16_t(cols), uint16_t(rows), dst->cellW, dst->cellH) == GHOSTTY_SUCCESS;
+}
+
 JNI(void, nWriteLocal)(JNIEnv* env, jobject, jlong h, jbyteArray data) {
   auto* t = T(h);
   jsize n = env->GetArrayLength(data);

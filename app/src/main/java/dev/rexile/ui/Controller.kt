@@ -20,6 +20,8 @@ import dev.rexile.data.CloseLastTab
 import dev.rexile.net.RexLink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -42,6 +44,8 @@ sealed interface Screen {
 
 /** What a terminal screen lets the rest of the app do to it. */
 interface TerminalActions {
+    val focused: Boolean
+    val target: Screen.Terminal?
     fun showKeyboard()
     fun hideKeyboard()
     fun paste()
@@ -76,13 +80,15 @@ sealed interface PalettePage {
     data object MoveToTab : PalettePage
 
     /** Picks a folder for a new tab, or with [insert] a path to type. */
-    data class Folder(val insert: Boolean) : PalettePage
+    data class Folder(val insert: Boolean, val browse: Boolean = false) : PalettePage
 
     /** Picks a host to remove. */
     data object RemoveHost : PalettePage
 
     /** Picks an open port forward to close. */
     data object Forwards : PalettePage
+    data object Ports : PalettePage
+    data object BlockActions : PalettePage
 }
 
 /** Something to agree to first. */
@@ -99,6 +105,7 @@ class RenameRequest(val hub: HostHub, val kind: LabelKind, val sessionId: String
 class Controller(val graph: Graph, val context: Context, val scope: CoroutineScope) {
     val stack = mutableStateListOf<Screen>(Screen.Sessions)
     val current: Screen get() = stack.last()
+    internal val drafts = mutableMapOf<Pair<String, String>, ComposerDraft>()
     val snackbar = SnackbarHostState()
     var palette by mutableStateOf<PalettePage?>(null)
 
@@ -111,8 +118,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var rename by mutableStateOf<RenameRequest?>(null)
     var newSessionOn by mutableStateOf<HostHub?>(null)
     var relayNotice by mutableStateOf<String?>(null)
+    var details by mutableStateOf<Screen.Terminal?>(null)
     var handoff by mutableStateOf<Screen.Terminal?>(null)
-    var terminal: TerminalActions? = null
+    var terminal by mutableStateOf<TerminalActions?>(null)
     var confirm by mutableStateOf<Confirm?>(null)
     var ask by mutableStateOf<TextAsk?>(null)
 
@@ -128,6 +136,24 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var undoable by mutableStateOf<Closed?>(null)
         private set
     var transfer by mutableStateOf<Pair<String, Float>?>(null)
+    private var transferJob: Job? = null
+
+    fun cancelTransfer() { transferJob?.cancel() }
+
+    private suspend fun transferring(label: String, run: suspend ((Float) -> Unit) -> Unit) {
+        if (transferJob != null) {
+            say("Finish the current transfer first.")
+            return
+        }
+        transferJob = currentCoroutineContext()[Job]
+        transfer = label to 0f
+        try {
+            run { transfer = label to it }
+        } finally {
+            transferJob = null
+            transfer = null
+        }
+    }
     var shares by mutableStateOf<List<Uri>>(emptyList())
     var sharedText by mutableStateOf<String?>(null)
     var direction by mutableIntStateOf(1)
@@ -207,7 +233,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     /** Switches panes in place, without growing the back stack. */
     fun switchTo(blockId: String, sessionId: String? = null, towards: Int = 1) {
         val t = current as? Screen.Terminal ?: return
-        if (t.blockId == blockId) return
+        if (t.blockId == blockId && (sessionId == null || t.sessionId == sessionId)) return
         direction = towards
         val next = t.copy(blockId = blockId, sessionId = sessionId ?: t.sessionId)
         stack[stack.lastIndex] = next
@@ -289,6 +315,12 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         val b = hub.newTab(sessionId, cwd)
         await(hub, b)
         open(hub, sessionId, b)
+    }
+
+    fun openItem(p: Place, path: String, file: Boolean) = attempt {
+        val id = p.hub.openItem(p.session.id, p.pane, path, file)
+        await(p.hub, id)
+        open(p.hub, p.session.id, id)
     }
 
     fun split(side: Side) = attempt {
@@ -423,7 +455,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             s.tabs.size > 1 || graph.settings.value.closeLastTab == CloseLastTab.KeepSession -> hub.closeTab(sessionId, tab.id)
             else -> hub.closeSession(sessionId)
         }
-        leave(blockId, next)
+        leave(hub, blockId, next)
         offerUndo(hub, "Pane")
     }
 
@@ -432,7 +464,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         // The tab after it takes its place, or the one before at the end of the row.
         val next = (s.tabs.drop(i + 1) + s.tabs.take(i).reversed()).firstNotNullOfOrNull { it.primary }?.blockId
         if (s.tabs.size > 1 || graph.settings.value.closeLastTab == CloseLastTab.KeepSession) hub.closeTab(s.id, tab.id) else hub.closeSession(s.id)
-        tab.panes.forEach { leave(it.blockId, next) }
+        tab.panes.forEach { leave(hub, it.blockId, next) }
         offerUndo(hub, "Tab")
     }
 
@@ -445,7 +477,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     fun closeSession(hub: HostHub, s: SessionView) = attempt {
         hub.closeSession(s.id)
-        s.tabs.flatMap { it.panes }.forEach { leave(it.blockId, null) }
+        s.tabs.flatMap { it.panes }.forEach { leave(hub, it.blockId, null) }
         offerUndo(hub, "Session")
     }
 
@@ -455,10 +487,11 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         return (s.tabs.getOrNull(i + 1) ?: s.tabs.getOrNull(i - 1))?.primary?.blockId
     }
 
-    private fun leave(blockId: String, next: String?) {
+    private fun leave(hub: HostHub, blockId: String, next: String?) {
         val t = current as? Screen.Terminal
-        if (t?.blockId == blockId) if (next != null) switchTo(next) else back()
-        graph.closeTerminal(blockId)
+        if (t?.hostId == hub.host.id && t.blockId == blockId) if (next != null) switchTo(next) else back()
+        drafts.remove(hub.host.id to blockId)
+        graph.closeTerminal(hub.host.id, blockId)
     }
 
     /** Every terminal of a session, tab by tab. Those in minimized windows come last. */
@@ -479,7 +512,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         val all = p.hub.state.value.sessions.filter { it.tabs.any { t -> t.primary != null } }
         val s = all.getOrNull(all.indexOfFirst { it.id == p.session.id } + by) ?: return
         val tab = s.currentTab ?: return
-        switchTo(tab.primary!!.blockId, s.id, by)
+        switchTo(tab.primary?.blockId ?: return, s.id, by)
     }
 
     /** Opens the next pane that waits on a person, from any host. */
@@ -526,12 +559,15 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     /** Sends files from this phone to a terminal, which gets their paths typed into it. */
     fun sendFiles(hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, done: () -> Unit = {}) = attempt {
-        val label = if (uris.size == 1) "Sending ${displayName(context, uris[0])}" else "Sending ${uris.size} files"
-        transfer = label to 0f
+        if (hub.renderer(blockId) != TERMINAL) {
+            done()
+            say("Choose a shell to upload files.")
+            return@attempt
+        }
         try {
-            uploadAll(context, hub, sessionId, blockId, uris) { transfer = label to it }
+            val label = if (uris.size == 1) "Sending ${displayName(context, uris[0])}" else "Sending ${uris.size} files"
+            transferring(label) { progress -> uploadAll(context, hub, sessionId, blockId, uris, progress) }
         } finally {
-            transfer = null
             done()
         }
     }
@@ -562,6 +598,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             appendLine("${h.host.name}: ${st.link}${if (h.host.enabled) "" else ", turned off"}, ${st.drops} drops")
             st.route?.let { appendLine("  route: $it") }
             st.serverVersion?.let { appendLine("  server: Rex $it") }
+            st.apiRevision?.let { appendLine("  negotiated API revision: $it") }
             h.clientId?.let { appendLine("  client: $it") }
             st.error?.let { appendLine("  error: $it") }
             appendLine("  ${st.order.size} sessions, ${st.views.values.sumOf { it.tabs.size }} tabs, ${st.blocks.size} terminals")
@@ -569,23 +606,36 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         }
     }.trimEnd()
 
-    fun downloadFile(hub: HostHub, sessionId: String, blockId: String, path: String) = attempt {
-        val name = path.trimEnd('/').substringAfterLast('/')
-        transfer = "Downloading $name" to 0f
-        try {
+    fun downloadFile(hub: HostHub, sessionId: String, blockId: String, path: String, archive: Boolean = false, save: Boolean = false) = attempt {
+        val name = dev.rexile.core.plainText(path.trimEnd('/').substringAfterLast('/'))
+        transferring("Downloading $name") { progress ->
             val dir = File(context.cacheDir, "downloads")
-            val d = hub.download(sessionId, blockId, path, dir) { transfer = "Downloading $name" to it }
-            transfer = null
+            val d = if (archive) hub.downloadFolder(sessionId, blockId, path, dir, progress)
+                else hub.download(sessionId, blockId, path, dir, progress)
+            val type = if (archive) "application/x-tar" else android.webkit.MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(d.file.extension.lowercase()) ?: "application/octet-stream"
+            if (save || archive) {
+                transfer = "Saving to Downloads" to 1f
+                val saved = try {
+                    d.saveToDownloads(context, type)
+                } finally {
+                    d.file.delete()
+                    d.file.parentFile?.delete()
+                }
+                scope.launch {
+                    if (snackbar.showSnackbar("Saved to Downloads", "Open") == SnackbarResult.ActionPerformed) {
+                        this@Controller.launch(Intent(Intent.ACTION_VIEW).setDataAndType(saved, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                    }
+                }
+                return@transferring
+            }
             val uri = FileProvider.getUriForFile(context, context.packageName + ".files", d.file)
-            val type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(d.file.extension.lowercase()) ?: "text/plain"
             val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             // The chooser offers viewers first and sharing or saving beside them.
             context.startActivity(
                 Intent.createChooser(view, d.name).putExtra(Intent.EXTRA_INITIAL_INTENTS, arrayOf(send)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION),
             )
-        } finally {
-            transfer = null
         }
     }
 
@@ -626,7 +676,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                     while (true) {
                         for (h in hubs) {
                             val v = h.state.value.views[link.sessionId] ?: continue
-                            val block = link.blockId?.takeIf { h.state.value.findBlock(it) != null }
+                            val block = link.blockId?.takeIf { h.state.value.findBlock(it)?.first?.id == v.id }
                                 ?: v.currentTab?.primary?.blockId ?: continue
                             open(h, v.id, block)
                             return@withTimeoutOrNull true
@@ -726,6 +776,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     /** Named as in Rex's own apps, so that the same key bindings and scripts work here. */
     val actions: List<Action> by lazy {
         val inTerminal = { current is Screen.Terminal && place() != null }
+        val shell = { inTerminal() && place()?.pane?.creator == TERMINAL }
         val inSplit = { (place()?.tab?.panes?.size ?: 1) > 1 }
         val manyTabs = { (place()?.session?.tabs?.size ?: 1) > 1 }
         fun set(f: (Settings) -> Settings) = graph.store.updateSettings(f)
@@ -746,6 +797,17 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.navigate.forward", "Forward to Next Pane", "Go to", "history", { visit < visited.lastIndex }) { travel(1) }
             add("client.home", "Show All Sessions", "Go to", "home list") { home() }
 
+            add("client.window.new", "New Window", "App", "workspace split screen") {
+                dev.rexile.WorkspaceActivity.launch(context as android.app.Activity, null)
+            }
+            add("client.window.close", "Close Window", "App", "workspace leave sessions running") {
+                (context as android.app.Activity).finishAndRemoveTask()
+            }
+            add("client.tab.move_to_new_window", "Move Tab to New Window", "Tab", "workspace split screen detach", inTerminal, run = at { p ->
+                dev.rexile.WorkspaceActivity.launch(context as android.app.Activity, current as Screen.Terminal)
+                // Tabs belong to the server and stay accessible from both windows.
+                if (p.session.tabs.size > 1) stepTab(1) else home()
+            })
             add("client.tab.new", "New Tab", "Tab", "create window add", inTerminal, run = at { newTab(it.hub, it.session.id, it.hub.state.value.blocks[it.pane.blockId]?.process?.cwd) })
             add("client.tab.overview", "Tab Overview", "Tab", "grid thumbnails", inTerminal, run = at { push(Screen.Overview(it.hub.host.id, it.session.id)) })
             add("client.tab.next", "Show Next Tab", "Tab", "cycle forward", { inTerminal() && manyTabs() }) { stepTab(1) }
@@ -763,7 +825,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.tab.close_others", "Close Other Tabs", "Tab", "only keep", { inTerminal() && manyTabs() }, run = at { p ->
                 attempt {
                     val others = p.session.tabs.filter { it.id != p.tab.id }
-                    others.forEach { t -> p.hub.closeTab(p.session.id, t.id); t.panes.forEach { graph.closeTerminal(it.blockId) } }
+                    others.forEach { t -> p.hub.closeTab(p.session.id, t.id); t.panes.forEach { graph.closeTerminal(p.hub.host.id, it.blockId) } }
                     if (others.isNotEmpty()) offerUndo(p.hub, "Other tabs", others.size)
                 }
             })
@@ -790,10 +852,17 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                 add("pane.focus.$id", "Focus Pane ${d.name}", "Pane", "navigate", { inTerminal() && inSplit() }) { focusSide(d) }
                 add("pane.move.$id", "Move Pane ${d.name}", "Pane", "swap rearrange", { inTerminal() && inSplit() }) { swapSide(d) }
             }
-            add("pane.resize", "Resize Pane", "Pane", enabled = { inTerminal() && inSplit() }, hidden = true, repeats = true, args = listOf(Arg("direction", words, required = true, choices = sides), Arg("amount", Arg.Type.Number, about = "How far to move the divider, as a percentage of the split it divides. The default is 5."))) { a -> Side.of(a?.str("direction"))?.let { resizeSide(it, a?.get("amount")?.double()?.toFloat() ?: 5f) } }
+            add("pane.resize", "Resize Pane", "Pane", enabled = { inTerminal() && inSplit() }, hidden = true, repeats = true, args = listOf(Arg("direction", words, required = true, choices = sides), Arg("amount", Arg.Type.Number, about = "How far to move the divider, as a percentage of the split it divides. The default is 5."))) { a ->
+                val amount = a?.get("amount")?.double()?.toFloat() ?: 5f
+                if (!amount.isFinite() || amount <= 0) throw Refusal("The resize amount must be greater than zero.")
+                Side.of(a?.str("direction"))?.let { resizeSide(it, amount) }
+            }
             add("pane.move_to_new_tab", "Move Pane to New Tab", "Pane", "detach break out", { inTerminal() && inSplit() }, run = at(::breakOut))
             add("pane.move_to_tab", "Move Pane to Tab…", "Pane", "send join", { inTerminal() && manyTabs() }) { palette = PalettePage.MoveToTab }
             add("pane.rename", "Rename Pane…", "Pane", "label title", inTerminal, run = at { rename = RenameRequest(it.hub, LabelKind.Pane, it.session.id, it.pane.blockId, it.pane.label) })
+            add("client.pane.details", "Pane Details…", "Pane", "program resume records activity subagents status size process directory", inTerminal) {
+                details = current as? Screen.Terminal
+            }
             add("pane.handoff", "Hand Off to Another Device…", "Pane", "mac move send", inTerminal) { handoff = current as? Screen.Terminal }
             add("pane.copy_id", "Copy Block ID", "Pane", "identifier target agent", inTerminal, run = at { copy(it.pane.blockId) })
             add("pane.close", "Close Pane", "Pane", "kill", inTerminal, run = at { closePane(it.hub, it.session.id, it.pane.blockId) })
@@ -801,7 +870,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("pane.close_others", "Close Other Panes", "Pane", "only keep", { inTerminal() && inSplit() }, run = at { p ->
                 attempt {
                     val others = p.tab.panes.filter { it.blockId != p.pane.blockId }
-                    others.forEach { p.hub.closePane(p.session.id, it.blockId); graph.closeTerminal(it.blockId) }
+                    others.forEach { p.hub.closePane(p.session.id, it.blockId); graph.closeTerminal(p.hub.host.id, it.blockId) }
                     if (others.isNotEmpty()) offerUndo(p.hub, "Other panes", others.size)
                 }
             })
@@ -809,11 +878,17 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.find.open", "Find…", "Terminal", "search text scrollback history", inTerminal) { terminal?.find() }
             add("client.find.next", "Find Next", "Terminal", enabled = inTerminal, hidden = true, repeats = true) { terminal?.findStep(true) }
             add("client.find.previous", "Find Previous", "Terminal", enabled = inTerminal, hidden = true, repeats = true) { terminal?.findStep(false) }
-            add("client.composer.open", "Compose Input…", "Terminal", "prompt write attach photo image file upload", inTerminal, args = listOf(Arg("text", words, about = "What to start the message with."))) { a -> terminal?.openComposer(a?.str("text").orEmpty()) }
-            add("pane.insert_photo", "Insert Photo…", "Terminal", "image picture upload send library", inTerminal) { picking = Pick.Photos }
-            add("pane.insert_file", "Insert File…", "Terminal", "upload send document", inTerminal) { picking = Pick.Files }
-            add("pane.go_to_directory", "Go to Directory…", "Terminal", "folder path cd new tab", inTerminal) { palette = PalettePage.Folder(insert = false) }
-            add("pane.insert_path", "Insert Path…", "Terminal", "file folder type browse", inTerminal) { palette = PalettePage.Folder(insert = true) }
+            add("client.composer.open", "Compose Input…", "Terminal", "prompt write attach photo image file upload", shell, args = listOf(Arg("text", words, about = "What to start the message with."))) { a -> terminal?.openComposer(a?.str("text").orEmpty()) }
+            add("pane.insert_photo", "Insert Photo…", "Terminal", "image picture upload send library", shell) { picking = Pick.Photos }
+            add("pane.insert_file", "Insert File…", "Terminal", "upload send document", shell) { picking = Pick.Files }
+            add("pane.go_to_directory", "Go to Directory…", "Terminal", "folder path cd new tab", shell) { palette = PalettePage.Folder(insert = false) }
+            add("client.block.shortcuts", "Block Shortcuts…", "Terminal", "viewer browser files wrap hidden filter", {
+                place()?.pane?.flavor in setOf(dev.rexile.core.BROWSER_FLAVOR, dev.rexile.core.VIEWER_FLAVOR)
+            }) { palette = PalettePage.BlockActions }
+            add("client.files.browse", "Browse Remote Files…", "Terminal", "download save share path folder symlink hidden", shell) {
+                palette = PalettePage.Folder(insert = true, browse = true)
+            }
+            add("pane.insert_path", "Insert Path…", "Terminal", "file folder type browse", shell) { palette = PalettePage.Folder(insert = true) }
             add("pane.paste", "Paste", "Terminal", "clipboard insert", inTerminal) { terminal?.paste() }
             add("pane.copy", "Copy", "Terminal", "selection clipboard", { inTerminal() && terminal?.hasSelection == true }) { terminal?.copy() }
             add("pane.select_all", "Select All", "Terminal", "copy scrollback", inTerminal) { terminal?.selectAll() }
@@ -830,8 +905,8 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                 terminal?.key(KeyInput.parse(key) ?: throw Refusal("$key isn't a key."))
             }
             add("terminal.send", "Send Text", "Terminal", enabled = inTerminal, hidden = true, args = listOf(Arg("text", words, required = true))) { a -> terminal?.send(a?.str("text").orEmpty()) }
-            add("$TERMINAL.clear", "Clear Terminal", "Terminal", "scrollback erase", inTerminal, run = at { p -> attempt { p.hub.terminal(p.session.id, p.pane.blockId, "clear") } })
-            add("$TERMINAL.reset", "Reset Terminal", "Terminal", "", inTerminal, run = at { p -> attempt { p.hub.terminal(p.session.id, p.pane.blockId, "reset") } })
+            add("$TERMINAL.clear", "Clear Terminal", "Terminal", "scrollback erase", shell, run = at { p -> attempt { p.hub.terminal(p.session.id, p.pane.blockId, "clear") } })
+            add("$TERMINAL.reset", "Reset Terminal", "Terminal", "", shell, run = at { p -> attempt { p.hub.terminal(p.session.id, p.pane.blockId, "reset") } })
             add("client.keyboard.show", "Show Keyboard", "Terminal", "type input", inTerminal) { terminal?.showKeyboard() }
             add("client.keyboard.hide", "Hide Keyboard", "Terminal", "dismiss", inTerminal) { terminal?.hideKeyboard() }
 
@@ -843,8 +918,23 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                 args = listOf(Arg("session_id", words, required = true), Arg("window_id", words, about = "A window in the session to show."), Arg("block_id", words, about = "A block in the session to show.")),
             ) { a ->
                 val session = a?.str("session_id") ?: return@add
-                val tab = a.str("window_id")?.let { w -> graph.hubs.value.firstNotNullOfOrNull { h -> h.state.value.views[session]?.tabs?.firstOrNull { it.id == w } } }
-                handle(RexLink.Session(session, a.str("block_id") ?: tab?.primary?.blockId, acting?.first?.host?.id))
+                val window = a.str("window_id")
+                val block = a.str("block_id")
+                val hubs = acting?.first?.let { listOf(it) } ?: graph.hubs.value
+                for (hub in hubs) {
+                    val view = hub.state.value.views[session] ?: continue
+                    val tab = when {
+                        window != null -> view.tabs.firstOrNull { it.id == window }
+                        block != null -> view.tabs.firstOrNull { t -> t.panes.any { it.blockId == block } }
+                        else -> view.tabs.firstOrNull { it.id == view.activeTab } ?: view.tabs.firstOrNull()
+                    } ?: continue
+                    val pane = if (block != null) tab.panes.firstOrNull { it.blockId == block } else tab.primary
+                    if (pane != null) {
+                        open(hub, session, pane.blockId)
+                        return@add
+                    }
+                }
+                throw Refusal("That session or pane is no longer available.")
             }
             add("session.rename", "Rename Session…", "Session", "label", inTerminal, run = at { rename = RenameRequest(it.hub, LabelKind.Session, it.session.id, it.session.id, it.session.label) })
             add("session.copy_link", "Copy Tab Link", "Session", "url share session", inTerminal, run = at { copy(sessionLink(it)) })
@@ -869,6 +959,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
             add("client.host.add", "Connect to a Host…", "Host", "pair qr server add remote") { pairing = true }
             add("client.host.remove", "Remove Host…", "Host", "delete forget server", { graph.hubs.value.isNotEmpty() }) { palette = PalettePage.RemoveHost }
+            add("client.ports.list", "Listening Ports…", "Terminal", "localhost web open tunnel development server", shell) { palette = PalettePage.Ports }
             add("client.host.forward_port", "Forward Port…", "Host", "tunnel localhost", { anyHub() != null }) {
                 val hub = anyHub() ?: return@add
                 ask = TextAsk("Forward a port of ${hub.host.name}", "3000", "Forward", number = true) { v ->
@@ -922,10 +1013,16 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             return
         }
         // Only what acts on a pane needs it on screen. A link, a setting or a theme leaves the screen alone.
-        if (a.category in placed) {
+        if (a.category in placed || a.name in sessionTargets) {
             val st = hub.state.value
-            val block = p.blockId ?: p.sessionId?.takeIf { it != place()?.session?.id }?.let { id -> st.views[id]?.currentTab?.primary?.blockId }
-            if (block != null && block != place()?.pane?.blockId) {
+            val here = place()?.takeIf { it.hub === hub }
+            val block = p.blockId ?: here?.takeIf { p.sessionId == null || it.session.id == p.sessionId }?.pane?.blockId
+                ?: p.sessionId?.let { id -> st.views[id]?.currentTab?.primary?.blockId }
+            if (block == null || (p.sessionId != null && st.findBlock(block)?.first?.id != p.sessionId)) {
+                hub.reply(p.callId, errorCode = "refused", message = "No matching pane on this server.")
+                return
+            }
+            if (block != here?.pane?.blockId) {
                 val found = st.findBlock(block)
                 if (found == null) {
                     hub.reply(p.callId, errorCode = "refused", message = "That pane isn't open on this server.")
@@ -934,6 +1031,24 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                 open(hub, found.first.id, block)
             }
         }
+        // Opening a different pane schedules a Compose pass. Its predecessor can still own
+        // the view for a few frames, so wait for the exact target before sending input.
+        if (a.category == "Terminal" && terminal?.target != current) {
+            val target = current
+            scope.launch {
+                val ready = withTimeoutOrNull(3_000) {
+                    androidx.compose.runtime.snapshotFlow { current != target || terminal?.target == target }.first { it }
+                }
+                if (ready == true && current == target && graph.activeWindow.value === this@Controller && graph.settings.value.remoteControl) {
+                    executeRemote(hub, p, a)
+                } else hub.reply(p.callId, errorCode = "refused", message = "The requested terminal isn’t active.")
+            }
+            return
+        }
+        executeRemote(hub, p, a)
+    }
+
+    private fun executeRemote(hub: HostHub, p: HubSignal.Perform, a: Action) {
         acting = hub to p
         try {
             if (!a.enabled()) throw Refusal("${a.title.trimEnd('…')} isn't available on the screen that's showing.")
@@ -951,6 +1066,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         private const val UNDO_MS = 58_000L
 
         /** Groups of actions that work on the pane, tab or session on screen. */
+        private val sessionTargets = setOf("session.rename", "session.copy_link", "session.close", "session.next", "session.previous")
         private val placed = setOf("Pane", "Tab", "Terminal")
     }
 }

@@ -1,9 +1,12 @@
 package dev.rexile
 
+import android.content.ClipData
+import android.net.Uri
 import android.view.View
 import android.view.inputmethod.CorrectionInfo
 import androidx.test.core.app.ApplicationProvider
 import dev.rexile.term.TerminalInput
+import dev.rexile.ui.droppedFiles
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -14,6 +17,18 @@ class TerminalInputTest {
         { line.delete(line.offsetByCodePoints(line.length, -1), line.length) },
         {}, { _, _, _, _ -> },
     )
+
+    @Test fun dropsOnlyAcceptContentAndNeverInterpretText() {
+        val image = Uri.parse("content://photos/1")
+        val document = Uri.parse("content://documents/2")
+        val clip = ClipData.newRawUri("image", image)
+        clip.addItem(ClipData.Item(image))
+        clip.addItem(ClipData.Item(document))
+        assertEquals(listOf(image, document), clip.droppedFiles())
+        clip.addItem(ClipData.Item(Uri.parse("file:///private")))
+        assertEquals(null, clip.droppedFiles())
+        assertEquals(null, ClipData.newPlainText("text", "echo hello\n").droppedFiles())
+    }
 
     @Test fun revisitsCommittedText() {
         val ime = input()

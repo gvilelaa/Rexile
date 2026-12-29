@@ -53,6 +53,14 @@
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- Extra workspaces get separate Android tasks. External links always land in MainActivity. -->
+        <activity
+            android:name=".WorkspaceActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale"
+            android:exported="false"
+            android:documentLaunchMode="always"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- One launcher entry for each icon. Exactly one is enabled at a time. The default keeps the name it
              first shipped with, because renaming it would drop the icon from people's home screens. -->
         <activity-alias android:name=".IconFern" android:targetActivity=".MainActivity" android:enabled="true" android:exported="true" android:icon="@mipmap/ic_neon">

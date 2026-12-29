@@ -5,6 +5,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.ClientInfo
+import dev.rexile.core.arr
+import dev.rexile.core.objects
+import dev.rexile.ui.shortcutMethod
+import dev.rexile.ui.saveToDownloads
 import dev.rexile.core.GridSize
 import dev.rexile.core.readTheme
 import kotlinx.serialization.json.put
@@ -26,6 +30,7 @@ import dev.rexile.core.StreamState
 import dev.rexile.core.TerminalSession
 import dev.rexile.core.UploadItem
 import dev.rexile.core.download
+import dev.rexile.core.downloadFolder
 import dev.rexile.core.upload
 import dev.rexile.data.AppStore
 import dev.rexile.data.Host
@@ -403,12 +408,60 @@ class LiveServerTest {
         assertEquals(listOf(listOf(b), listOf(a)), tabs { it.size == 2 && it.all { t -> t.panes.size == 1 } }.map { t -> t.panes.map { it.blockId } })
     }
 
+    @Test fun submitsPasteAndReturnTogether() = runBlocking {
+        assumeTrue((hub.state.value.apiRevision ?: 0) >= 69)
+        val term = open()
+        try {
+            term.submit("printf '%s%s' ordered- submit", enter = true)
+            waitFor(term, "ordered-submit")
+        } finally {
+            term.close()
+        }
+    }
+
+    @Test fun browserAndViewerUseTheirOwnTerminalStreams() = runBlocking {
+        assumeTrue((hub.state.value.apiRevision ?: 0) >= 69)
+        val (sid, bid) = hub.newSession("test", cwd = "/usr")
+        made = sid
+        val pane = withTimeout(5_000) { hub.state.first { it.findBlock(bid) != null }.findBlock(bid)!!.third }
+        suspend fun checkItem(path: String, file: Boolean, expected: String) {
+            val id = hub.openItem(sid, pane, path, file)
+            val block = withTimeout(5_000) { hub.state.first { it.findBlock(id) != null }.findBlock(id)!!.third }
+            assertTrue(block.isTerminal)
+            assertEquals(if (file) "Viewer" else "Files", block.displayName)
+            val t = TerminalSession(hub, sid, id, { Themes.builtIn[0] }, {}, scope)
+            try {
+                t.setGrid(GridSize(80, 28, 10, 20))
+                t.setOwning(true)
+                withTimeout(10_000) { t.state.first { it == StreamState.Live } }
+                waitFor(t, expected)
+                assertEquals(80, frame(t).cols)
+                val actions = hub.terminal(sid, id, "shortcuts").arr("actions").objects()
+                val methods = actions.mapNotNull { shortcutMethod(block.creator, it) }
+                val toggle = if (file) "toggle_wrap" else "toggle_hidden"
+                assertTrue("Expected $toggle in $methods", toggle in methods)
+                hub.terminal(sid, id, toggle)
+                hub.terminal(sid, id, toggle)
+                t.key(KeyInput("arrow_down"))
+                assertTrue(hub.terminal(sid, id, "size").isNotEmpty())
+            } finally {
+                t.close()
+            }
+        }
+        checkItem("/usr", false, "bin")
+        checkItem("/etc/hosts", true, "localhost")
+    }
+
     @Test fun listsFolders() = runBlocking {
         val (session, block) = hub.newSession("test", cwd = "/")
         made = session
         val l = hub.listDir(session, block, "/usr/", files = false)
         assertEquals("ok" to "/usr", l.status to l.path.trimEnd('/'))
         assertTrue("bin" in l.entries.map { it.name })
+        val narrow = hub.listDir(session, block, "/usr/", files = true, prefix = "BI")
+        assertTrue(narrow.entries.any { it.name == "bin" && !it.file })
+        assertTrue(narrow.entries.all { it.name.startsWith("bi", ignoreCase = true) })
+        assertTrue(!narrow.truncated)
         assertEquals("missing", hub.listDir(session, block, "/nowhere/", files = true).status)
     }
 
@@ -478,6 +531,38 @@ class LiveServerTest {
         term.scrollToBottom()
         assertTrue("pick-me-now" in text(t))
         t.close()
+    }
+
+    @Test fun folderArchiveIncludesNestedAndHiddenFiles() = runBlocking {
+        val t = open()
+        val folder = "rexile-${java.util.UUID.randomUUID()}"
+        val path = "/tmp/$folder"
+        try {
+            t.type("mkdir -p $path/sub && echo hidden-marker > $path/sub/.example && echo folder-ready\n")
+            waitFor(t, "\nfolder-ready")
+            val d = hub.downloadFolder(t.sessionId, t.blockId, path, context.cacheDir)
+            try {
+                assertEquals("$folder.tar", d.name)
+                val tar = d.file.readBytes()
+                assertEquals(0, tar.size % 512)
+                assertTrue(tar.takeLast(1024).all { it == 0.toByte() })
+                val uri = d.saveToDownloads(context, "application/x-tar")
+                try {
+                    val saved = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                    assertTrue(saved.contentEquals(tar))
+                } finally {
+                    context.contentResolver.delete(uri, null, null)
+                }
+                val data = tar.toString(Charsets.ISO_8859_1)
+                assertTrue("$folder/sub/.example" in data && "hidden-marker" in data)
+            } finally {
+                d.file.delete()
+                d.file.parentFile?.delete()
+            }
+        } finally {
+            t.type("rm -f $path/sub/.example; rmdir $path/sub $path; echo folder-clean\n")
+            try { waitFor(t, "\nfolder-clean") } finally { t.close() }
+        }
     }
 
     @Test fun movesFilesBothWays() = runBlocking {
@@ -707,16 +792,42 @@ class LiveServerTest {
         hub.call("client.keymap") { offer.forEach { (k, v) -> put(k, v) } }
         val mine = hub.call("client.inspect") { put("client_id", hub.clientId!!) }["actions"].toString()
         assertTrue(mine.contains("pane.resize") && mine.contains("\"enum\""))
+        // Keep the expected action identifiers independent of the implementation.
         val expectedActions = """
-            client.close client.settings client.palette.toggle client.version.copy client.debug.copy client.diagnostics client.agents.setup client.url.open client.sidebar.toggle client.sidebar.activity.toggle
-            client.config.copy_path client.font.increase client.font.decrease client.font.reset client.theme.change client.appearance.switch_mode client.sidebar.filter.focus client.keyboard.show client.keyboard.hide
-            session.new session.select session.next session.previous session.rename session.close session.undo_close session.refresh session.switch client.host.add client.host.remove client.host.forward_port
-            client.host.close_port_forward client.tab.new client.tab.previous client.tab.next client.tab.goto client.tab.move.backward client.tab.move.forward client.tab.rename client.tab.close client.tab.close_others
-            client.tab.move pane.split.left pane.split.right pane.split.up pane.split.down pane.focus_previous pane.focus_next pane.focus.left pane.focus.right pane.focus.up pane.focus.down pane.move.left pane.move.right
-            pane.move.up pane.move.down pane.zoom pane.move_to_new_tab pane.close pane.split pane.split.auto pane.close_others pane.move_to_tab pane.go_to_directory pane.insert_path pane.copy_id pane.rename pane.balance
-            pane.resize pane.float pane.new_floating pane.minimize_floating pane.minimize_all_floating pane.paste pane.copy pane.select_all pane.send_key client.prompt.previous client.prompt.next client.scroll.page_up
-            client.scroll.page_down client.scroll.lines client.scroll.pages client.scroll.top client.scroll.bottom client.composer.open pane.insert_photo pane.insert_file pane.go_to pane.view_activity
+            client.window.new client.window.close client.close client.settings client.palette.toggle client.version.copy
+            client.debug.copy client.diagnostics client.agents.setup client.url.open client.sidebar.toggle
+            client.sidebar.activity.toggle client.config.copy_path client.font.increase client.font.decrease client.font.reset
+            client.theme.change client.appearance.switch_mode client.sidebar.filter.focus client.keyboard.show
+            client.keyboard.hide session.new session.select session.next session.previous session.rename session.close
+            session.undo_close session.refresh session.switch client.host.add client.host.remove client.host.forward_port
+            client.host.close_port_forward client.tab.new client.tab.previous client.tab.next client.tab.goto
+            client.tab.move.backward client.tab.move.forward client.tab.rename client.tab.close client.tab.close_others
+            client.tab.move client.tab.move_to_new_window pane.split.left pane.split.right pane.split.up pane.split.down
+            pane.focus_previous pane.focus_next pane.focus.left pane.focus.right pane.focus.up pane.focus.down pane.move.left
+            pane.move.right pane.move.up pane.move.down pane.zoom pane.move_to_new_tab pane.close pane.split pane.split.auto
+            pane.close_others pane.move_to_tab pane.go_to_directory pane.insert_path pane.copy_id pane.rename pane.balance
+            pane.resize pane.float pane.new_floating pane.minimize_floating pane.minimize_all_floating pane.paste pane.copy
+            pane.select_all pane.send_key client.prompt.previous client.prompt.next client.scroll.page_up client.scroll.page_down
+            client.scroll.lines client.scroll.pages client.scroll.top client.scroll.bottom client.composer.open pane.insert_photo
+            pane.insert_file pane.go_to pane.view_activity client.setting.interface.appearance.scheme
+            client.setting.interface.appearance.tint client.setting.interface.tab_closing.last_tab
+            client.setting.interface.active_panes.active_border client.setting.interface.active_panes.active_border_color
+            client.setting.interface.active_panes.active_border_opacity
+            client.setting.interface.active_panes.active_border_animation client.setting.interface.splits_focus.autobalance
+            client.setting.interface.animation.style client.setting.themes.light.palette client.setting.themes.dark.palette
+            client.setting.terminal.typography.font client.setting.terminal.typography.size
+            client.setting.terminal.typography.line_height client.setting.terminal.colors.contrast
+            client.setting.terminal.colors.palette client.setting.terminal.colors.bold_bright
+            client.setting.terminal.cursor.blink client.setting.terminal.cursor.style client.setting.terminal.cursor.force
+            client.setting.terminal.cursor.shaders client.setting.terminal.cursor.shader client.setting.terminal.scrolling.smooth
+            client.setting.terminal.resizing.smooth client.setting.terminal.titles.prefer_generated
+            client.setting.developer.mode.enabled client.setting.keyboard.on_screen.autocorrect
+            client.setting.keyboard.on_screen.keep_open client.setting.keyboard.on_screen.open_manually
+            client.setting.keyboard.hardware.key_repeat client.setting.keyboard.hardware.repeat_delay
+            client.setting.keyboard.hardware.repeat_interval client.setting.keyboard.hardware.repeat_letters
+            client.setting.keyboard.key_bar.symbols client.setting.keyboard.key_bar.haptics
         """.trim().split(Regex("\\s+"))
+        assertEquals(128, expectedActions.toSet().size)
         assertEquals(emptyList<String>(), expectedActions.filter { it !in names })
     }
 

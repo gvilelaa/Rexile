@@ -47,10 +47,13 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
-private data class Attachment(val uri: Uri, val name: String)
-
-/** Drafts outlive the composer, so that closing it by accident loses nothing. */
-private val drafts = HashMap<String, String>()
+/** Closing the card or changing tabs keeps unfinished input in its original window and pane. */
+internal class ComposerDraft {
+    var text by mutableStateOf("")
+    val files = mutableStateListOf<Uri>()
+    var progress by mutableStateOf<Float?>(null)
+    var error by mutableStateOf<String?>(null)
+}
 
 internal fun displayName(context: Context, uri: Uri): String =
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
@@ -67,7 +70,7 @@ internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String
                 val name = uploadName(displayName(context, uri), context.contentResolver.getType(uri))
                 val copy = File.createTempFile("upload-", null, context.cacheDir).also { copies += it }
                 val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn't read $name.")
-                input.use { source -> copy.outputStream().use { source.copyTo(it) } }
+                input.use { source -> copy.outputStream().use { source.copyCancellable(it) } }
                 UploadItem(name, copy.length()) { copy.inputStream() }
             }
         }
@@ -92,26 +95,22 @@ private fun uploadName(name: String, type: String?): String {
 @Composable
 fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, initial: String, onSent: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    // Each pane has its own draft.
-    var text by remember(blockId) { mutableStateOf(drafts[blockId].orEmpty()) }
-    val files = remember { mutableStateListOf<Attachment>() }
-    var progress by remember { mutableStateOf<Float?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var attaching by rememberSaveable { mutableStateOf(false) }
+    val key = hub.host.id to blockId
+    val draftState = remember(c, key) { c.drafts.getOrPut(key) { ComposerDraft() } }
+    var text by draftState::text
+    val files = draftState.files
+    var progress by draftState::progress
+    var error by draftState::error
+    var attaching by rememberSaveable(key) { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     // Open and about to take the keyboard, before the focus has arrived.
     var opening by remember { mutableStateOf(true) }
     val focus = remember { FocusRequester() }
     val closing by rememberUpdatedState(onClose)
 
-    fun edit(new: String) {
-        text = new
-        drafts[blockId] = new
-    }
-    fun add(list: List<Uri>) = list.forEach { u -> if (files.none { it.uri == u }) files += Attachment(u, displayName(context, u)) }
+    fun add(list: List<Uri>) = list.forEach { u -> if (u !in files) files += u }
 
-    LaunchedEffect(initial) { if (initial.isNotEmpty()) edit(initial) }
+    LaunchedEffect(initial) { if (initial.isNotEmpty()) text = initial }
     LaunchedEffect(c.shares) {
         if (c.shares.isNotEmpty()) {
             add(c.shares)
@@ -142,28 +141,36 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
         val pane = blockId
         if (progress != null || draft.isBlank() && sending.isEmpty()) return
         error = null
-        progress = if (sending.isEmpty()) null else 0f
-        scope.launch {
+        progress = 0f
+        c.scope.launch {
             try {
                 if (sending.isNotEmpty()) {
-                    uploadAll(context, hub, sessionId, pane, sending.map { it.uri }) { progress = it }
+                    uploadAll(context, hub, sessionId, pane, sending) { progress = it }
                 }
+                if (hub.renderer(pane) != dev.rexile.core.TERMINAL) throw IOException("Choose a shell to send this message.")
                 val term = c.graph.terminal(hub, sessionId, pane)
-                if (draft.isNotEmpty()) term.paste((if (sending.isNotEmpty()) " " else "") + draft)
-                if (enter) {
-                    // Agents fold a paste into one block first. An early Enter would land inside it.
-                    delay(if (draft.length > 400 || sending.isNotEmpty()) 350 else 120)
-                    term.key(KeyInput("enter"))
+                val message = (if (sending.isNotEmpty() && draft.isNotEmpty()) " " else "") + draft
+                if ((hub.state.value.apiRevision ?: 0) >= 69 && message.isNotEmpty()) {
+                    // The server brackets the paste and submits it in a single ordered write.
+                    term.submit(message, enter)
+                } else {
+                    if (message.isNotEmpty()) term.paste(message)
+                    if (enter) {
+                        delay(if (draft.length > 400 || sending.isNotEmpty()) 350 else 120)
+                        term.key(KeyInput("enter"))
+                    }
                 }
                 // Photos taken for this message are this app's own, and no longer needed.
-                sending.filter { it.uri.authority == "${context.packageName}.files" }.forEach { context.contentResolver.delete(it.uri, null, null) }
-                drafts.remove(pane)
-                if (pane == blockId) text = ""
+                sending.filter { it.authority == "${context.packageName}.files" }.forEach {
+                    runCatching { context.contentResolver.delete(it, null, null) }.getOrNull()
+                }
+                if (text == draft) text = ""
                 files.removeAll(sending)
-                progress = null
-                onSent()
+                if (c.current == Screen.Terminal(hub.host.id, sessionId, pane) && text.isEmpty() && files.isEmpty()) onSent()
             } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
                 error = e.message ?: "That couldn't be sent."
+            } finally {
                 progress = null
             }
         }
@@ -186,7 +193,7 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                     },
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(rx.stroke)) }
-            suggested?.takeIf { s -> files.none { it.uri == s } }?.let { s ->
+            suggested?.takeIf { s -> s !in files }?.let { s ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Thumbnail(s, 44.dp) { add(listOf(s)); suggested = null }
                     Text("You just took a screenshot", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
@@ -196,10 +203,11 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
             }
             if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 files.forEach { f ->
+                    val name = remember(f) { displayName(context, f) }
                     Row(Modifier.clip(CircleShape).background(rx.control).padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Glyphs.Clip, null, Modifier.size(14.dp), tint = rx.secondary)
-                        Text(f.name, Modifier.padding(start = 7.dp).widthIn(max = 170.dp), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
-                        IconTap(Glyphs.Close, "Remove ${f.name}", { files.remove(f) }, size = 14.dp, reach = 34.dp)
+                        Text(name, Modifier.padding(start = 7.dp).widthIn(max = 170.dp), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                        IconTap(Glyphs.Close, "Remove $name", { files.remove(f) }, size = 14.dp, reach = 34.dp)
                     }
                 }
             }
@@ -207,7 +215,7 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
             error?.let { Text(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = rx.danger, style = MaterialTheme.typography.bodySmall) }
             Box(Modifier.fillMaxWidth()) {
                 BasicTextField(
-                    text, ::edit,
+                    text, { text = it },
                     Modifier.fillMaxWidth().padding(start = side, end = side, bottom = under).heightIn(min = 40.dp, max = 160.dp).focusRequester(focus)
                         .onFocusChanged {
                             focused = it.isFocused
