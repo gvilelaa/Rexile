@@ -190,7 +190,7 @@ private fun Title(c: Controller, hub: HostHub, st: HostState, blockId: String, s
     LaunchedEffect(state) {
         val from = was
         was = state
-        done = state == ActivityState.Done && from == ActivityState.Working
+        done = state == ActivityState.Done && (from == ActivityState.Working || from == ActivityState.Blocked)
         if (done) { delay(2_600); done = false }
     }
     ProgramTile(

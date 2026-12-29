@@ -174,12 +174,13 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
     // A phone on its side has no height to spare, so the dock joins the header.
     val low = LocalConfiguration.current.screenHeightDp < 480
-    val slot = if (keyboardUp) settings.suggestedKeys else !low
+    val slot = !low && (!keyboardUp || settings.suggestedKeys)
     covered.counted = with(LocalDensity.current) { (KEY_ROW + if (slot) SLOT else 0).dp.roundToPx() }
     val info = st.blocks[at.blockId]
     val dock: (@Composable () -> Unit)? = if (session == null) null else { { Dock(c, hub, st, session, at.blockId, ink, low) } }
     Column(Modifier.fillMaxSize().background(ink.back).statusBarsPadding().windowInsetsPadding(bottom).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
-        TerminalHeader(c, hub, st, at, session, tab, found?.third, ink, embedded, dock.takeIf { low })
+        // With a keyboard as well, there's room for a few lines of text and the keys.
+        if (!low || !keyboardUp) TerminalHeader(c, hub, st, at, session, tab, found?.third, ink, embedded, dock.takeIf { low })
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val wide = maxWidth >= 600.dp && (tab?.panes?.size ?: 1) > 1 && tab?.zoomedBlock == null
             CompositionLocalProvider(LocalCovered provides covered.takeUnless { wide }, LocalFootTaken provides (composer != null || finding)) {
@@ -237,7 +238,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                         blockActions = !shell,
                         onBlockActions = { c.run("client.block.shortcuts") },
                         onComposer = { if (composer == null) composer = "" else { composer = null; active?.showKeyboard() } }, onPalette = { c.palette = PalettePage.Commands },
-                        onOwnKeys = { ownKeys = Suggestions.id(info) to Programs.find(info).name.ifEmpty { "this program" } }, dock = dock.takeIf { !low },
+                        onOwnKeys = { ownKeys = Suggestions.id(info) to Programs.find(info).name.ifEmpty { "this program" } }, low = low, dock = dock.takeIf { !low },
                     )
                 }
             }

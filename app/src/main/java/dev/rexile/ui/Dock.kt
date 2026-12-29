@@ -51,11 +51,11 @@ internal fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, cu
     val info = st.blocks[current]
     val stop = info?.takeIf { it.status?.state == ActivityState.Working && Programs.find(it).agent }?.let { stopOf(it, LocalServerOs.current) }
     val online = st.link == LinkState.Online
-    BoxWithConstraints(modifier.then(if (low) Modifier else Modifier.fillMaxWidth()).height(SLOT.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+    BoxWithConstraints(modifier.then(if (low) Modifier.widthIn(max = 320.dp) else Modifier.fillMaxWidth()).height(SLOT.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
         val rest = panes.size * PLACE + (if (panes.isEmpty()) 0 else lines(panes.lastIndex)) * 7 + 6
         val beside = 90 + 8 + if (stop != null) 52 else 0
         // What the name can have. A sliver of a word says nothing.
-        val room = (maxWidth.value.toInt() - beside - rest).coerceAtMost(150).takeIf { it >= 44 && i >= 0 } ?: 0
+        val room = (maxWidth.value.toInt() - beside - rest).coerceAtMost(150).takeIf { it >= 44 && i >= 0 && !low } ?: 0
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (panes.size > 1 || room > 0) Panes(c, hub, st, s, panes, i, tabOf, if (i > 0) lines(i) else 0, room, ink, Modifier.weight(1f, fill = false))
             val moving = animated()
@@ -131,7 +131,7 @@ private fun Panes(c: Controller, hub: HostHub, st: HostState, s: SessionView, pa
                 val state = info?.status?.state?.takeIf { it != ActivityState.Idle }
                 val name = program.name.ifEmpty { p.label.ifEmpty { "Terminal" } }
                 // Its first word is better than half of the second.
-                val short = if (name.length * 7.4f + 15 <= room) name else name.substringBefore(' ')
+                val short = if (room == 0 || name.length * 7.4f + 15 <= room) name else name.substringBefore(' ')
                 Box {
                     Row(
                         Modifier.clip(CircleShape).combinedClickable(source, LocalIndication.current, onClickLabel = "Show $name", onLongClickLabel = "Pane options", onLongClick = { feel(Feel.Lift); menu = true }, onClick = ::go)
@@ -146,8 +146,8 @@ private fun Panes(c: Controller, hub: HostHub, st: HostState, s: SessionView, pa
                             StateDot(state, info?.unread == true, on, ink, Modifier.align(Alignment.TopEnd).padding(top = 3.dp, end = 5.dp))
                         }
                         // Only this name's width moves, in a row of five or six small things.
-                        if (on && room > 0) Box(Modifier.clearAndSetSemantics {}.layout { m, limits ->
-                            val word = m.measure(limits.copy(minWidth = 0, maxWidth = room.dp.roundToPx()))
+                        if (on) Box(Modifier.clearAndSetSemantics {}.layout { m, limits ->
+                            val word = m.measure(limits.copy(minWidth = 0, maxWidth = (if (room > 0) room else 150).dp.roundToPx()))
                             named.intValue = word.width
                             layout(wide.value.roundToInt().coerceAtLeast(0), word.height) { word.placeWithLayer(0, 0) { alpha = (wide.value / word.width.coerceAtLeast(1)).coerceIn(0f, 1f) } }
                         }) { Text(short, Modifier.padding(end = 15.dp), color = ink.text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis) }

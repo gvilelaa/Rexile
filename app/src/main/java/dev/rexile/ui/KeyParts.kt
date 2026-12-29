@@ -73,7 +73,9 @@ internal class KeyEcho {
     }
 
     fun change(f: Face) { face = f }
-    fun lift(on: Boolean) { lifted = on }
+
+    /** It leaves as it was when the finger did. */
+    fun lift(on: Boolean) { if (down) lifted = on }
     fun release() { down = false }
 
     @Composable
@@ -255,11 +257,10 @@ internal fun Key(
             .keyPress(repeats, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, onUp) { echo?.lift(it) },
         contentAlignment = Alignment.Center,
     ) {
-        val drop = if (hint != null && held == Held.No) 6.dp else 0.dp
-        if (icon != null) SwapIcon(icon, color, Modifier.padding(top = drop).size(19.dp))
-        else Text(label, Modifier.padding(horizontal = 8.dp).padding(top = drop), color = color, fontSize = if (label.length > 2) 14.sp else 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+        if (icon != null) SwapIcon(icon, color, Modifier.size(19.dp))
+        else Text(label, Modifier.padding(horizontal = 8.dp), color = color, fontSize = if (label.length > 2) 14.sp else 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
         // What a slide up sends, small enough not to be taken for the key.
-        if (hint != null && held == Held.No) Text(hint, Modifier.align(Alignment.TopCenter).padding(top = 1.dp).clearAndSetSemantics {}, color = ink.soft, fontSize = 9.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
+        if (hint != null && held == Held.No) Text(hint, Modifier.align(Alignment.TopCenter).padding(top = if (cap) 1.dp else 0.dp).clearAndSetSemantics {}, color = ink.soft, fontSize = 9.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
         if (held == Held.Locked) Icon(Glyphs.Lock, null, Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 6.dp).popIn().size(9.dp), tint = color)
     }
 }

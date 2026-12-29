@@ -49,7 +49,7 @@ fun OwnKeysDialog(all: OwnKeys, id: String, name: String, change: ((OwnKeys) -> 
         }
         RexField("Keys", keys, { keys = it }, Modifier.padding(top = 10.dp), "ctrl+x m, esc esc or \"yes\"", error = "Rexile doesn’t know that key".takeIf { keys.isNotBlank() && item == null }, mono = true, action = ImeAction.Next, container = rx.control)
         RexField("Name (optional)", label, { label = it }, Modifier.padding(top = 8.dp), action = ImeAction.Done, onAction = ::add, container = rx.control)
-        Row(Modifier.padding(top = 10.dp)) { Segments(listOf(false to name.replaceFirstChar(Char::uppercase), true to "All programs"), everywhere, { everywhere = it }) }
+        Row(Modifier.padding(top = 10.dp)) { Segments(listOf(false to (if (name == "this program") "This program" else name), true to "All programs"), everywhere, { everywhere = it }) }
         BigButton("Add key", ::add, Modifier.fillMaxWidth().padding(top = 12.dp), Glyphs.Plus, enabled = item != null)
         if (mine.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(top = 16.dp).clip(RoundedCornerShape(20.dp)).background(rx.control.copy(alpha = 0.5f))) {
             mine.forEachIndexed { n, (at, where, k) ->

@@ -86,18 +86,18 @@ private class Asking(val stage: AskStage, val status: ProgramStatus?, val ask: S
 /**
  * What the program in a terminal asks, with its answers as buttons, at the foot of that terminal. The terminal shows what
  * it's about, so this has only the question in a line. A swipe down or a tap on it folds it to a pill. With [tight]
- * there's little room and the answers share lines. [press] sends a key of the [keys] that stand in for answers nobody
+ * there's little room and the answers share lines, and when it's [cramped] only the pill fits until [onRoom] has made some. [press] sends a key of the [keys] that stand in for answers nobody
  * could read, and [onWrite] opens the composer for an answer that has to be written.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AskFoot(c: Controller, session: TerminalSession, status: ProgramStatus?, keys: List<Suggestion>, tight: Boolean, hidden: Boolean, modifier: Modifier = Modifier, press: (Suggestion) -> Unit, onWrite: () -> Unit) {
+internal fun AskFoot(c: Controller, session: TerminalSession, status: ProgramStatus?, keys: List<Suggestion>, tight: Boolean, cramped: Boolean, hidden: Boolean, modifier: Modifier = Modifier, onRoom: () -> Unit, press: (Suggestion) -> Unit, onWrite: () -> Unit) {
     val hub = session.hub
     val (q, looked) = rememberLiveQuestion(session, status)
     val asking = status?.state == ActivityState.Blocked && !hidden
     val same = q?.let { it.ask to it.choices.map(Choice::label) }
     val answering = remember(session, status, same) { Answering(c, hub, session.sessionId, session.blockId) }
-    val stage = if (!asking) AskStage.None else if (Asks.folded(hub, session.blockId, status)) AskStage.Pill else AskStage.Card
+    val stage = if (!asking) AskStage.None else if (cramped || Asks.folded(hub, session.blockId, status)) AskStage.Pill else AskStage.Card
     val now = Asking(stage, status, status?.message ?: q?.ask ?: blockedText(status).orEmpty(), q, if (q == null && looked) keys else emptyList(), answering)
     if (stage == AskStage.Card && q != null) DisposableEffect(session) {
         Asks.shown(hub, session.blockId, 1)
@@ -105,9 +105,12 @@ internal fun AskFoot(c: Controller, session: TerminalSession, status: ProgramSta
     }
     val feel = LocalFeel.current
     val still = !animated()
+    // A program can go on within a few frames, and the tick stays long enough to be seen.
+    var answered by remember(session) { mutableStateOf<Asking?>(null) }
+    LaunchedEffect(answered) { if (answered != null) { delay(850); answered = null } }
     fun fold(on: Boolean) { status?.let { Asks.fold(hub, session.blockId, it, on) } }
     AnimatedContent(
-        now, modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter, contentKey = { it.key }, label = "question", transitionSpec = {
+        answered?.takeIf { !asking && !hidden } ?: now, modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter, contentKey = { it.key }, label = "question", transitionSpec = {
             if (still) EnterTransition.None togetherWith ExitTransition.None using SizeTransform(false) { _, _ -> snap() }
             else {
                 val foot = TransformOrigin(0.5f, 1f)
@@ -118,8 +121,8 @@ internal fun AskFoot(c: Controller, session: TerminalSession, status: ProgramSta
     ) { a ->
         when (a.stage) {
             AskStage.None -> Spacer(Modifier.fillMaxWidth())
-            AskStage.Pill -> AskPill(a.ask, a.q?.choices?.size) { feel(Feel.Tick); fold(false) }
-            AskStage.Card -> AskCard(a, tight, press, { feel(Feel.Tick); fold(true) }) { choice -> a.q?.let { a.answering?.give(it, choice, feel, onWrite) } }
+            AskStage.Pill -> AskPill(a.ask, a.q?.choices?.size) { feel(Feel.Tick); fold(false); if (cramped) onRoom() }
+            AskStage.Card -> AskCard(a, tight, press, { feel(Feel.Tick); fold(true) }) { choice -> a.q?.let { answered = a; a.answering?.give(it, choice, feel, onWrite) } }
         }
     }
 }

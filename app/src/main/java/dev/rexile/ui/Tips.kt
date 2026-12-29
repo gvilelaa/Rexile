@@ -30,7 +30,7 @@ import kotlin.math.sin
 
 private enum class Tip(val title: String, val text: String) {
     Stick("Arrow keys under a thumb", "Drag this key in the bar. Hold it to one side to repeat."),
-    Up("Two keys in one", "Slide up on a key for the one in its corner."),
+    Up("Two keys in one", "Slide up on a key for the small one at its top."),
     Pinch("Pinch to change the text size", "Try it on the terminal."),
 }
 

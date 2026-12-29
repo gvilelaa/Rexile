@@ -89,12 +89,12 @@ private sealed interface Above {
 /**
  * The keys under the terminal, and over them the [dock], the keys that suit the program, or a panel that one of the keys
  * opened. The dock and the program's keys are as tall as each other, so the terminal has one size with the keyboard
- * and one without. [stop] interrupts an agent that works.
+ * and one without. [stop] interrupts an agent that works. In a [low] window there's one row for everything.
  */
 @Composable
 internal fun KeyBar(
     view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, stop: Suggestion?, composing: Boolean,
-    blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit, dock: (@Composable () -> Unit)?,
+    blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit, low: Boolean = false, dock: (@Composable () -> Unit)?,
 ) {
     var panel by remember { mutableStateOf<BarKey?>(null) }
     var tick by remember { mutableIntStateOf(0) }
@@ -105,7 +105,7 @@ internal fun KeyBar(
     val feel = LocalFeel.current
     val echo = remember { KeyEcho() }
     fun send(s: Suggestion) { feel(Feel.Key); view?.let(s::send) }
-    val above = panel?.let(Above::Panel) ?: if (keyboardUp) (if (settings.suggestedKeys) Above.Keys else Above.Nothing) else if (dock != null) Above.Dock else Above.Nothing
+    val above = panel?.let(Above::Panel) ?: if (keyboardUp) (if (settings.suggestedKeys && !low) Above.Keys else Above.Nothing) else if (dock != null) Above.Dock else Above.Nothing
     Box(Modifier.fillMaxWidth().onPlaced { echo.within(it) }) {
         Column(Modifier.fillMaxWidth()) {
             val still = !animated()
@@ -128,8 +128,6 @@ internal fun KeyBar(
                 }
             }
             BoxWithConstraints(Modifier.fillMaxWidth().height(KEY_ROW.dp).padding(horizontal = 8.dp).padding(top = 5.dp), contentAlignment = Alignment.TopCenter) {
-                // Reading tick redraws the latches after a key uses them up.
-                @Suppress("UNUSED_EXPRESSION") tick
                 val wide = maxWidth >= 640.dp
                 // Three groups, as on the desktop's phone app: actions, keys, then the arrows and the keyboard.
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
@@ -141,7 +139,12 @@ internal fun KeyBar(
                     val scroll = rememberScrollState()
                     Box(Modifier.weight(1f, fill = !wide).clip(CircleShape).background(ink.chip)) {
                         Row(Modifier.fadeOverflow(scroll).horizontalScroll(scroll).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            BarKeys(view, settings, ink, echo, panel) { panel = if (panel == it) null else it }
+                            BarKeys(view, settings, ink, echo, panel, tick) { panel = if (panel == it) null else it }
+                            // In a window with no height to spare, they go on in the same line.
+                            if (low && keyboardUp && settings.suggestedKeys) {
+                                Box(Modifier.padding(horizontal = 6.dp).size(1.dp, 18.dp).background(ink.line))
+                                Row(Modifier.padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { suggestions.forEach { s -> SmallKey(s, ink, echo) { send(s) } } }
+                            }
                         }
                     }
                     KeyGroup(ink) {
@@ -157,9 +160,9 @@ internal fun KeyBar(
     }
 }
 
-/** The keys that someone chose for the bar, in their order. */
+/** The keys that someone chose for the bar, in their order. A new [tick] redraws the latches after a key used them up. */
 @Composable
-private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, panel: BarKey?, onPanel: (BarKey) -> Unit) {
+private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, panel: BarKey?, @Suppress("UNUSED_PARAMETER") tick: Int, onPanel: (BarKey) -> Unit) {
     val os = LocalServerOs.current
     val feel = LocalFeel.current
     settings.barKeys.mapNotNull(BarKey::of).forEach { k -> key(k) {

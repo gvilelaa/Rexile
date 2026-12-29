@@ -85,6 +85,10 @@ internal fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: Sessio
     if (index < 0) {
         // A pane that was only just made, or one from a notification, before the layout has loaded.
         if (current != null) PaneView(c, hub, sessionId, fallback, focused = true, hooks = hooks)
+        else if (s == null) {
+            val st by hub.watch { it.link to it.error }
+            Box(Modifier.fillMaxSize()) { PaneState(c, hub, hub, StreamState.Loading, st.first, drawn = false, gone = false, st.first == LinkState.Failed, st.second, false, { hub.restart() }) }
+        }
         return
     }
     val pager = rememberPagerState(index) { panes.size }
@@ -143,7 +147,7 @@ internal fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: Sessio
 }
 
 /** The little that a pane needs to know about its host, so that it isn't drawn again for the rest. */
-private data class HubLink(val link: LinkState, val error: String?, val owner: String?, val status: ProgramStatus?)
+private data class HubLink(val link: LinkState, val error: String?, val owner: String?, val status: ProgramStatus?, val gone: Boolean)
 
 /** One terminal, with what its program asks under it, and whatever covers it while it isn't live. With [holding], this screen decides its size. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -169,7 +173,7 @@ fun PaneView(
     val stream by session.state.collectAsStateWithLifecycle()
     val native by session.terminal.collectAsStateWithLifecycle()
     val error by session.error.collectAsStateWithLifecycle()
-    val st by hub.watch(blockId) { HubLink(it.link, it.error, it.findBlock(blockId)?.third?.owner, it.blocks[blockId]?.status) }
+    val st by hub.watch(blockId) { it.findBlock(blockId)?.third.let { pane -> HubLink(it.link, it.error, pane?.owner, it.blocks[blockId]?.status, pane == null) } }
     val fonts = remember(settings.font) { Fonts.load(context, c.graph.store.fontDir, settings.font) }
     var fit by remember(blockId) { mutableStateOf(settings.resizeOnOpen) }
     val owner = st.owner
@@ -270,14 +274,17 @@ fun PaneView(
                 },
             )
             Elsewhere(elsewhere && holding && stream == StreamState.Live, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 12.dp, end = 12.dp)) { fit = true }
-            PaneState(c, hub, session, stream, st.link, native != null, failed, error ?: st.error.takeIf { st.link == LinkState.Failed }, small)
+            PaneState(
+                c, hub, session, stream, st.link, native != null, st.gone, failed, error ?: st.error.takeIf { st.link == LinkState.Failed }, small, { session.retry(); if (st.link == LinkState.Failed) hub.restart() else hub.nudge() },
+                { c.newTab(hub, sessionId, hub.state.value.blocks[blockId]?.run { process?.cwd ?: pwd }) }, { c.closePane(hub, sessionId, blockId) },
+            )
             ToEnd(session, !atEnd && !taken, Modifier.align(Alignment.BottomEnd).padding(12.dp)) { view.jumpToEnd() }
         }
         val split = small || LocalConfiguration.current.screenHeightDp < 560
         Box(Modifier.layout { m, limits -> val p = m.measure(limits); foot[0] = p.height; layout(p.width, p.height) { p.place(0, 0) } }) {
             val status = st.status.takeIf { stream == StreamState.Live && st.link == LinkState.Online }
             val keys = if (status?.state == ActivityState.Blocked) Suggestions.of(hub.state.value.blocks[blockId], LocalServerOs.current, settings.ownKeys) else emptyList()
-            AskFoot(c, session, status, keys, tight = split || imeTarget(), hidden = taken, press = { it.send(view) }) { calls.onWrite(blockId) }
+            AskFoot(c, session, status, keys, tight = split || imeTarget(), cramped = LocalConfiguration.current.screenHeightDp < 480 && imeTarget(), hidden = taken, onRoom = { view.hideKeyboard() }, press = { it.send(view) }) { calls.onWrite(blockId) }
         }
     }
 }
@@ -303,10 +310,10 @@ internal fun imeTarget() = WindowInsets.imeAnimationTarget.getBottom(LocalDensit
 
 /** What stands over a terminal that's opening, gone or out of reach. It says what's going on and what can be done. */
 @Composable
-private fun BoxScope.PaneState(c: Controller, hub: HostHub, session: TerminalSession, stream: StreamState, link: LinkState, drawn: Boolean, failed: Boolean, why: String?, small: Boolean) {
+private fun BoxScope.PaneState(c: Controller, hub: HostHub, of: Any, stream: StreamState, link: LinkState, drawn: Boolean, gone: Boolean, failed: Boolean, why: String?, small: Boolean, onRetry: () -> Unit, onNew: () -> Unit = {}, onClose: () -> Unit = {}) {
     val network by c.graph.network.collectAsStateWithLifecycle()
     // Starts out hidden even when it's needed from the first frame, so that a terminal that opens quickly never shows it.
-    val opening = remember(session) { MutableTransitionState(false) }
+    val opening = remember(of) { MutableTransitionState(false) }
     opening.targetState = !drawn && !failed && stream != StreamState.Ended
     AnimatedVisibility(opening, Modifier.matchParentSize(), enter = fadeIn(tween(240, 220)), exit = fadeOut(tween(180))) {
         val words = when {
@@ -325,13 +332,15 @@ private fun BoxScope.PaneState(c: Controller, hub: HostHub, session: TerminalSes
         }
     }
     // The header tells of the connection, so this is only for a stream that broke by itself.
-    val behind = remember(session) { MutableTransitionState(false) }
+    val behind = remember(of) { MutableTransitionState(false) }
     behind.targetState = drawn && !failed && link == LinkState.Online && (stream == StreamState.Reconnecting || stream == StreamState.Loading)
     AnimatedVisibility(behind, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), enter = fadeIn(tween(200, 700)) + slideInVertically(moving(tween(260, 700, swift))) { -it / 2 }, exit = fadeOut(tween(160)) + slideOutVertically(moving(tween(180))) { -it / 2 }) { Waiting("Catching up…") }
 
-    val over = remember(session) { MutableTransitionState(false) }
+    val over = remember(of) { MutableTransitionState(false) }
     val ended = stream == StreamState.Ended
-    over.targetState = failed || ended
+    over.targetState = failed || ended && !gone
+    // The screen moves on to another pane by itself in a moment, so there's nothing to choose.
+    AnimatedVisibility(ended && gone, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp), enter = fadeIn(tween(160)) + slideInVertically(moving(spring(0.74f, 380f))) { it / 2 }, exit = fadeOut(tween(160))) { Waiting("This terminal ended", Glyphs.Power, rx.secondary) }
     AnimatedVisibility(
         over, Modifier.align(if (drawn) Alignment.BottomCenter else Alignment.Center).padding(12.dp),
         enter = fadeIn(tween(200, 150)) + slideInVertically(moving(spring(0.78f, 380f))) { it / 4 } + scaleIn(moving(spring(0.78f, 380f)), 0.94f), exit = fadeOut(tween(160)) + scaleOut(moving(tween(200)), 0.96f),
@@ -340,21 +349,19 @@ private fun BoxScope.PaneState(c: Controller, hub: HostHub, session: TerminalSes
         val was = remember { ended }
         if (was) Notice(
             Glyphs.Power, rx.secondary, rx.control, "This terminal ended", if (drawn) "Its last output stays here until you close it." else null,
-            "New tab here", { c.newTab(hub, session.sessionId, hub.state.value.blocks[session.blockId]?.cwdPath) }, "Close", { c.closePane(hub, session.sessionId, session.blockId) }, small,
+            "New tab here", onNew, "Close", onClose, small,
         )
         else Notice(
             if (network) Glyphs.Unplug else Glyphs.WifiOff, rx.danger, rx.dangerSoft, if (!network && link != LinkState.Online) "No internet connection" else if (link == LinkState.Failed) "Can’t reach ${hub.host.name}" else "Can’t show this terminal", why,
-            "Try again", { session.retry(); if (link == LinkState.Failed) hub.restart() else hub.nudge() }, null, {}, small,
+            "Try again", onRetry, null, {}, small,
         )
     }
 }
 
-private val BlockInfo.cwdPath get() = process?.cwd ?: pwd
-
 @Composable
-private fun Waiting(text: String, icon: ImageVector? = null) = Floating(elevation = 6.dp) {
+private fun Waiting(text: String, icon: ImageVector? = null, tint: Color = rx.warning) = Floating(elevation = 6.dp) {
     Row(Modifier.heightIn(min = 38.dp).padding(start = 13.dp, end = 16.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
-        if (icon == null) Spinner(Modifier.size(15.dp), rx.accent, 2.dp) else Icon(icon, null, Modifier.size(16.dp), tint = rx.warning)
+        if (icon == null) Spinner(Modifier.size(15.dp), rx.accent, 2.dp) else Icon(icon, null, Modifier.size(16.dp), tint = tint)
         Swap(text, Modifier.padding(start = 9.dp), 0.97f) { Text(it, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1) }
     }
 }
