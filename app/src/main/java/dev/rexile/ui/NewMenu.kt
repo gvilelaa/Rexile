@@ -20,14 +20,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
@@ -42,25 +42,28 @@ import kotlin.math.roundToInt
 class NewDrag {
     /** Where the finger is, or null when nothing is being carried. */
     var at by mutableStateOf<Offset?>(null)
-    private val bounds = mutableStateMapOf<String, Rect>()
-    private val actions = HashMap<String, () -> Unit>()
+    private class Spot(val group: String, val at: LayoutCoordinates, val action: () -> Unit)
+
+    // Only looked at while something is carried, so that scrolling the list costs nothing here.
+    private val spots = HashMap<String, Spot>()
 
     /** The place under the finger. The buttons at the foot of the screen lie over the list, so they win. */
-    val over: String? get() = at?.let { p -> bounds.entries.filter { it.value.contains(p) }.minByOrNull { if (it.key == GEAR) 0 else 1 }?.key }
+    var over by mutableStateOf<String?>(null)
+        private set
 
-    fun place(key: String, rect: Rect, action: () -> Unit) {
-        bounds[key] = rect
-        actions[key] = action
-    }
+    private fun under(p: Offset) = spots.values.filter { it.at.isAttached && it.at.boundsInRoot().contains(p) }.minByOrNull { if (it.group == GEAR) 0 else 1 }
 
-    fun remove(key: String) {
-        bounds.remove(key)
-        actions.remove(key)
-    }
+    /** Looks again at what's under the finger, after it or the list has moved. */
+    fun look() { over = at?.let(::under)?.group }
+
+    fun place(key: String, group: String, c: LayoutCoordinates, action: () -> Unit) { spots[key] = Spot(group, c, action) }
+
+    fun remove(key: String) { spots.remove(key) }
 
     fun drop() {
-        over?.let { actions[it] }?.invoke()
+        at?.let(::under)?.action?.invoke()
         at = null
+        over = null
     }
 
     companion object {
@@ -68,10 +71,12 @@ class NewDrag {
     }
 }
 
-fun Modifier.dropTarget(drag: NewDrag, key: String, action: () -> Unit): Modifier = composed {
+/** Takes a carried tab. Several of these can be one place, by the name of their [group]. */
+@Composable
+fun Modifier.dropTarget(drag: NewDrag, key: String, group: String = key, action: () -> Unit): Modifier {
     val act by rememberUpdatedState(action)
     DisposableEffect(drag, key) { onDispose { drag.remove(key) } }
-    onGloballyPositioned { drag.place(key, it.boundsInRoot()) { act() } }
+    return onPlaced { drag.place(key, group, it) { act() } }
 }
 
 /** A tap opens the menu of new things. A drag carries a new tab to a session. */
@@ -110,6 +115,7 @@ fun AddButton(drag: NewDrag, open: Boolean, onTap: () -> Unit) {
                                 if (moved) {
                                     val before = drag.over
                                     drag.at = origin + e.position
+                                    drag.look()
                                     if (drag.over != null && drag.over != before) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 }
                                 if (!e.pressed) {
@@ -120,6 +126,7 @@ fun AddButton(drag: NewDrag, open: Boolean, onTap: () -> Unit) {
                         } finally {
                             held = false
                             drag.at = null
+                            drag.look()
                         }
                     }
                 },

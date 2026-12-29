@@ -209,9 +209,9 @@ private fun swing(k: Float, times: Float) = sin(k * times * 2 * PI.toFloat()) * 
 
 /** Comes up into place a little after the one above it. */
 @Composable
-internal fun Modifier.arrive(i: Int): Modifier = if (i !in 0..9) this else play(Unit, tween(340, easing = swift), first = true, after = i * 30L) { k ->
+internal fun Modifier.arrive(i: Int): Modifier = if (i !in 0..9) this else play(Unit, tween(240, easing = swift), first = true, after = minOf(i, 5) * 18L) { k ->
     alpha = k
-    translationY = (1f - k) * 16.dp.toPx()
+    translationY = (1f - k) * 12.dp.toPx()
 }
 
 /** Counts the parts of a page as they first appear. What comes later, such as after a tap, doesn't join in. */
@@ -244,7 +244,7 @@ internal fun <T> Swap(value: T, modifier: Modifier = Modifier, from: Float = 0.8
     val k = remember { Animatable(1f) }
     val moving = animated()
     LaunchedEffect(value, moving) {
-        if (value != shown && moving) k.animateTo(0f, tween(70))
+        if (value != shown && moving) k.animateTo(0f, tween(45))
         shown = value
         if (moving) k.animateTo(1f, spring(0.6f, 700f)) else k.snapTo(1f)
     }

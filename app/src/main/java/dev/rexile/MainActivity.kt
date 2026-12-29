@@ -5,15 +5,21 @@ import android.view.MotionEvent
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.Transition
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.dismiss
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.rememberLifecycleOwner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -292,20 +298,23 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
                     }
                 }
             } else {
-                rememberTransition(screens, "screen").AnimatedContent(
+                val change = rememberTransition(screens, "screen")
+                Shelf(c, change)
+                change.AnimatedContent(
                     // Switching panes animates inside the terminal screen, not here.
                     contentKey = { if (it is Screen.Terminal) "terminal" else it },
                     transitionSpec = {
                         val move = if (targetState is Screen.Overview) {
                             // The view draws back from the terminal until its neighbors are in sight, and goes in again.
-                            (fadeIn(tween(200)) + scaleIn(tween(320, easing = swift), 1.16f)) togetherWith (fadeOut(tween(180)) + scaleOut(tween(320, easing = swift), 0.6f))
+                            (fadeIn(tween(200)) + scaleIn(tween(260, easing = swift), 1.16f)) togetherWith (fadeOut(tween(180)) + scaleOut(tween(260, easing = swift), 0.6f))
                         } else if (initialState is Screen.Overview) {
-                            (fadeIn(tween(200, 40)) + scaleIn(tween(320, easing = swift), 0.6f)) togetherWith (fadeOut(tween(180)) + scaleOut(tween(320, easing = swift), 1.16f))
+                            (fadeIn(tween(200, 40)) + scaleIn(tween(260, easing = swift), 0.6f)) togetherWith (fadeOut(tween(180)) + scaleOut(tween(260, easing = swift), 1.16f))
                         } else if ((if (pulling) -1 else c.direction) > 0) {
-                            // A screen comes over the last one, which gives way a little.
-                            (slideInHorizontally(tween(340, easing = swift)) { it / 4 } + fadeIn(tween(180))) togetherWith (slideOutHorizontally(tween(340, easing = swift)) { -it / 12 } + fadeOut(tween(200)))
+                            // A screen comes over the last one, which gives way a little. Only the upper one is see-through, because
+                            // each window full of that is a lot to draw.
+                            (slideInHorizontally(tween(280, easing = swift)) { it / 5 } + fadeIn(tween(130))) togetherWith slideOutHorizontally(tween(280, easing = swift)) { -it / 14 }
                         } else {
-                            (slideInHorizontally(tween(340, easing = swift)) { -it / 12 } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(340, easing = swift)) { it / 4 } + fadeOut(tween(180)))
+                            slideInHorizontally(tween(280, easing = swift)) { -it / 14 } togetherWith (slideOutHorizontally(tween(280, easing = swift)) { it / 5 } + fadeOut(tween(150)))
                         }
                         // Both fill the window, so there's no size to animate. The one that's further in lies on top.
                         ContentTransform(move.targetContentEnter, move.initialContentExit, c.stack.size - (if (pulling) 1f else 0f), null)
@@ -314,7 +323,8 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
                     // Pages come in part by part on the way to them, and are simply there on the way back.
                     val cascade = remember { if (!pulling && c.direction > 0 && (s is Screen.Settings || s is Screen.HostEditor || s is Screen.ThemeEditor)) Cascade() else null }
                     CompositionLocalProvider(LocalCascade provides cascade) { when (s) {
-                        Screen.Sessions -> SessionsScreen(c)
+                        // It lies under all of these, on its shelf.
+                        Screen.Sessions -> {}
                         is Screen.Terminal -> TerminalScreen(c, (c.current as? Screen.Terminal) ?: s)
                         is Screen.Overview -> OverviewScreen(c, s)
                         Screen.Scanner -> ScannerScreen(c)
@@ -337,6 +347,27 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
             if (!opened) if (c.current is Screen.Setup) opened = true else Opening(dark) { opened = true }
         }
     } } }
+}
+
+/**
+ * The list of sessions, which stays while other screens lie over it. Making it anew took most of the first frame on every
+ * way back. Out of sight its lifecycle stops, so it follows nothing, and it's neither placed nor drawn.
+ */
+@Composable
+private fun Shelf(c: Controller, change: Transition<Screen>) {
+    var needed by remember { mutableStateOf(false) }
+    val near = change.currentState == Screen.Sessions || change.targetState == Screen.Sessions
+    if (near) needed = true
+    // After a start in a terminal it's made once that has settled, ahead of the way back.
+    if (!needed && Screen.Setup !in c.stack) LaunchedEffect(Unit) { delay(1_500); needed = true }
+    if (!needed) return
+    val away = change.animateFloat({ tween(280, easing = swift) }, "list") { if (it == Screen.Sessions) 0f else 1f }
+    CompositionLocalProvider(LocalLifecycleOwner provides rememberLifecycleOwner(if (near) Lifecycle.State.RESUMED else Lifecycle.State.CREATED)) {
+        SessionsScreen(c, modifier = Modifier.layout { m, limits ->
+            val s = m.measure(limits)
+            layout(s.width, s.height) { if (near) s.placeWithLayer(0, 0) { translationX = -size.width / 14f * away.value } }
+        })
+    }
 }
 
 /** Sends the program's tile along when a terminal opens from the list, or closes to it. */

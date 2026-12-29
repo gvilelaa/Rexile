@@ -1,15 +1,22 @@
 package dev.rexile.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -40,12 +47,16 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.*
 import dev.rexile.data.HostIcon
 import dev.rexile.data.Settings
+import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 fun HostIcon.vector(): ImageVector = when (this) {
     HostIcon.Desktop -> Glyphs.Desktop
@@ -129,6 +140,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
             with(density) {
                 if (y < 90.dp.toPx()) list.scrollBy(-7.dp.toPx()) else if (y > tall - 170.dp.toPx() && y < tall - 90.dp.toPx()) list.scrollBy(7.dp.toPx())
             }
+            drag.look()
             delay(16)
         }
     }
@@ -152,55 +164,20 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
         }
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val end = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val lines = remember(states, settings.activityView, settings.collapsed, settings.generatedTitles, query, show, onlyHost) {
+            if (settings.activityView) byPriority(states, settings, query, show, onlyHost, hubs.size > 1) else bySession(states, settings, query, show, onlyHost)
+        }
+        // Another view or filter starts from the top. Asked before the list is laid out, so that it all moves in one go.
+        val view = listOf(settings.activityView, show, onlyHost, query)
+        val shown = remember { arrayOf<Any>(view) }
+        SideEffect { if (shown[0] != view) { shown[0] = view; list.requestScrollToItem(0) } }
+        val still = !animated()
         LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = end + 110.dp)) {
-            var any = false
-            if (settings.activityView) {
-                // Two agents in a split may be asking two different questions.
-                val agents = states.filter { (hub, _) -> onlyHost == null || hub.host.id == onlyHost }.flatMap { (hub, state, sessions) ->
-                    sessions.flatMap { (s, tabs) ->
-                        tabs.filter { it.status != null }.flatMap { row ->
-                            row.tab.panes.mapNotNull { pane ->
-                                if (state.blocks[pane.blockId]?.status == null) return@mapNotNull null
-                                val agent = if (row.tab.panes.size == 1) row else TabRow(row.tab, state, settings.generatedTitles, pane.blockId)
-                                if (agent.matches(query, s.label)) Agent(hub, s, agent) else null
-                            }
-                        }
-                    }
-                }.sortedByDescending { it.row.status?.updatedAt }
-                for (group in listOf(Show.Waiting, Show.Working, Show.Done)) {
-                    if (show != Show.All && show != group) continue
-                    val rows = agents.filter { groupOf(it.row.state) == group }
-                    if (rows.isEmpty()) continue
-                    any = true
-                    item(key = "g:${group.name}") { ActivityBlock(c, group.label, rows, settings, now, selected, hubs.size > 1, Modifier.animateItem()) }
-                }
-                if (!any) item(key = "none") {
-                    Text(if (query.isNotBlank()) "Nothing matches “$query”." else "No agent has anything to report.", Modifier.animateItem().fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
-                }
-            } else {
-                for ((hub, st, sessions) in states) {
-                    if (onlyHost != null && hub.host.id != onlyHost) continue
-                    item(key = "h:${hub.host.id}") {
-                        HostHeader(c, hub, st, Modifier.animateItem().then(if (st.link == LinkState.Online) Modifier.dropTarget(drag, "h:${hub.host.id}") { c.newSessionOn = hub } else Modifier), drag.over == "h:${hub.host.id}")
-                    }
-                    if (st.views.isEmpty()) item(key = "e:${hub.host.id}") { EmptyHost(c, hub, st, settings, Modifier.animateItem()) }
-                    for ((s, tabs) in sessions) {
-                        val rows = if (query.isBlank() && show == Show.All) tabs else tabs.filter {
-                            it.matches(query, s.label) && (show == Show.All || it.status != null && groupOf(it.state) == show)
-                        }
-                        if (rows.isEmpty() && (query.isNotBlank() || show != Show.All)) continue
-                        any = true
-                        // Two hosts can lead to the same server, so a session's ID alone may repeat.
-                        val key = "s:${hub.host.id}:${s.id}"
-                        item(key = key) {
-                            val target = Modifier.animateItem().dropTarget(drag, key) { c.newTab(hub, s.id, rows.firstOrNull()?.info?.process?.cwd) }
-                            SessionBlock(c, hub, st, s, rows, settings, now, selected, forceOpen = query.isNotBlank(), drag.over == key, target)
-                        }
-                    }
-                }
-                if (!any && (query.isNotBlank() || show != Show.All)) item(key = "none") {
-                    Text(if (query.isNotBlank()) "Nothing matches “$query”." else "Nothing here right now.", Modifier.animateItem().fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
-                }
+            items(lines, { it.key }, { it::class }) { l ->
+                // A tab is the same line in every view, so it goes from its session to the group that it's in.
+                val motion = if (still) Modifier else Modifier.animateItem(tween(200, 50), spring(0.88f, 420f, IntOffset.VisibilityThreshold), tween(110))
+                // The time only matters to a line that shows it.
+                LineView(c, l, drag, if (l is Line.Row && l.under != null) now else 0, selected, motion)
             }
         }
         Fade(top + 10.dp, Modifier.align(Alignment.TopCenter), down = false)
@@ -216,7 +193,110 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
 
 private data class SessionRows(val hub: HostHub, val state: HostState, val sessions: List<Pair<SessionView, List<TabRow>>>)
 
-private class Agent(val hub: HostHub, val session: SessionView, val row: TabRow)
+/** Compose passes over a line that says the same as before, so a change to one tab redraws that tab. */
+@Composable
+private fun LineView(c: Controller, l: Line, drag: NewDrag, now: Long, selected: String?, motion: Modifier) {
+    when (l) {
+        is Line.Host -> HostHeader(c, l.hub, l.st, motion.then(if (l.st.link == LinkState.Online) Modifier.dropTarget(drag, l.key) { c.newSessionOn = l.hub } else Modifier), drag.over == l.key)
+        is Line.Empty -> {
+            val settings by c.graph.settings.collectAsStateWithLifecycle()
+            EmptyHost(c, l.hub, l.st, settings, motion)
+        }
+        is Line.Group -> GroupHeader(l.show.label, l.collapsed, { toggle(c, "group:${l.show.label}") }, motion)
+        is Line.Session -> SessionHeader(c, l, motion.dropTarget(drag, l.key) { c.newTab(l.hub, l.s.id, l.folder) }.lit(drag.over == l.key))
+        is Line.NoTabs -> NoTabs({ c.newTab(l.hub, l.s.id) }, motion.dropTarget(drag, l.key, l.home) { c.newTab(l.hub, l.s.id) }.lit(drag.over == l.home))
+        is Line.Row -> {
+            val home = l.home
+            Place(l.first, l.last, home != null && drag.over == home, if (home == null) motion else motion.dropTarget(drag, l.key, home) { c.newTab(l.hub, l.s.id, l.folder) }) {
+                SwipeRow({
+                    if (l.under == null || l.row.tab.panes.size == 1) c.closeTab(l.hub, l.s, l.row.tab)
+                    else l.row.pane?.let { c.closePane(l.hub, l.s.id, it.blockId) }
+                }) {
+                    TabRowView(c, l.hub, l.s, l.row, l.under, now, if (l.under == null) l.row.tab.panes.any { it.blockId == selected } else l.row.pane?.blockId == selected)
+                }
+            }
+        }
+        is Line.Nothing -> Text(l.text, motion.fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
+    }
+}
+
+/** One line of the list. Each is an item of its own, so that it can move by itself and only the ones in sight are made. */
+@androidx.compose.runtime.Immutable
+private sealed interface Line {
+    val key: String
+
+    data class Host(val hub: HostHub, val st: HostState) : Line { override val key get() = "h:${hub.host.id}" }
+    data class Empty(val hub: HostHub, val st: HostState) : Line { override val key get() = "e:${hub.host.id}" }
+    data class Group(val show: Show, val collapsed: Boolean) : Line { override val key get() = "g:${show.name}" }
+
+    /** Two hosts can lead to the same server, so a session's ID alone may repeat. */
+    data class Session(val hub: HostHub, val s: SessionView, val order: List<String>, val collapsed: Boolean, val calls: Boolean, val folder: String?) : Line { override val key get() = home(hub, s) }
+    data class NoTabs(val hub: HostHub, val s: SessionView) : Line { override val key get() = "n:${hub.host.id}:${s.id}"; val home get() = home(hub, s) }
+
+    /** With [under] it's in a group of agents and says which session it's from. Without, it has a [home] that takes new tabs. */
+    data class Row(override val key: String, val hub: HostHub, val s: SessionView, val row: TabRow, val under: String?, val first: Boolean, val last: Boolean, val folder: String?) : Line {
+        val home get() = if (under == null) home(hub, s) else null
+    }
+    data class Nothing(val text: String) : Line { override val key get() = "none" }
+
+    companion object {
+        fun home(hub: HostHub, s: SessionView) = "s:${hub.host.id}:${s.id}"
+        fun tab(hub: HostHub, id: String) = "t:${hub.host.id}:$id"
+    }
+}
+
+private fun toggle(c: Controller, key: String) = c.graph.store.updateSettings { it.copy(collapsed = if (key in it.collapsed) it.collapsed - key else it.collapsed + key) }
+
+private fun bySession(states: List<SessionRows>, settings: Settings, query: String, show: Show, onlyHost: String?): List<Line> = buildList {
+    val filtered = query.isNotBlank() || show != Show.All
+    var any = false
+    for ((hub, st, sessions) in states) {
+        if (onlyHost != null && hub.host.id != onlyHost) continue
+        add(Line.Host(hub, st))
+        if (st.views.isEmpty()) add(Line.Empty(hub, st))
+        for ((s, tabs) in sessions) {
+            val rows = if (!filtered) tabs else tabs.filter { it.matches(query, s.label) && (show == Show.All || it.status != null && groupOf(it.state) == show) }
+            if (rows.isEmpty() && filtered) continue
+            any = true
+            val folder = rows.firstOrNull()?.info?.process?.cwd
+            val collapsed = s.id in settings.collapsed && query.isBlank()
+            add(Line.Session(hub, s, st.order, collapsed, collapsed && rows.any { it.unread || it.state == ActivityState.Blocked }, folder))
+            if (collapsed) continue
+            if (s.tabs.isEmpty()) add(Line.NoTabs(hub, s))
+            rows.forEachIndexed { i, r -> add(Line.Row(Line.tab(hub, r.tab.id), hub, s, r, null, i == 0, i == rows.lastIndex, folder)) }
+        }
+    }
+    if (!any && filtered) add(Line.Nothing(if (query.isNotBlank()) "Nothing matches “$query”." else "Nothing here right now."))
+}
+
+private fun byPriority(states: List<SessionRows>, settings: Settings, query: String, show: Show, onlyHost: String?, severalHosts: Boolean): List<Line> {
+    // Two agents in a split may be asking two different questions.
+    val agents = states.filter { (hub, _) -> onlyHost == null || hub.host.id == onlyHost }.flatMap { (hub, state, sessions) ->
+        sessions.flatMap { (s, tabs) ->
+            val under = listOfNotNull(s.label.ifEmpty { "Session" }, hub.host.name.takeIf { severalHosts }).joinToString(" · ")
+            tabs.filter { it.status != null }.flatMap { row ->
+                row.tab.panes.mapNotNull { pane ->
+                    if (state.blocks[pane.blockId]?.status == null) return@mapNotNull null
+                    val agent = if (row.tab.panes.size == 1) row else TabRow(row.tab, state, settings.generatedTitles, pane.blockId)
+                    // The pane that speaks for the tab goes by the tab's key, and any other has its own.
+                    val key = if (pane.blockId == row.pane?.blockId) Line.tab(hub, row.tab.id) else "p:${hub.host.id}:${pane.blockId}"
+                    if (agent.matches(query, s.label)) Line.Row(key, hub, s, agent, under, first = false, last = false, folder = null) else null
+                }
+            }
+        }
+    }.sortedByDescending { it.row.status?.updatedAt }
+    return buildList {
+        for (group in listOf(Show.Waiting, Show.Working, Show.Done)) {
+            if (show != Show.All && show != group) continue
+            val rows = agents.filter { groupOf(it.row.state) == group }
+            if (rows.isEmpty()) continue
+            val collapsed = "group:${group.label}" in settings.collapsed
+            add(Line.Group(group, collapsed))
+            if (!collapsed) rows.forEachIndexed { i, r -> add(r.copy(first = i == 0, last = i == rows.lastIndex)) }
+        }
+        if (isEmpty()) add(Line.Nothing(if (query.isNotBlank()) "Nothing matches “$query”." else "No agent has anything to report."))
+    }
+}
 
 private fun groupOf(state: ActivityState) = when (state) {
     ActivityState.Blocked, ActivityState.Error -> Show.Waiting
@@ -224,33 +304,45 @@ private fun groupOf(state: ActivityState) = when (state) {
     else -> Show.Done
 }
 
+/** A row's part of the card that it's in. The corners come and go as it gets to an end of it, or leaves one. */
 @Composable
-private fun ActivityBlock(c: Controller, title: String, rows: List<Agent>, settings: Settings, now: Long, selected: String?, severalHosts: Boolean, modifier: Modifier) {
-    val key = "group:$title"
-    val collapsed = key in settings.collapsed
-    fun toggle() = c.graph.store.updateSettings { it.copy(collapsed = if (key in it.collapsed) it.collapsed - key else it.collapsed + key) }
-    val turn = animateFloatAsState(if (collapsed) -90f else 0f, moving(spring(0.7f, 420f)), label = "chevron")
-    Column(modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(MaterialTheme.shapes.small).clickable(onClick = ::toggle).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = rx.secondary)
-            IconTap(Glyphs.ChevronDown, if (collapsed) "Expand" else "Collapse", ::toggle, Modifier.graphicsLayer { rotationZ = turn.value }, size = 18.dp, reach = 42.dp)
-        }
-        Reveal(!collapsed) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card)) {
-                rows.forEachIndexed { i, a ->
-                    if (i > 0) RowDivider(62.dp)
-                    androidx.compose.runtime.key(a.hub.host.id, a.row.pane?.blockId) {
-                        val under = listOfNotNull(a.session.label.ifEmpty { "Session" }, a.hub.host.name.takeIf { severalHosts }).joinToString(" · ")
-                        SwipeRow({
-                            if (a.row.tab.panes.size == 1) c.closeTab(a.hub, a.session, a.row.tab)
-                            else a.row.pane?.let { c.closePane(a.hub, a.session.id, it.blockId) }
-                        }) { TabRowView(c, a.hub, a.session, a.row, under, now, a.row.pane?.blockId == selected) }
-                    }
-                }
-            }
-        }
+private fun Place(first: Boolean, last: Boolean, targeted: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
+    val spec = moving(Motion.size<Dp>())
+    val top by animateDpAsState(if (first) 22.dp else 0.dp, spec, label = "top")
+    val end by animateDpAsState(if (last) 22.dp else 0.dp, spec, label = "end")
+    val line = rx.strokeSubtle
+    val shape = remember(top, end) { RoundedCornerShape(top, top, end, end) }
+    Box(
+        modifier.fillMaxWidth().clip(shape).lit(targeted, 0.dp).background(rx.card).drawWithContent {
+            drawContent()
+            if (!first) drawLine(line, Offset(62.dp.toPx(), 0f), Offset(size.width - 16.dp.toPx(), 0f), 0.75.dp.toPx())
+        },
+    ) { content() }
+}
+
+/** Lights up under a new tab that's being carried. */
+@Composable
+private fun Modifier.lit(on: Boolean, corner: Dp = 12.dp): Modifier {
+    val k = animateFloatAsState(if (on) 1f else 0f, moving(Motion.tint()), label = "target")
+    val color = rx.accent
+    return drawWithContent {
+        drawContent()
+        if (k.value > 0f) drawRoundRect(color, cornerRadius = CornerRadius(corner.toPx()), alpha = 0.16f * k.value)
     }
 }
+
+@Composable
+private fun Chevron(collapsed: Boolean, onClick: () -> Unit) {
+    val turn = animateFloatAsState(if (collapsed) -90f else 0f, moving(spring(0.7f, 420f)), label = "chevron")
+    IconTap(Glyphs.ChevronDown, if (collapsed) "Expand" else "Collapse", onClick, Modifier.graphicsLayer { rotationZ = turn.value }, size = 18.dp, reach = 42.dp)
+}
+
+@Composable
+private fun GroupHeader(title: String, collapsed: Boolean, onToggle: () -> Unit, modifier: Modifier) =
+    Row(modifier.fillMaxWidth().padding(top = 14.dp).clip(MaterialTheme.shapes.small).clickable(onClick = onToggle).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = rx.secondary)
+        Chevron(collapsed, onToggle)
+    }
 
 @Composable
 private fun HostHeader(c: Controller, hub: HostHub, st: HostState, modifier: Modifier, targeted: Boolean) {
@@ -346,91 +438,75 @@ private fun EmptyHost(c: Controller, hub: HostHub, st: HostState, settings: Sett
 }
 
 @Composable
-private fun SessionBlock(c: Controller, hub: HostHub, st: HostState, s: SessionView, rows: List<TabRow>, settings: Settings, now: Long, selected: String?, forceOpen: Boolean, targeted: Boolean, modifier: Modifier) {
-    val collapsed = s.id in settings.collapsed && !forceOpen
+private fun SessionHeader(c: Controller, l: Line.Session, modifier: Modifier) {
+    val (hub, s, order) = l
     var menu by remember { mutableStateOf(false) }
-    fun toggle() = c.graph.store.updateSettings { it.copy(collapsed = if (s.id in it.collapsed) it.collapsed - s.id else it.collapsed + s.id) }
-    val turn = animateFloatAsState(if (collapsed) -90f else 0f, moving(spring(0.7f, 420f)), label = "chevron")
-    val lit = animateFloatAsState(if (targeted) 1f else 0f, moving(Motion.tint()), label = "target")
-    val glow = rx.accentSoft
-    val edge = rx.accent
-    Box(modifier.fillMaxWidth()) {
-    Column(
-        // The session under a carried tab lights up as a whole.
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).drawWithContent {
-            if (lit.value == 0f) return@drawWithContent drawContent()
-            drawRect(glow, alpha = lit.value)
-            drawContent()
-            val w = 1.5.dp.toPx()
-            drawRoundRect(edge, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(22.dp.toPx() - w / 2), Stroke(w), lit.value)
-        },
+    val flip = { toggle(c, s.id) }
+    Row(
+        modifier.fillMaxWidth().padding(top = 8.dp).clip(MaterialTheme.shapes.small).combinedClickable(onLongClick = { menu = true }, onClick = flip).padding(start = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).combinedClickable(onLongClick = { menu = true }, onClick = ::toggle).padding(start = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(s.label.ifEmpty { "Session" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (collapsed && rows.any { it.unread || it.state == ActivityState.Blocked }) Box(Modifier.popIn().size(8.dp).clip(CircleShape).background(rx.accent))
-            IconTap(Glyphs.PlusCircle, "New tab in ${s.label}", { c.newTab(hub, s.id, rows.firstOrNull()?.info?.process?.cwd) }, size = 19.dp, reach = 42.dp)
-            IconTap(Glyphs.ChevronDown, if (collapsed) "Expand" else "Collapse", ::toggle, Modifier.graphicsLayer { rotationZ = turn.value }, size = 18.dp, reach = 42.dp)
-            Menu(menu, { menu = false }) {
-                val all = st.order
-                val i = all.indexOf(s.id)
-                item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Session, s.id, s.id, s.label) }
-                item("Move up", Glyphs.ArrowUp, enabled = i > 0) { c.attempt { hub.moveSession(s.id, all[i - 1]) } }
-                item("Move down", Glyphs.ArrowDown, enabled = i in 0 until all.lastIndex) { c.attempt { hub.moveSession(s.id, all.getOrNull(i + 2)) } }
-                item("Copy session link", Glyphs.Link) { c.copy("rex://session?session=${s.id}") }
-                line()
-                item("Close session", Glyphs.Close, danger = true) { c.confirmClose(hub, s) }
-            }
+        Text(s.label.ifEmpty { "Session" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (l.calls) Box(Modifier.popIn().size(8.dp).clip(CircleShape).background(rx.accent))
+        IconTap(Glyphs.PlusCircle, "New tab in ${s.label}", { c.newTab(hub, s.id, l.folder) }, size = 19.dp, reach = 42.dp)
+        Chevron(l.collapsed, flip)
+        Menu(menu, { menu = false }) {
+            val i = order.indexOf(s.id)
+            item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Session, s.id, s.id, s.label) }
+            item("Move up", Glyphs.ArrowUp, enabled = i > 0) { c.attempt { hub.moveSession(s.id, order[i - 1]) } }
+            item("Move down", Glyphs.ArrowDown, enabled = i in 0 until order.lastIndex) { c.attempt { hub.moveSession(s.id, order.getOrNull(i + 2)) } }
+            item("Copy session link", Glyphs.Link) { c.copy("rex://session?session=${s.id}") }
+            line()
+            item("Close session", Glyphs.Close, danger = true) { c.confirmClose(hub, s) }
         }
-        if (!collapsed && s.tabs.isEmpty()) Row(
-            Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card).padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("No tabs", Modifier.weight(1f), color = rx.secondary)
-            BigButton("New tab", { c.newTab(hub, s.id) }, height = 38.dp, main = false)
-        }
-        Reveal(!collapsed && rows.isNotEmpty()) {
-            Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card)) {
-                rows.forEachIndexed { i, r ->
-                    if (i > 0) RowDivider(62.dp)
-                    androidx.compose.runtime.key(r.tab.id) {
-                        SwipeRow({ c.closeTab(hub, s, r.tab) }) { TabRowView(c, hub, s, r, null, now, r.tab.panes.any { it.blockId == selected }) }
-                    }
-                }
-            }
-        }
-    }
-    if (targeted) Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 14.dp).popIn().size(30.dp).clip(CircleShape).background(rx.accent), contentAlignment = Alignment.Center) {
-        Icon(Glyphs.Plus, null, Modifier.size(18.dp), tint = rx.onAccent)
-    }
     }
 }
 
 @Composable
-private fun SwipeRow(onClose: () -> Unit, content: @Composable () -> Unit) {
-    val state = rememberSwipeToDismissBoxState(positionalThreshold = { it * 0.42f })
-    LaunchedEffect(state.currentValue) {
-        if (state.currentValue == SwipeToDismissBoxValue.EndToStart) {
-            onClose()
-            // The row leaves when the server says the tab closed. If it refuses, slide back.
-            delay(1_200)
-            state.reset()
-        }
+private fun NoTabs(onNew: () -> Unit, modifier: Modifier) =
+    Row(modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(rx.card).padding(start = 18.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("No tabs", Modifier.weight(1f), color = rx.secondary)
+        BigButton("New tab", onNew, height = 38.dp, main = false)
     }
+
+/** Slides to the left to close. What's behind it is only made once it moves, because a list has many of these. */
+@Composable
+private fun SwipeRow(onClose: () -> Unit, content: @Composable () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val pull = remember { Animatable(0f) }
+    var wide by remember { mutableIntStateOf(0) }
+    val out by remember { derivedStateOf { pull.value != 0f } }
+    val armed by remember { derivedStateOf { wide > 0 && -pull.value > wide * 0.42f } }
+    val fast = with(LocalDensity.current) { 1_100.dp.toPx() }
+    val close by rememberUpdatedState(onClose)
+    Box(
+        Modifier.onSizeChanged { wide = it.width }.draggable(
+            rememberDraggableState { d -> scope.launch { pull.snapTo((pull.value + d).coerceIn(-wide.toFloat(), 0f)) } }, Orientation.Horizontal,
+            onDragStopped = { v ->
+                if (armed && v < fast || v < -fast && -pull.value > wide * 0.1f) {
+                    pull.animateTo(-wide.toFloat(), spring(1f, 700f), v.coerceAtMost(0f))
+                    close()
+                    // The row leaves when the server says the tab closed. If it refuses, slide back.
+                    delay(1_200)
+                }
+                pull.animateTo(0f, spring(0.78f, 520f))
+            },
+        ),
+    ) {
+        if (out) SwipeBack(armed, Modifier.matchParentSize())
+        Box(Modifier.offset { IntOffset(pull.value.roundToInt(), 0) }) { content() }
+    }
+}
+
+@Composable
+private fun SwipeBack(armed: Boolean, modifier: Modifier) {
     val haptics = androidx.compose.ui.platform.LocalView.current
-    val armed = state.targetValue == SwipeToDismissBoxValue.EndToStart
     LaunchedEffect(armed) { if (armed) haptics.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
     val grow = animateFloatAsState(if (armed) 1.2f else 0.8f, moving(Motion.pop()), label = "arm")
     val back = animateColorAsState(if (armed) rx.danger else rx.dangerSoft, moving(tween(120)), label = "arm back")
-    SwipeToDismissBox(
-        state, enableDismissFromStartToEnd = false,
-        backgroundContent = {
-            Row(Modifier.fillMaxSize().drawBehind { drawRect(back.value) }.padding(horizontal = 22.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Glyphs.Close, "Close", Modifier.size(20.dp).graphicsLayer { scaleX = grow.value; scaleY = grow.value; rotationZ = (grow.value - 0.8f) * 225f }, tint = if (armed) rx.page else rx.danger)
-            }
-        },
-    ) { content() }
+    Box(modifier.drawBehind { drawRect(back.value) }.padding(horizontal = 22.dp), contentAlignment = Alignment.CenterEnd) {
+        Icon(Glyphs.Close, "Close", Modifier.size(20.dp).graphicsLayer { scaleX = grow.value; scaleY = grow.value; rotationZ = (grow.value - 0.8f) * 225f }, tint = if (armed) rx.page else rx.danger)
+    }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -457,8 +533,9 @@ private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, u
                     },
                     style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                val old = remember { under != null }
                 if (under != null) Text(
-                    asking ?: under, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    asking ?: under, Modifier.play(Unit, tween(240), !old, first = true) { k -> alpha = k }, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     color = when (r.state) {
                         ActivityState.Blocked -> rx.warning
                         ActivityState.Error -> rx.danger

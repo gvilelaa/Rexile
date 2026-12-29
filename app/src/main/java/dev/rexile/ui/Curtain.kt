@@ -55,7 +55,7 @@ internal class Curtain(private val activity: Activity?) {
             apply()
             // The first frame with other colors is a long one. The curtain waits for it.
             repeat(2) { withFrameNanos { } }
-            open.animateTo(1f, tween(if (origin != null) 460 else 260, easing = swift))
+            open.animateTo(1f, tween(if (origin != null) 380 else 200, easing = swift))
         } finally {
             picture = null
         }
