@@ -68,7 +68,11 @@ class OnboardingTest {
     private fun click(text: String) {
         SystemClock.sleep(400)
         var node = find(text)
-        while (!node.isClickable) node = checkNotNull(node.parent)
+        while (!node.isClickable) {
+            // What's already chosen can't be clicked, such as the colors that came with the server's theme.
+            if (node.isSelected || node.isChecked) return
+            node = checkNotNull(node.parent)
+        }
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
