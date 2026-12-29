@@ -1,0 +1,60 @@
+name: Bug report
+description: Something in Rexile doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please look through [Troubleshooting](https://github.com/gvilelaa/Rexile/blob/main/docs/troubleshooting.md) and the open issues first.
+        Remove addresses, tokens and private terminal output from anything you paste.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a session on …
+        2. Tap …
+        3. See …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Rexile and device
+      description: In Rexile, open Settings > About and tap "Copy version info".
+      placeholder: Rexile 0.8.0 (release), Google Pixel 9, Android 16 (API 36)
+    validations:
+      required: true
+  - type: input
+    id: server
+    attributes:
+      label: Rex server
+      description: The output of `rex version` on the server, and its operating system.
+      placeholder: 1.0.1 on macOS 26
+    validations:
+      required: true
+  - type: dropdown
+    id: route
+    attributes:
+      label: How the phone reaches the server
+      options:
+        - Built-in Tailscale
+        - Tailscale app
+        - SSH
+        - HTTPS or HTTP address
+        - It doesn't matter for this bug
+    validations:
+      required: true
+  - type: textarea
+    id: report
+    attributes:
+      label: Diagnostics
+      description: Optional. Settings > Developer > Diagnostics > Copy debug info. It has your server addresses and no passwords, keys or terminal text. Remove the addresses before you paste it.
+      render: text

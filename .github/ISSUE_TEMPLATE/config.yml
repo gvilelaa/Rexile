@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Troubleshooting
+    url: https://github.com/gvilelaa/Rexile/blob/main/docs/troubleshooting.md
+    about: Fixes for connections, alerts, keyboards and installs. Check here first.
+  - name: Security problem
+    url: https://github.com/gvilelaa/Rexile/blob/main/SECURITY.md
+    about: Don't open a public issue. This page says how to report one in private.
+  - name: Rex itself
+    url: https://www.superlogical.com/rex/docs
+    about: Rexile is an independent client. For help with the server or official apps, see the Rex documentation.
