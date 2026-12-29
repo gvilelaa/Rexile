@@ -7,6 +7,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okio.Buffer
+import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
 
 /**
@@ -48,7 +49,7 @@ internal class ThemeReader(nonce: ULong) {
     var owner: String? = null
         private set
 
-    fun feed(chunk: ByteArray): TermTheme? {
+    fun feed(chunk: ByteString): TermTheme? {
         buffer.write(chunk)
         while (true) {
             val start = buffer.indexOf(prefix)

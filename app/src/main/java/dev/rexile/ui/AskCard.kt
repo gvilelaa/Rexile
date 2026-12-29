@@ -24,10 +24,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.rexile.core.*
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.onSubscription
-import kotlinx.coroutines.withTimeoutOrNull
 
 /** What someone did with the questions in the terminals on screen. It outlives a look at the next pane. */
 internal object Asks {
@@ -66,8 +62,7 @@ private fun rememberLiveQuestion(session: TerminalSession, status: ProgramStatus
             if (q != null) break
         }
         looked = true
-        session.output.conflate().collect {
-            withTimeoutOrNull(1_500) { while (withTimeoutOrNull(160) { session.output.first() } != null) Unit }
+        session.output.whenQuiet(quietMs = 160, maxMs = 1_500) {
             q = Answers.read(hub, session.sessionId, session.blockId)
             // A program that draws all the time while it waits is read about once a second and no more.
             delay(700)

@@ -148,7 +148,7 @@ private suspend fun HostHub.receiveDownload(
                 currentCoroutineContext().ensureActive()
                 got += b.size
                 if (!archive && size != null && got > size) throw IOException("$name grew during the download. Try again.")
-                o.write(b)
+                b.write(o)
                 if (size != null && size > 0) progress((got.toFloat() / size).coerceAtMost(0.99f))
             }
         }
@@ -243,8 +243,8 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
                 launch { runCatching { channel.sendAll(s.getInputStream()) {} } }
                 val out = s.getOutputStream()
                 for (b in channel.incoming) {
-                    if (b.isEmpty()) break
-                    out.write(b)
+                    if (b.size == 0) break
+                    b.write(out)
                 }
                 runCatching { s.shutdownOutput() }
                 // Unblocks the reader if the remote side finished first.

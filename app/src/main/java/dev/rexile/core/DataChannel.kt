@@ -64,7 +64,7 @@ class DataChannel private constructor(private val route: Route) : WebSocketListe
 
     // OkHttp delivers messages on its reader thread. Slow consumers apply TCP
     // backpressure instead of buffering an entire transfer in the Java heap.
-    val incoming = Channel<ByteArray>(16)
+    val incoming = Channel<ByteString>(16)
 
     /** The close status, or -1 when the connection dropped without one. */
     val closed = CompletableDeferred<Int>()
@@ -84,7 +84,19 @@ class DataChannel private constructor(private val route: Route) : WebSocketListe
             }
             return
         }
-        incoming.trySendBlocking(bytes.toByteArray())
+        // Keep OkHttp's immutable segments. Only empty messages have a boundary (tunnel EOF).
+        // Splitting large messages bounds the queued payload at 1 MiB, plus the current frame.
+        val limit = 64 * 1024
+        if (bytes.size <= limit) {
+            incoming.trySendBlocking(bytes)
+            return
+        }
+        var start = 0
+        while (start < bytes.size) {
+            val end = start + minOf(limit, bytes.size - start)
+            if (incoming.trySendBlocking(bytes.substring(start, end)).isFailure) return
+            start = end
+        }
     }
 
     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

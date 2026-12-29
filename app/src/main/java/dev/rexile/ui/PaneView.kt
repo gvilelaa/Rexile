@@ -45,11 +45,7 @@ import dev.rexile.core.*
 import dev.rexile.term.Fonts
 import dev.rexile.term.TerminalView
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.onSubscription
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.abs
 
 class PaneHooks(
@@ -185,10 +181,7 @@ fun PaneView(
     val typing = focused && session.hub.renderer(blockId) == dev.rexile.core.TERMINAL && settings.autocorrect && WindowInsets.isImeVisible
     VisibleEffect(session, typing, stream) {
         if (typing && stream == StreamState.Live) try {
-            session.output.onSubscription { emit(Unit) }.conflate().collect {
-                // A prompt for a password prints something and then waits, so ask once the output pauses. While a
-                // program goes on printing, look every few seconds.
-                withTimeoutOrNull(3_000) { while (withTimeoutOrNull(150) { session.output.first() } != null) Unit }
+            session.output.whenQuiet(quietMs = 150, maxMs = 3_000, initially = true) {
                 // Echo off with whole lines read is a password prompt. Full-screen programs turn both off.
                 runCatching { hub.terminal(sessionId, blockId, "input_mode") }.onSuccess { view.hidden = !it.bool("echo") && it.bool("canonical") }
             }
@@ -417,7 +410,7 @@ private val widths = listOf(0f to 0.42f, 0f to 0f, 0f to 0.71f, 0.05f to 0.36f, 
 @Composable
 private fun ToEnd(session: TerminalSession, show: Boolean, modifier: Modifier, onClick: () -> Unit) {
     var fresh by remember(session) { mutableStateOf(false) }
-    if (show) LaunchedEffect(session) { fresh = false; delay(300); session.output.first(); fresh = true }
+    if (show) LaunchedEffect(session) { fresh = false; delay(300); session.output.next(); fresh = true }
     AnimatedVisibility(show, modifier, enter = fadeIn(tween(120)) + scaleIn(moving(spring(0.7f, Spring.StiffnessMedium)), 0.6f), exit = fadeOut(tween(120)) + scaleOut(moving(tween(120)), 0.6f)) {
         val source = remember { MutableInteractionSource() }
         val back by animateColorAsState(if (fresh) rx.accent else rx.raised, moving(Motion.tint()), label = "end")

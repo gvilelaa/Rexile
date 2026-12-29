@@ -12,10 +12,42 @@ import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.concurrent.thread
 
 private const val TAG = "RexileStream"
+private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
 
 enum class StreamState { Loading, Live, Reconnecting, Ended, Failed }
 
 data class GridSize(val cols: Int, val rows: Int, val cellW: Int, val cellH: Int)
+
+/** Watch the time of the latest write. During a flood nobody needs to resume the main thread
+ * and restart a timeout on every chunk. A change during the RPC is still seen on the next pass. */
+internal class OutputActivity(private val now: () -> Long = System::nanoTime) {
+    private val last = MutableStateFlow(0L)
+
+    fun changed() { last.value = now() }
+
+    suspend fun next() {
+        val seen = last.value
+        last.first { it != seen }
+    }
+
+    suspend fun whenQuiet(quietMs: Long, maxMs: Long, initially: Boolean = false, read: suspend () -> Unit) {
+        var seen = last.value
+        var immediate = initially
+        while (true) {
+            if (!immediate) last.first { it != seen }
+            immediate = false
+            val start = now()
+            do {
+                val at = now()
+                seen = last.value
+                val left = minOf(maxMs - (at - start) / 1_000_000, quietMs - (at - maxOf(start, seen)) / 1_000_000)
+                if (left <= 0) break
+                delay(left)
+            } while (true)
+            read()
+        }
+    }
+}
 
 /** Shows one block: its output stream, its size, and the input that goes to it. */
 class TerminalSession(
@@ -34,8 +66,7 @@ class TerminalSession(
     val error = MutableStateFlow<String?>(null)
     val bell = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
-    /** Fires when output has arrived. */
-    val output = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    internal val output = OutputActivity()
 
     /** How many views show this. While there are any, it stays connected. */
     @Volatile var holders = 0
@@ -82,15 +113,28 @@ class TerminalSession(
     }
 
     init {
+        // A parent cancellation can also stop the collector while a resumable stream is parked.
+        // The decoder waits on a native condition variable and can't observe coroutine cancellation.
+        scope.coroutineContext.job.invokeOnCompletion { close() }
         // A parked terminal has no size to defend and needn't follow every change on the host.
         scope.launch { owning.collectLatest { if (it) watchOwnership() } }
         scope.launch(Dispatchers.IO) {
             streaming.collectLatest { active ->
                 val on = active && state.value != StreamState.Ended
-                hub.want(sessionId, blockId, on)
+                synchronized(this@TerminalSession) {
+                    if (closed) return@collectLatest
+                    hub.want(sessionId, blockId, on)
+                }
                 if (on) {
                     streamState.value = if (terminal.value == null) StreamState.Loading else StreamState.Reconnecting
                     run()
+                } else {
+                    // After the server's retention window a new snapshot is inevitable. Keep the
+                    // last screen for instant display, but stop the decoder waiting for more input.
+                    val s = parked ?: return@collectLatest
+                    delay((s.until - System.nanoTime()).coerceAtLeast(0) / 1_000_000 + 1)
+                    parked = null
+                    s.stop()
                 }
             }
         }
@@ -98,10 +142,11 @@ class TerminalSession(
 
     /** The desktop can take the block without interrupting this data stream. */
     private suspend fun watchOwnership() {
-        combine(hub.state, hub.visibleBlocks) { state, visible ->
-            if (blockId in visible && state.link == LinkState.Online)
-                state.findBlock(blockId)?.third?.owner?.takeUnless { it == hub.clientId }
-            else null
+        val layout = hub.state.map { if (it.link == LinkState.Online) it.views[sessionId] else null }.distinctUntilChanged()
+        combine(layout, hub.visibleBlocks) { view, visible ->
+            if (blockId in visible) view?.tabs?.firstNotNullOfOrNull { tab ->
+                tab.panes.firstOrNull { it.blockId == blockId }?.owner
+            }?.takeUnless { it == hub.clientId } else null
         }.distinctUntilChanged().collectLatest { other ->
             if (other == null) return@collectLatest
             delay(250)
@@ -123,12 +168,18 @@ class TerminalSession(
     }
 
     /** A stream of output, and how far it has been read. The server lets it go on over another connection for a while. */
-    private class Stream(val term: NativeTerminal, val pump: Thread, var token: ByteArray, var retainMs: Long) {
+    private class Stream(val term: NativeTerminal, val pump: Thread, val failed: CompletableDeferred<Unit>, var token: ByteArray, var retainMs: Long) {
         var received = 0L
 
         /** Until when the server keeps it after a drop, by [System.nanoTime]. */
         var until = 0L
         fun dropped() { until = System.nanoTime() + retainMs * 1_000_000 }
+
+        fun stop() {
+            term.closeInput()
+            // Never let a previous snapshot publish over the next one.
+            pump.join()
+        }
     }
 
     /** The stream of a terminal that went out of sight a moment ago. */
@@ -182,7 +233,7 @@ class TerminalSession(
             } catch (e: CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) {
                     // Out of sight, but perhaps not for long. Everything is kept, ready to go on from here.
-                    if (!closed && stream != null && stream.term === terminal.value) parked = stream
+                    if (!closed && stream != null && !stream.failed.isCompleted && stream.term === terminal.value) parked = stream
                     throw e
                 }
             } catch (e: Throwable) {
@@ -195,11 +246,7 @@ class TerminalSession(
                 if (e is RexException && stream == null) hub.forgetAttachment(sessionId)
             } finally {
                 early?.drop()
-                stream?.takeIf { it !== parked }?.let {
-                    it.term.closeInput()
-                    // Never let a previous snapshot publish over the next one.
-                    it.pump.join()
-                }
+                stream?.takeIf { it !== parked }?.stop()
             }
             if (openedAt != 0L && System.nanoTime() - openedAt > 20_000_000_000L) failures = 0
             failures++
@@ -222,28 +269,39 @@ class TerminalSession(
         t.setNonce(welcome.nonce)
         t.setTheme(theme())
         configure(t)
+        val failed = CompletableDeferred<Unit>()
         val pump = thread(name = "term-pump", isDaemon = true) {
             while (true) {
                 val ev = t.pump()
                 if (ev < 0) {
                     // A failed snapshot can leave the producer waiting for buffer space.
+                    if (ev == NativeTerminal.EV_FAILED) failed.complete(Unit)
                     t.closeInput()
                     break
                 }
-                if (ev and NativeTerminal.EV_READY != 0) {
-                    val old = terminal.value
-                    terminal.value = t
-                    streamState.value = StreamState.Live
-                    error.value = null
-                    old?.free()
-                }
+                if (ev and NativeTerminal.EV_READY != 0 && !publish(t)) break
                 if (ev and NativeTerminal.EV_BELL != 0) bell.tryEmit(Unit)
-                output.tryEmit(Unit)
+                output.changed()
                 watchers.forEach { it.onOutput() }
             }
             if (terminal.value !== t || closed) t.free()
         }
-        return Stream(t, pump, welcome.token, welcome.retainMs)
+        return Stream(t, pump, failed, welcome.token, welcome.retainMs)
+    }
+
+    // A snapshot can become ready as its last view closes. Never put a freed terminal
+    // back into the StateFlow. Free the previous screen outside the lifecycle lock.
+    private fun publish(t: NativeTerminal): Boolean {
+        val old = synchronized(this) {
+            if (closed) return false
+            val previous = terminal.value
+            terminal.value = t
+            streamState.value = StreamState.Live
+            error.value = null
+            previous
+        }
+        old?.free()
+        return true
     }
 
     /** Reads until the stream ends. Returns false when there's nothing more to show. */
@@ -253,22 +311,32 @@ class TerminalSession(
             try {
                 coroutineScope {
                     val guard = launch {
-                        // Both connections go the same way. When the other one is found dead, so is a silent one here.
-                        hub.online.first { it }
-                        hub.online.first { !it }
-                        if (System.nanoTime() - channel.heardAt > 2_000_000_000L) channel.abort()
+                        // An active data stream can outlive several control connections. Keep
+                        // watching until a loss coincides with a silent data socket.
+                        hub.online.dropWhile { !it }.first { !it && System.nanoTime() - channel.heardAt > 2_000_000_000L }
+                        channel.abort()
+                    }
+                    // A failed decoder cannot consume another byte. Don't advance its resume offset
+                    // forever on a healthy socket. Reopen with a fresh ticket instead.
+                    val decoder = launch {
+                        s.failed.await()
+                        throw RexException("snapshot", "Couldn’t restore the terminal.")
                     }
                     for (chunk in channel.incoming) {
-                        s.term.feed(chunk)
+                        currentCoroutineContext().ensureActive()
+                        chunk.write(s.term.input)
                         s.received += chunk.size
                     }
+                    decoder.cancel()
                     guard.cancel()
                 }
             } catch (e: Throwable) {
                 s.dropped()
-                if (closed) channel.finish() else channel.drop()
+                // A broken snapshot can't be resumed. Release the old stream before a new HELLO.
+                if (closed || s.failed.isCompleted) channel.finish() else channel.drop()
                 throw e
             }
+            if (s.failed.isCompleted) return true
             s.dropped()
             val code = channel.closed.await()
             Log.i(TAG, "Stream dropped with $code after ${s.received} bytes")
@@ -482,6 +550,7 @@ class TerminalSession(
     suspend fun call(method: String, args: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): JsonObject =
         hub.terminal(sessionId, blockId, method, args = args)
 
+    @Synchronized
     fun close() {
         if (closed) return
         val wasOwning = owning.value
@@ -495,6 +564,6 @@ class TerminalSession(
         scope.coroutineContext[Job]?.cancel()
         val t = terminal.value
         terminal.value = null
-        if (t != null) thread(name = "term-free") { t.free() }
+        if (t != null) cleanup.launch { t.free() }
     }
 }
