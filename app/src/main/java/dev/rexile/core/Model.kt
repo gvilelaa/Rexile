@@ -140,6 +140,15 @@ internal val ProgramStatus.notable: Boolean
 internal fun ProgramStatus.needsAlertAfter(previous: ProgramStatus?): Boolean =
     notable && this != previous && (previous == null || updatedAt >= previous.updatedAt)
 
+/**
+ * Claude Code goes on saying it works after its turn, for as long as a shell it left in the background runs, which may
+ * be a server that never ends. Only its message tells. One that waits for its subagents has no such message.
+ */
+private val onlyShells = Regex("""\d+ shells? still running""")
+
+private fun ProgramStatus.settled(): ProgramStatus =
+    if (id.isEmpty() && state == ActivityState.Working && app == "claude-code" && message?.matches(onlyShells) == true) copy(state = ActivityState.Done, message = null) else this
+
 fun parseProgramStatus(o: JsonObject): ProgramStatus = ProgramStatus(
     id = o.str("id").orEmpty(),
     state = when (o.str("state")) {
@@ -155,7 +164,7 @@ fun parseProgramStatus(o: JsonObject): ProgramStatus = ProgramStatus(
     message = o.str("msg")?.let(::plainText)?.ifEmpty { null },
     progress = o.int("progress"),
     updatedAt = parseTime(o.str("updated_at")),
-)
+).settled()
 
 /**
  * Text from a program, made safe to show outside its terminal: no control characters, and none of the invisible ones

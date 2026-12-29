@@ -114,6 +114,16 @@ class ProtocolTest {
         assertEquals(ActivityState.Blocked, claude(""""state":"idle"""", helper = "blocked").status?.state)
     }
 
+    @Test fun anAgentWithOnlyAShellLeftIsDone() {
+        val finished = claude(""""state":"working","msg":"1 shell still running"""")
+        assertEquals(ActivityState.Done, finished.status?.state)
+        assertEquals(ActivityState.Done, finished.main?.state)
+        // Without a message, the alert shows the agent's last reply.
+        assertNull(finished.main?.message)
+        assertEquals(ActivityState.Working, finished.statuses["bffnrmkkb"]?.state)
+        assertEquals(ActivityState.Working, claude(""""state":"working","msg":"Checking what is still running"""").status?.state)
+    }
+
     @Test fun readsProgramStatus() {
         val s = parseProgramStatus(json("""{"state":"blocked","kind":"permission","app":"claude","msg":"Allow?","updated_at":"2026-12-28T03:48:03.314082611-03:00"}"""))
         assertEquals(ActivityState.Blocked, s.state)

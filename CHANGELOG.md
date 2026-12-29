@@ -31,6 +31,7 @@ Answer your agents from anywhere. When one has a question, its own answers are b
 
 - The message on a tablet with no tab open sat at the top edge, cut off.
 - On a small phone with large text, the address step of the setup lost its focus when the keyboard opened.
+- An agent that has finished, or that you stopped, no longer shows as working while a shell it started runs on in the background.
 
 ## [0.8.0] - 2026-12-29
 
