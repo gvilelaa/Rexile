@@ -191,6 +191,8 @@ class TerminalSession(
                     streamState.value = StreamState.Ended
                     return
                 }
+                // The session may have closed and come back since this app attached to it, so the next try does that again.
+                if (e is RexException && stream == null) hub.forgetAttachment(sessionId)
             } finally {
                 early?.drop()
                 stream?.takeIf { it !== parked }?.let {

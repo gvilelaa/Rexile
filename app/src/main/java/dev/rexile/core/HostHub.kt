@@ -818,6 +818,7 @@ class HostHub(
         if (pending.list) {
             val ids = runCatching { conn.call("session.list") }.getOrNull()?.arr("sessions")?.objects()?.mapNotNull { it.str("session_id") } ?: return
             val present = ids.toHashSet()
+            attachLock.withLock { attached.retainAll(present) }
             mutable.update { s ->
                 val removed = s.views.filterKeys { it !in present }.values.flatMap { v -> v.tabs.flatMap { t -> t.panes.map { it.blockId } } }
                 s.copy(order = ids, views = s.views.filterKeys(present::contains), blocks = if (removed.isEmpty()) s.blocks else s.blocks - removed.toSet())
@@ -934,6 +935,9 @@ class HostHub(
             }
         }
     }
+
+    /** The server lets go of every client when a session closes. If it comes back it has the same ID, and needs a new attachment. */
+    suspend fun forgetAttachment(sessionId: String) { attachLock.withLock { attached -= sessionId } }
 
     suspend fun ticket(sessionId: String, blockId: String, ref: String, protocol: String): String = call("data.connect") {
         put("session_id", sessionId)
@@ -1057,7 +1061,8 @@ class HostHub(
     /** Where something came back to. Either ID may be missing, as in a session without tabs. */
     data class Reopened(val sessionId: String?, val blockId: String?)
 
-    suspend fun undoClose(): Reopened = call("client.undo_close").let { Reopened(it.str("session_id"), it.str("block_id")) }
+    suspend fun undoClose(): Reopened =
+        call("client.undo_close").let { Reopened(it.str("session_id"), it.str("block_id")) }.also { r -> r.sessionId?.let { forgetAttachment(it) } }
 
     /** Another server that this one's list names, for a person to add here. */
     data class ListedHost(val label: String, val endpoints: List<String>, val hostId: String?)

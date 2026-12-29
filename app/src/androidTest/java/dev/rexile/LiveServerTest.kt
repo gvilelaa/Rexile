@@ -52,6 +52,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -802,6 +803,26 @@ class LiveServerTest {
         assertEquals(HostHub.Reopened(sid, third), hub.undoClose())
         assertEquals(HostHub.Reopened(sid, second), hub.undoClose())
         withTimeout(5_000) { while (tabs().toSet() != setOf(first, second, third)) delay(50) }
+    }
+
+    /** A session keeps its ID when it comes back, but no client is attached to it any more. */
+    @Test fun showsATerminalWhoseSessionCameBack() = runBlocking {
+        val before = open()
+        val (sid, block) = before.sessionId to before.blockId
+        before.close()
+        // At once, after the list has seen it go, and as when another client did both.
+        for ((wait, elsewhere) in listOf(false to false, true to false, false to true, true to true)) {
+            hub.closeSession(sid)
+            if (wait) withTimeout(5_000) { hub.state.first { it.findBlock(block) == null } }
+            if (elsewhere) hub.call("client.undo_close") else assertEquals(HostHub.Reopened(sid, block), hub.undoClose())
+            withTimeout(5_000) { hub.state.first { it.findBlock(block) != null } }
+            val t = TerminalSession(hub, sid, block, { Themes.builtIn[0] }, {}, scope)
+            t.setGrid(GridSize(60, 30, 10, 20))
+            t.setOwning(true)
+            val live = withTimeoutOrNull(8_000) { t.state.first { it == StreamState.Live } }
+            assertEquals("Waited $wait, elsewhere $elsewhere: ${t.error.value}", StreamState.Live, live)
+            t.close()
+        }
     }
 
     @Test fun followsProgressReports() = runBlocking {
