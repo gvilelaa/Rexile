@@ -71,6 +71,7 @@ import dev.rexile.data.*
 import dev.rexile.net.DeviceKey
 import dev.rexile.net.SshLink
 import dev.rexile.net.TailStatus
+import dev.rexile.net.defaultTailnetName
 import dev.rexile.term.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -939,7 +940,7 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
         }
     }
     Text("Advanced", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
-    Field("Preferred hostname", s.tailscaleHostname, { v -> set { it.copy(tailscaleHostname = v.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }) } }, "rexile-phone")
+    Field("Preferred hostname", s.tailscaleHostname, { v -> set { it.copy(tailscaleHostname = v.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }) } }, remember { defaultTailnetName(c.context) })
     Field("Control server", s.tailscaleControlUrl, { v -> set { it.copy(tailscaleControlUrl = v.trim()) } }, "Tailscale’s own, or a Headscale URL")
     Group(footer = "These apply the next time the built-in Tailscale starts. Tailscale’s log upload is off unless you turn it on.") {
         ToggleRow("Send Logs to Tailscale", s.tailscaleLogs) { v -> set { it.copy(tailscaleLogs = v) } }
