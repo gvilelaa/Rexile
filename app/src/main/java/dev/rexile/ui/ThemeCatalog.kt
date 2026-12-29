@@ -18,7 +18,7 @@ internal class ThemeResults(val shelves: List<ThemeShelf>, val light: Int, val d
     // The same theme may be recent and popular. Show it only once when swiping through previews.
     val previews = shelves.flatMap { it.themes }.distinctBy { it.name }
 
-    /** The pinned theme can be outside these results. A tap on the reference itself opens a single preview. */
+    /** The pinned theme can be outside these results. Holding the reference itself opens a single preview. */
     fun compare(name: String, against: TermTheme): ThemeComparison? {
         val reference = against.takeUnless { it.name == name }
         val pages = if (reference == null) previews else previews.filterNot { it.name == reference.name }

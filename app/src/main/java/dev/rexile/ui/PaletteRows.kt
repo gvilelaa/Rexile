@@ -46,13 +46,13 @@ internal class PaletteExtra(val title: String, val icon: ImageVector, val enable
 
 /**
  * One thing that the palette offers. With [stay], choosing it leaves the palette open, as when stepping into a folder.
- * [words] are what it's also found by, and [value] is what a setting is now. [look] runs when the arrow keys get to it.
+ * [words] are what it's also found by, and [value] is what a setting is now.
  */
 internal class PaletteEntry(
     val key: String, val title: String, val detail: String = "", val words: String = "", val section: String = "", val note: String? = null,
     val program: Program? = null, val others: List<Program> = emptyList(), val icon: PaletteSign? = null, val tint: Color? = null, val theme: TermTheme? = null, val state: ActivityState? = null, val progress: Int? = null,
     val value: String? = null, val keys: List<String>? = null, val chosen: Boolean = false, val danger: Boolean = false, val leads: Boolean = false, val stay: Boolean = false, val short: String = title,
-    val boost: Int = 0, val extras: List<PaletteExtra> = emptyList(), val look: (() -> Unit)? = null,
+    val boost: Int = 0, val extras: List<PaletteExtra> = emptyList(),
     val bindings: List<List<String>> = emptyList(), val run: () -> Unit,
 )
 

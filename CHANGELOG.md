@@ -19,6 +19,12 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Search across panes by host, folder and session. Pinned tabs stay with their host across reconnects.
 - Rexile can infer activity for Codex, Pi, OpenCode and other supported tools when explicit status signals are missing. Check the terminal before acting on an inferred prompt.
 
+### Navigation and themes
+
+- The command palette shows fewer suggestions and puts the best match first. Pressing an arrow and Enter in quick succession opens the intended result.
+- The search field in Settings stays clear of the scroll fade.
+- Tap a theme to apply it. In Settings, hold a theme or choose **Compare themes** from its menu to compare without applying.
+
 ### Terminal and setup
 
 - Explore an interactive demo, then connect over SSH with clearer setup guidance.

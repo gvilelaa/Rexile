@@ -152,6 +152,55 @@ class OnboardingTest {
         assertTrue(checkNotNull(field) { "No field has the keyboard" }.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
     }
 
+    @Test fun themeTapAppliesWhileHoldingOnlyCompares() = fresh(
+        Settings(onboardingComplete = true, opening = false, tipsRead = 100,
+            colorScheme = dev.rexile.data.ColorSchemePref.Light, lightTheme = "Catppuccin Latte"),
+    ) {
+        open()
+        val window = runBlocking { withTimeout(8_000) { context.graph.activeWindow.first { it != null }!! } }
+        instrumentation.runOnMainSync { window.palette = dev.rexile.ui.PalettePage.Themes }
+        type("rexile li")
+        click("Rexile Light")
+        instrumentation.waitForIdleSync()
+        assertEquals("Rexile Light", store.settings.value.lightTheme)
+        instrumentation.runOnMainSync {
+            assertEquals(null, window.palette)
+            window.push(dev.rexile.ui.Screen.Settings("themes"))
+        }
+        find("Search themes")
+        scrollTo("Catppuccin Latte")
+        click("Catppuccin Latte")
+        instrumentation.waitForIdleSync()
+        assertEquals("Catppuccin Latte", store.settings.value.lightTheme)
+        scrollTo("Rexile Light", AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP)
+        var card = find("Rexile Light")
+        while (!card.isLongClickable) card = checkNotNull(card.parent) { "Missing long press on $card" }
+        assertTrue(card.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+        find("Compare themes")
+        assertEquals("Catppuccin Latte", store.settings.value.lightTheme)
+    }
+
+    @Test fun paletteRanksDownwardAndOpensTheSecondMatch() = fresh(
+        Settings(onboardingComplete = true, opening = false, tipsRead = 100, manualKeyboard = true),
+    ) {
+        open()
+        val window = runBlocking { withTimeout(8_000) { context.graph.activeWindow.first { it != null }!! } }
+        instrumentation.runOnMainSync { window.palette = dev.rexile.ui.PalettePage.Commands }
+        type("term")
+        val first = android.graphics.Rect()
+        val second = android.graphics.Rect()
+        find("Terminal").getBoundsInScreen(first)
+        find("Terminal Notifications").getBoundsInScreen(second)
+        assertTrue(first.top < second.top)
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        instrumentation.waitForIdleSync()
+        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ENTER)
+        find("Notifications")
+        instrumentation.runOnMainSync {
+            assertEquals("notifications", (window.current as dev.rexile.ui.Screen.Settings).page)
+        }
+    }
+
     @Test fun hardwareArrowsOpenTheChosenSearchResult() = fresh(
         Settings(onboardingComplete = true, opening = false, tipsRead = 100, manualKeyboard = true),
     ) {

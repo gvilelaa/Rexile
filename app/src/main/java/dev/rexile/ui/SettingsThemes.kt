@@ -101,11 +101,14 @@ internal fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings
         focus.clearFocus()
         feel(Feel.Confirm)
         set { it.withTheme(t) }
-        if (t.isDark != now) c.toast("Set ${t.name} for ${if (t.isDark) "dark" else "light"} mode")
+        if (t.isDark != now || s.followRex) {
+            val mode = if (t.isDark) "dark" else "light"
+            c.toast("Set ${t.name} for $mode mode" + if (s.followRex) " · Match Rex off" else "")
+        }
     }
     fun pinForComparison(t: TermTheme) {
         pin = t.name
-        c.toast("Pinned ${t.name}. Choose another theme to compare.")
+        c.toast("Pinned ${t.name}. Hold another theme to compare.")
     }
     fun changeMode(toDark: Boolean) {
         focus.clearFocus()
@@ -188,7 +191,7 @@ internal fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings
                         Segments(listOf(false to "Light · ${results.light}", true to "Dark · ${results.dark}"), dark, ::changeMode)
                         Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (pinned != null) Glyphs.Pin else Glyphs.SquareSplitHorizontal, null, Modifier.size(16.dp), tint = if (pinned != null) rx.accent else rx.secondary)
-                            Text("Tap to compare with ${(pinned ?: current).name}", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(if (pinned != null) "Hold to compare with ${pinned.name}" else "Tap to apply · Hold to compare", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             if (pinned != null) IconTap(Glyphs.Close, "Unpin ${pinned.name}", { pin = null }, size = 16.dp)
                         }
                         if (dark != now) OtherMode(dark) { set { it.copy(colorScheme = if (dark) ColorSchemePref.Dark else ColorSchemePref.Light) } }
@@ -266,8 +269,8 @@ private fun ThemeCard(
         Modifier.semantics {
             contentDescription = listOfNotNull(t.name, if (pinned) "Pinned" else null, ratio?.let { "Text contrast $it" }).joinToString(", ")
             selected = on
-        }.combinedClickable(source, null, role = Role.Button, onClickLabel = "Preview theme", onLongClickLabel = "Options",
-            hapticFeedbackEnabled = false, onLongClick = { feel(Feel.Lift); menu = true }) { feel(Feel.Key); onPreview() },
+        }.combinedClickable(source, null, role = Role.Button, onClickLabel = if (follow) "Apply theme and turn off Match Rex" else "Apply theme", onLongClickLabel = "Compare themes",
+            hapticFeedbackEnabled = false, onLongClick = { feel(Feel.Lift); onPreview() }, onClick = onUse),
     ) {
         Box(Modifier.springy(source, 0.95f).border(2.5.dp, edge, RoundedCornerShape(20.dp)).padding(4.5.dp)) {
             val shape = RoundedCornerShape(15.dp)
@@ -284,6 +287,7 @@ private fun ThemeCard(
             Box {
                 IconTap(Glyphs.More, "Options for ${t.name}", { menu = true }, size = 17.dp, tint = rx.secondary)
                 Menu(menu, { menu = false }) {
+                    item("Compare themes", Glyphs.SquareSplitHorizontal, onClick = onPreview)
                     item(if (t.isDark) "Use for dark mode" else "Use for light mode", Glyphs.Check,
                         note = if (follow) "Turns off Match Rex" else null, onClick = onUse)
                     item(if (pinned) "Unpin" else "Pin for comparison", Glyphs.Pin, onClick = onPin)

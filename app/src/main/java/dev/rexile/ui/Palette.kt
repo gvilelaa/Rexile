@@ -104,7 +104,7 @@ internal sealed class PaletteLine(val key: String, val entries: List<PaletteEntr
 internal class PaletteSection(val title: String?, val lines: List<PaletteLine>)
 
 /**
- * A page of the palette. The first section is the nearest to the thumb. With [own] the page has searched by itself.
+ * A page of the palette. Sections are displayed in navigation order. With [own] the page has searched by itself.
  * [strip] lies between the list and the search. [rescue] is what else can be done with words that nothing matches.
  */
 internal class PaletteShown(val sections: List<PaletteSection>, val empty: (@Composable () -> Unit)? = null, val own: Boolean = false, val autoSelect: Boolean = true, val strip: (@Composable () -> Unit)? = null, val rescue: (String) -> List<PaletteExtra> = { emptyList() })
@@ -141,7 +141,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
         PaletteFrame(
             out, ::close, input, scopes, back = input.previous?.let { to -> { c.palette = to.page } },
             title = title(at.takeIf { page != PalettePage.Commands }, spot), icon = pageSign(at, commandGlyph),
-            hint = hint(at, scope), tall = page == PalettePage.Commands || at is PalettePage.Folder || at == PalettePage.Themes || at == PalettePage.Anywhere,
+            hint = hint(at, scope),
         ) { width -> pageOf(c, at, scope, spot, width, input.field.text, input::write, ::close) }
     }
 }
@@ -203,14 +203,13 @@ private class PaletteOut {
 }
 
 /**
- * On a phone it stands on the keyboard: the search at its foot, and what fits best right above it. Where there's room
- * it's a panel in the middle that reads from the top down.
+ * Keep the search anchored while results change and the keyboard animates in.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PaletteFrame(
     out: PaletteOut, onClose: () -> Unit, input: PaletteInput, scopes: List<PaletteScope>, back: (() -> Unit)?,
-    title: String?, icon: ImageVector, hint: String, tall: Boolean, show: @Composable (Int) -> PaletteShown,
+    title: String?, icon: ImageVector, hint: String, show: @Composable (Int) -> PaletteShown,
 ) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val wide = maxWidth >= 600.dp && maxHeight >= 480.dp
     val density = LocalDensity.current
@@ -220,7 +219,8 @@ private fun PaletteFrame(
     }
     val short = available < (if (wide) 360.dp else 280.dp) * density.fontScale.coerceIn(1f, 1.4f)
     // Budget in dp at normal text size, after the panel margins and list padding.
-    val panel = minOf(620.dp, maxWidth - if (wide) 40.dp else 0.dp)
+    val margin = if (wide) 20.dp else if (maxWidth < 360.dp) 6.dp else 10.dp
+    val panel = minOf(620.dp, maxWidth - margin * 2)
     val width = ((panel - 20.dp).value / density.fontScale.coerceAtLeast(1f)).toInt()
     val shown = show(width)
     val field = input.field
@@ -238,19 +238,19 @@ private fun PaletteFrame(
     var leaving by remember { mutableStateOf(false) }
     val far = with(LocalDensity.current) { 110.dp.toPx() }
 
-    fun leave(speed: Float = 0f, then: () -> Unit) {
+    fun leave(then: () -> Unit) {
         if (still) return then()
         if (leaving) return
         leaving = true
         scope.launch {
-            if (wide) rise.animateTo(0f, tween(110)) else animate(pull, height.toFloat(), speed, spring(1f, 700f)) { v, _ -> pull = v }
+            rise.animateTo(0f, tween(110))
             then()
         }
     }
     out.play = { leave(then = it) }
     fun settle(speed: Float) {
         if (leaving) return
-        if (pull > far && speed > -400f || speed > 1_800f && pull > 0f) { feel(Feel.Drop); leave(speed, onClose) }
+        if (pull > far && speed > -400f || speed > 1_800f && pull > 0f) { feel(Feel.Drop); leave(onClose) }
         else if (still) pull = 0f
         else if (pull > 0f) scope.launch { animate(pull, 0f, speed, spring(0.72f, 480f)) { v, _ -> if (!leaving) pull = v } }
     }
@@ -294,19 +294,20 @@ private fun PaletteFrame(
 
     // ---- What's chosen ----
     val filter = if (shown.own) "" else query
-    val lines = remember(shown.sections, filter, wide) {
+    val lines = remember(shown.sections, filter) {
         val flat = if (filter.isBlank()) shown.sections else listOf(PaletteSection(null, results(shown.sections, filter)))
         flat.filter { it.lines.isNotEmpty() }.flatMapIndexed { i, s ->
             val head = s.title?.let { t -> listOf<PaletteLine>(PaletteLine.Free("head:$i") { Heading(t) }) }.orEmpty()
-            // Upside down, what's under a heading comes before it.
-            if (wide) head + s.lines else s.lines + head
+            head + s.lines
         }.distinctBy { it.key }
     }
     val empty = shown.empty != null && lines.none { it.entries.isNotEmpty() && it.key != "here" }
     val nav = remember(lines, empty) { PaletteNavigation(if (empty) emptyList() else lines) }
     var picked by remember(fresh, query) { mutableStateOf<String?>(null) }
     var opened by remember(fresh, query) { mutableStateOf<String?>(null) }
-    val selected = nav.selection(picked, query.isNotBlank() && shown.autoSelect)
+    // Consecutive arrows and Enter can arrive before Compose draws the next frame.
+    fun currentSelection() = nav.selection(picked, query.isNotBlank() && shown.autoSelect)
+    val selected = currentSelection()
     val on = selected?.entry
     LaunchedEffect(query, fresh) { list.scrollToItem(0) }
     fun run(e: PaletteEntry) {
@@ -327,9 +328,6 @@ private fun PaletteFrame(
     LaunchedEffect(picked, selected?.line, wide) {
         if (picked != null && selected != null) list.reveal(selected.line, still)
     }
-    LaunchedEffect(picked, on?.key) {
-        if (picked != null && on?.look != null) { delay(150); on.look.invoke() }
-    }
     // Next to a keyboard on the screen, nobody presses Ctrl.
     val ime = WindowInsets.imeAnimationTarget.getBottom(density) > 0
     val keyboard = LocalSoftwareKeyboardController.current
@@ -340,7 +338,8 @@ private fun PaletteFrame(
 
     val keys = Modifier.onPreviewKeyEvent {
         if (it.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-        val row = picked != null && selected != null && lines[selected.line].entries.size > 1
+        val cursor = currentSelection()
+        val row = picked != null && cursor != null && lines[cursor.line].entries.size > 1
         val modified = it.isCtrlPressed || it.isMetaPressed || it.isAltPressed
         when {
             it.key == Key.Tab && it.isCtrlPressed && !it.isAltPressed && !it.isMetaPressed && chosen >= 0 -> {
@@ -348,7 +347,7 @@ private fun PaletteFrame(
                 true
             }
             modified -> false
-            it.key == Key.Tab -> { pick(nav.next(selected, it.isShiftPressed)); true }
+            it.key == Key.Tab -> { pick(nav.next(cursor, it.isShiftPressed)); true }
             it.key == Key.Escape -> {
                 when {
                     opened != null -> opened = null
@@ -358,12 +357,12 @@ private fun PaletteFrame(
                 true
             }
             it.isShiftPressed -> false
-            it.key == Key.DirectionDown -> { pick(nav.arrow(selected, vertical = if (wide) 1 else -1)); true }
-            it.key == Key.DirectionUp -> { pick(nav.arrow(selected, vertical = if (wide) -1 else 1)); true }
-            row && it.key == Key.DirectionRight -> { pick(nav.arrow(selected, horizontal = 1)); true }
-            row && it.key == Key.DirectionLeft -> { pick(nav.arrow(selected, horizontal = -1)); true }
+            it.key == Key.DirectionDown -> { pick(nav.arrow(cursor, vertical = 1)); true }
+            it.key == Key.DirectionUp -> { pick(nav.arrow(cursor, vertical = -1)); true }
+            row && it.key == Key.DirectionRight -> { pick(nav.arrow(cursor, horizontal = 1)); true }
+            row && it.key == Key.DirectionLeft -> { pick(nav.arrow(cursor, horizontal = -1)); true }
             it.key == Key.Enter || it.key == Key.NumPadEnter -> {
-                if (it.nativeKeyEvent.repeatCount == 0) on?.let(::run)
+                if (it.nativeKeyEvent.repeatCount == 0) cursor?.entry?.let(::run)
                 true
             }
             it.key == Key.Backspace && query.isEmpty() && chosen > 0 -> { choose(0); true }
@@ -372,17 +371,17 @@ private fun PaletteFrame(
     }
     val content = @Composable {
         val back = rx.raised
-        val area = Modifier.fillMaxWidth().then(if (tall && !wide) Modifier.fillMaxHeight() else Modifier)
+        val area = Modifier.fillMaxWidth()
         Box(Modifier.fillMaxWidth()) {
             if (empty || lines.isEmpty()) {
-                Column(area.verticalScroll(rememberScrollState(), reverseScrolling = !wide), if (wide) Arrangement.Top else Arrangement.Bottom) {
+                Column(area.verticalScroll(rememberScrollState())) {
                     if (empty) shown.empty.invoke()
                     else NoMatch(query, if (query.isBlank()) emptyList() else shown.rescue(query.trim()), short || available < 380.dp,
                         onAll = if (chosen > 0 && input.scope != PaletteScope.Files) ({ choose(0) }) else null,
                         onClear = { input.write("") })
                 }
             } else LazyColumn(
-                area.nestedScroll(nested).fades(list, back), list, reverseLayout = !wide,
+                area.nestedScroll(nested).fades(list, back), list,
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = if (short) 2.dp else 6.dp),
             ) {
                 items(lines, key = { it.key }, contentType = { (it as? PaletteLine.Several)?.look ?: it::class }) { line ->
@@ -408,17 +407,20 @@ private fun PaletteFrame(
             Row(Modifier.weight(1f).heightIn(min = 50.dp).clip(CircleShape).background(if (rx.isDark) rx.well else rx.control).padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (back != null) IconTap(Glyphs.ChevronLeft, "Back to the palette", back, Modifier.padding(start = 2.dp), size = 18.dp)
                 else if (short && chosen >= 0) ScopeMenu(scopes, chosen, ::choose)
-                else SwapIcon(icon, rx.secondary, Modifier.padding(start = 17.dp).size(18.dp))
+                else SwapIcon(if (chosen >= 0) Glyphs.Search else icon, rx.secondary, Modifier.padding(start = 17.dp).size(18.dp))
                 BasicTextField(
                     field, { input.edit(it, scopes) }, singleLine = true, cursorBrush = SolidColor(rx.accent), textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false), keyboardActions = KeyboardActions(onGo = { on?.let(::run) }),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go, autoCorrectEnabled = false), keyboardActions = KeyboardActions(onGo = { currentSelection()?.entry?.let(::run) }),
                     modifier = Modifier.weight(1f).padding(horizontal = 11.dp, vertical = 14.dp).focusRequester(focus).semantics {
                         contentDescription = hint
                         if (filter.isNotBlank() && shown.empty == null) stateDescription = listOfNotNull(count(nav.spots.size, "result"), on?.title).joinToString(", ")
                         else if (picked != null && on != null) stateDescription = on.title
                     }.then(keys),
                     decorationBox = { inner ->
-                        if (query.isEmpty()) Swap(hint, from = 0.98f) { Text(it, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.bodyLarge, color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        val prompt = if (chosen == 0 && width < 365) {
+                            if (width < 275) "Search" else "Search commands"
+                        } else hint
+                        if (query.isEmpty()) Swap(prompt, from = 0.98f) { Text(it, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.bodyLarge, color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         inner()
                     },
                 )
@@ -427,7 +429,7 @@ private fun PaletteFrame(
                     Text("${nav.spots.indexOf(selected) + 1} / ${nav.spots.size}", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelMedium, color = rx.secondary, maxLines = 1)
                 }
                 if (query.isNotEmpty()) IconTap(Glyphs.Close, "Clear", { input.write("") }, Modifier.popIn(), size = 16.dp)
-                else IconTap(if (wide) Glyphs.Close else Glyphs.ChevronDown, "Close", { leave(then = onClose) }, size = 18.dp)
+                else IconTap(Glyphs.Close, "Close", { leave(then = onClose) }, size = 18.dp)
             }
         }
     }
@@ -436,41 +438,20 @@ private fun PaletteFrame(
     val clear = Modifier.clickable(interactionSource = null, indication = null) {}
     val sheet = Modifier.onSizeChanged { height = it.height }.semantics { paneTitle = title ?: "Command palette" }
     Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = 0.55f * rise.value.coerceIn(0f, 1f) * (1f - pull / height).coerceIn(0f, 1f)) }.clickable(interactionSource = null, indication = null) { leave(then = onClose) }.clearAndSetSemantics {})
-    if (wide) Box(Modifier.fillMaxSize().statusBarsPadding().imePadding().navigationBarsPadding().padding(horizontal = 20.dp, vertical = if (short) 4.dp else 20.dp), contentAlignment = Alignment.TopCenter) {
+    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(horizontal = margin, vertical = if (short) 4.dp else if (wide) 20.dp else 10.dp), contentAlignment = Alignment.TopCenter) {
         Floating(
-            Modifier.padding(top = if (short) 0.dp else 16.dp).widthIn(max = 620.dp).fillMaxWidth().graphicsLayer { val k = 0.95f + 0.05f * rise.value; scaleX = k; scaleY = k; alpha = rise.value.coerceIn(0f, 1f); transformOrigin = TransformOrigin(0.5f, 0f); translationY = pull }.then(sheet).then(clear),
+            Modifier.padding(top = if (!wide || short) 0.dp else 16.dp).widthIn(max = 620.dp).fillMaxWidth().graphicsLayer { val k = 0.95f + 0.05f * rise.value; scaleX = k; scaleY = k; alpha = rise.value.coerceIn(0f, 1f); transformOrigin = TransformOrigin(0.5f, 0f); translationY = pull }.then(sheet).then(clear),
             RoundedCornerShape(28.dp), elevation = 24.dp,
         ) {
             Column {
                 if (title != null && !short) Text(title, Modifier.padding(start = 22.dp, top = 16.dp, end = 22.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 bar()
-                if (!short && scopes.isNotEmpty()) ScopeBar(scopes, chosen, caps || width >= 500, ::choose)
+                if (!short && scopes.isNotEmpty()) ScopeBar(scopes, chosen, width >= 480, ::choose)
                 if (showStrip) shown.strip?.invoke()
                 HorizontalDivider(Modifier.padding(top = if (short) 0.dp else 8.dp), thickness = 0.75.dp, color = rx.strokeSubtle)
                 Box(Modifier.weight(1f, fill = false).heightIn(max = 560.dp)) { content() }
-                if (caps && !short) KeyHelp(scopes.isNotEmpty(), back != null)
+                if (caps && wide && !short) KeyHelp(scopes.isNotEmpty(), back != null)
             }
-        }
-    } else Box(Modifier.fillMaxSize().statusBarsPadding().padding(top = if (short) 0.dp else 6.dp), contentAlignment = Alignment.BottomCenter) {
-        Column(
-            Modifier.widthIn(max = 620.dp).fillMaxWidth().graphicsLayer {
-                val k = rise.value
-                translationY = pull + (1f - k) * 64.dp.toPx()
-                alpha = (k * 1.7f).coerceIn(0f, 1f)
-                scaleX = 0.94f + 0.06f * k
-                scaleY = scaleX
-                // It comes from the button at the corner of the key bar.
-                transformOrigin = TransformOrigin(0.12f, 1f)
-            }.then(sheet).clip(Sheet).background(rx.raised).border(0.75.dp, Brush.verticalGradient(listOf(rx.sheen, Color.Transparent)), Sheet).then(clear).windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
-        ) {
-            Column(Modifier.fillMaxWidth().then(dragging), horizontalAlignment = Alignment.CenterHorizontally) {
-                if (!short) Box(Modifier.padding(top = 9.dp, bottom = 7.dp).size(36.dp, 4.dp).clip(CircleShape).background(rx.stroke))
-                if (title != null && !short) Text(title, Modifier.padding(start = 22.dp, end = 22.dp, bottom = 9.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Box(Modifier.weight(1f, fill = tall)) { content() }
-            if (showStrip) shown.strip?.invoke()
-            if (!short && scopes.isNotEmpty()) ScopeBar(scopes, chosen, caps, ::choose)
-            bar()
         }
     }
 }
@@ -499,9 +480,8 @@ private fun Modifier.fades(list: LazyListState, color: Color) = drawWithCache {
     onDrawWithContent {
         drawContent()
         if (size.height < tall * 4) return@onDrawWithContent
-        val upside = list.layoutInfo.reverseLayout
-        if (if (upside) list.canScrollForward else list.canScrollBackward) drawRect(top, size = Size(size.width, tall))
-        if (if (upside) list.canScrollBackward else list.canScrollForward) drawRect(foot, Offset(0f, size.height - tall), Size(size.width, tall))
+        if (list.canScrollBackward) drawRect(top, size = Size(size.width, tall))
+        if (list.canScrollForward) drawRect(foot, Offset(0f, size.height - tall), Size(size.width, tall))
     }
 }
 
@@ -580,7 +560,7 @@ private fun ScopeBar(scopes: List<PaletteScope>, chosen: Int, marks: Boolean, on
         val target = (to.first + (to.second - scroll.viewportSize) / 2).toInt().coerceIn(0, scroll.maxValue)
         if (still) scroll.scrollTo(target) else scroll.animateScrollTo(target)
     }
-    val back = rx.content
+    val back = rx.accentSoft
     Row(
         Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 12.dp, vertical = 2.dp).drawBehind {
             if (to != null) drawRoundRect(back, Offset(minOf(left.value, right.value), 0f), Size(kotlin.math.abs(right.value - left.value), size.height), CornerRadius(size.height / 2))
@@ -589,9 +569,9 @@ private fun ScopeBar(scopes: List<PaletteScope>, chosen: Int, marks: Boolean, on
         scopes.forEachIndexed { i, scope ->
             val mark = scope.mark
             val source = remember { MutableInteractionSource() }
-            val ink by animateColorAsState(if (i == chosen) rx.page else rx.secondary, moving(Motion.tint()), label = "scope ink")
+            val ink by animateColorAsState(if (i == chosen) rx.accent else rx.secondary, moving(Motion.tint()), label = "scope ink")
             Row(
-                Modifier.onPlaced { spans[i] = it.positionInParent().x to it.size.width.toFloat() }.clip(CircleShape).selectable(i == chosen, source, null, role = Role.Tab) { onChoose(i) }.heightIn(min = 44.dp).padding(horizontal = 12.dp),
+                Modifier.onPlaced { spans[i] = it.positionInParent().x to it.size.width.toFloat() }.clip(CircleShape).selectable(i == chosen, source, null, role = Role.Tab) { onChoose(i) }.heightIn(min = 44.dp).padding(horizontal = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(scope.label, Modifier.springy(source, 0.92f), style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), color = ink, maxLines = 1)
@@ -629,14 +609,14 @@ internal fun WaitingRows(rows: Int = 5) = Column(Modifier.fillMaxWidth().padding
 
 @Composable
 private fun pageOf(c: Controller, page: PalettePage, scope: PaletteScope, spot: Controller.Place?, width: Int, query: String, onWrite: (String) -> Unit, close: () -> Unit): PaletteShown = when (page) {
-    PalettePage.Commands -> commandsShown(c, scope, spot, width)
+    PalettePage.Commands -> commandsShown(c, scope, spot, width, query.isBlank())
     PalettePage.Anywhere -> {
         val all = places(c)
         PaletteShown(tabSections(c, all, spot))
     }
     PalettePage.Activity -> activityShown(c, spot)
     PalettePage.Sessions -> sessionsShown(c, spot)
-    PalettePage.Themes -> themesShown(c, width, close)
+    PalettePage.Themes -> themesShown(c, width)
     PalettePage.MoveToTab -> {
         val generated by c.graph.settings.collectAsStateWithLifecycle()
         remember(spot) {
@@ -731,7 +711,8 @@ private fun fitting(c: Controller, spot: Controller.Place?): List<Pair<String, S
 }
 
 @Composable
-private fun commandsShown(c: Controller, scope: PaletteScope, spot: Controller.Place?, width: Int): PaletteShown {
+private fun commandsShown(c: Controller, scope: PaletteScope, spot: Controller.Place?, width: Int, blank: Boolean): PaletteShown {
+    val home = scope == PaletteScope.All && blank
     val all = if (scope == PaletteScope.All || scope == PaletteScope.Tabs) places(c) else emptyList()
     val many = all.distinctBy { it.hub }.size > 1
     // A tab waiting for an answer has its own section. Don't offer a second copy among recent tabs.
@@ -750,8 +731,10 @@ private fun commandsShown(c: Controller, scope: PaletteScope, spot: Controller.P
     val settings by c.graph.settings.collectAsStateWithLifecycle()
     val command = commandGlyph
     val map = spot?.hub?.keymap?.collectAsStateWithLifecycle()?.value?.on(LocalServerOs.current) ?: c.keymap()
-    val across = (width / 82).coerceIn(2, 4)
-    val actions = remember(settings, map, command, spot, c.undoable, scope, across) {
+    val across = (width / 78).coerceIn(2, 4)
+    val hubs by c.graph.hubs.collectAsStateWithLifecycle()
+    val online = hubs.map { it.watch { state -> state.link }.value }.any { it == LinkState.Online }
+    val actions = remember(settings, map, command, spot, c.undoable, scope, across, home, online, hubs) {
         // A binding with arguments or a mode can mean something different from the bare action.
         val bindings = map.bindings.filter { it.mode == null && it.args.isNullOrEmpty() }.groupBy({ it.action }, { it.keys })
         val destinations = (settingsPages.values + index).associateBy { it.title }
@@ -770,18 +753,28 @@ private fun commandsShown(c: Controller, scope: PaletteScope, spot: Controller.P
                 c.run(a.name)
             }
         }
-        val usable = c.actions.filter { !it.hidden && it.enabled() }.associateBy { it.name }
+        val usable = c.actions.filter { action ->
+            !action.hidden && action.enabled() && when (action.name) {
+                "session.new", "session.switch" -> online || spot != null
+                "session.refresh" -> hubs.any { it.host.enabled }
+                "pane.go_to", "pane.view_activity", "client.activity.next" -> hubs.isNotEmpty()
+                else -> true
+            }
+        }.associateBy { it.name }
         val recent = settings.recentActions.distinct().mapNotNull(usable::get).filter { scope != PaletteScope.Actions || it.category != "Settings" }
         val others = usable.values.filter { it !in recent }
         buildList {
-            if (scope == PaletteScope.All) {
-                val tiles = fitting(c, spot).mapNotNull { (n, short) ->
-                    val e = usable[n]?.let { of(it) } ?: return@mapNotNull null
-                    PaletteEntry("fit:$n", e.title, icon = e.icon, short = short, run = e.run)
+            // Keep the launch surface small. Searching and explicit filters use the full catalog.
+            if (home) {
+                val quick = fitting(c, spot).filter { it.first in usable }.take(across)
+                val tiles = quick.map { (name, short) ->
+                    val e = of(usable.getValue(name))
+                    PaletteEntry("fit:$name", e.title, icon = e.icon, short = short, run = e.run)
                 }
-                add(PaletteSection(if (spot == null) "Start here" else "For this pane", tiles.take(8).chunked(across).mapIndexed { i, l ->
-                    PaletteLine.Several("fit:$i", PaletteLine.Look.Actions, l, across = across)
-                }))
+                if (tiles.isNotEmpty()) add(PaletteSection(null, listOf(PaletteLine.Several("fit", PaletteLine.Look.Actions, tiles))))
+                val last = recent.filterNot { action -> quick.any { it.first == action.name } }.take(3)
+                add(PaletteSection("Recent", last.map { PaletteLine.One(of(it)) }))
+                return@buildList
             }
             if (scope != PaletteScope.Settings) {
                 val shortcuts = if (scope == PaletteScope.Actions) usable["client.settings.shortcuts"] else null
@@ -806,15 +799,15 @@ private fun commandsShown(c: Controller, scope: PaletteScope, spot: Controller.P
             }
         }
     }
-    return remember(ask, rest, many, spot, actions, scope) {
+    return remember(ask, rest, many, spot, actions, scope, home) {
         if (scope != PaletteScope.All) return@remember PaletteShown(actions)
-        val cards = likely(c, rest, spot)
+        val cards = if (home) likely(c, rest, spot) else emptyList()
         PaletteShown(
             buildList {
-                add(ask)
+                add(if (home) PaletteSection(ask.title, ask.lines.take(1)) else ask)
                 if (cards.isNotEmpty()) add(PaletteSection("Tabs", listOf(PaletteLine.Several("tabs", PaletteLine.Look.Tabs, cards.map { it.entry(c, null, many) }))))
                 addAll(actions)
-                add(PaletteSection("All tabs", rest.filter { it !in cards }.map { PaletteLine.One(it.entry(c, spot, many)) }))
+                if (!home) add(PaletteSection("All tabs", rest.map { PaletteLine.One(it.entry(c, spot, many)) }))
             },
             rescue = { words -> if (spot?.pane?.creator == TERMINAL) listOf(PaletteExtra("Open in composer", Glyphs.Compose) { c.palette = null; c.terminal?.openComposer(words) }) else emptyList() },
         )
@@ -894,30 +887,27 @@ private fun sessionsShown(c: Controller, spot: Controller.Place?): PaletteShown 
     }
 }
 
-/** Themes as small terminals. One that's tried shows everywhere at once, and is put back unless it's kept. */
+/** Browsing never writes settings. A tap or Enter applies the selected theme. */
 @Composable
-private fun themesShown(c: Controller, width: Int, close: () -> Unit): PaletteShown {
+private fun themesShown(c: Controller, width: Int): PaletteShown {
     val settings by c.graph.settings.collectAsStateWithLifecycle()
     val dark = c.graph.isDark(settings)
-    val was = remember { c.graph.settings.value }
-    var tried by remember { mutableStateOf<TermTheme?>(null) }
-    val kept = remember { booleanArrayOf(false) }
-    fun restore() { c.graph.store.updateSettings { it.copy(darkTheme = was.darkTheme, lightTheme = was.lightTheme, followRex = was.followRex) } }
-    DisposableEffect(Unit) { onDispose { if (tried != null && !kept[0]) restore() } }
     val feel = LocalFeel.current
     val customs by c.graph.store.themes.flow.collectAsStateWithLifecycle()
     // The whole collection takes a moment to read the first time.
     val all by produceState<List<TermTheme>?>(null, dark, customs) { value = withContext(Dispatchers.Default) { c.graph.themes().filter { it.isDark == dark } } }
     val now = c.graph.theme(settings).name
     val list = all ?: return PaletteShown(emptyList(), empty = { WaitingRows() })
-    fun attempt(t: TermTheme) { tried = t; c.graph.store.updateSettings { it.withTheme(t) } }
-    fun keep() { feel(Feel.Confirm); kept[0] = true; close() }
     val across = (width / 150).coerceIn(1, 3)
-    val sections = remember(list, now, tried, across) {
+    val sections = remember(list, now, across, feel, settings.followRex) {
         val own = customs.map { it.name }.toSet()
         val built = Themes.builtIn.map { it.name }.toSet()
         fun part(name: String, of: List<TermTheme>) = PaletteSection(name, of.map { t ->
-            PaletteEntry("theme:${t.name}", t.name, theme = t, chosen = t.name == now, stay = true, look = { if (t.name != now) attempt(t) }) { if (tried?.name == t.name) keep() else { feel(Feel.Tick); attempt(t) } }
+            PaletteEntry("theme:${t.name}", t.name, theme = t, chosen = t.name == now) {
+                feel(Feel.Confirm)
+                c.graph.store.updateSettings { it.withTheme(t) }
+                if (settings.followRex) c.toast("Match Rex off")
+            }
         }.chunked(across).map { l -> PaletteLine.Several("grid:${l[0].key}", PaletteLine.Look.Themes, l, across = across) })
         val mine = list.filter { it.name in own }
         val rexile = list.filter { it.name in built && it.name !in own }
@@ -925,20 +915,7 @@ private fun themesShown(c: Controller, width: Int, close: () -> Unit): PaletteSh
         val rest = list.filter { it.name !in own && it.name !in built && it.name !in Themes.popular }
         listOf(part("Yours", mine), part("Rexile", rexile), part("Popular", popular), part("More", rest))
     }
-    val t = tried
-    return PaletteShown(sections, strip = {
-        RevealOf(t?.takeIf { it.name != c.graph.theme(was).name }) { theme ->
-            Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 12.dp, top = 6.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (width >= 320) Column(Modifier.weight(1f)) {
-                    Text(theme.name, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Trying it out", style = MaterialTheme.typography.labelMedium, color = rx.secondary)
-                }
-                val button = if (width < 320) Modifier.weight(1f) else Modifier
-                BigButton("Undo", { restore(); tried = null }, button, main = false, height = 44.dp)
-                BigButton("Use it", ::keep, button, height = 44.dp)
-            }
-        }
-    })
+    return PaletteShown(sections)
 }
 
 @Composable

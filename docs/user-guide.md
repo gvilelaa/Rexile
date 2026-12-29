@@ -183,9 +183,10 @@ The terminal's menu lists the ports that its programs have open, and opens one o
 <img src="images/themes.webp" width="260" alt="The Themes page, with Catppuccin Mocha selected">
 
 **Settings > Themes** has 824 themes and an editor, and imports Ghostty and iTerm themes.
-Search by name or sort by contrast. Tap a theme to compare it with the current one. Pin a reference in the preview
-to compare several candidates against it. The terminal keeps its colors until you choose **Use for dark mode**
-or **Use for light mode**. The editor lets you restore just one color at a time.
+Search by name or sort by contrast. Tap a theme to apply it for its light or dark mode. In the command palette,
+tap or press Enter to apply a theme and close the palette. Applying a theme turns off **Match Rex on Your Computer**.
+To compare without changing colors, hold a theme in Settings or choose **Compare themes** from its menu.
+Pin a reference to compare several candidates against it. The editor lets you restore just one color at a time.
 
 With **Match Rex on Your Computer** on, Rexile takes the theme of Rex on your computer each time it connects or comes back
 to the front, light or dark mode included.
@@ -202,8 +203,8 @@ You can also import fonts, pick one of nine cursor trails, add home screen short
 
 <img src="images/palette.webp" width="260" alt="The command palette over the keyboard, with recent tabs and actions for the pane">
 
-The **palette** stands on the keyboard, with the best match next to it. With nothing typed it has the agent that waits,
-your recent tabs and what suits the pane on screen. Start with `@` for tabs, `>` for actions, `/` for files, `#` for
+The **palette** shows the best match first, directly below the search filters. Before you type, it shows one pending
+request, tabs to return to, contextual shortcuts and up to three recent actions. Type to search the full catalog. Start with `@` for tabs, `>` for actions, `/` for files, `#` for
 themes or `:` for settings. Tab and Shift+Tab move through hits, Ctrl+Tab changes filters and Enter opens the
 selection. Switching filters keeps the search, with a separate field for remote paths.
 

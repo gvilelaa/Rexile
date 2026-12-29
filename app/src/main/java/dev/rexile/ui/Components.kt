@@ -581,7 +581,8 @@ fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> 
                     if (scroll) Spacer(Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp))
                 }
             }
-            Fade(14.dp, down = false)
+            // Fixed controls such as settings search must stay clear of the scroll fade.
+            if (scroll && state.canScrollBackward) Fade(14.dp, down = false)
         }
     }
 }

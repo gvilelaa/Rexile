@@ -79,7 +79,7 @@ internal fun SettingsHome(c: Controller, s: Settings, selected: Screen?, onBack:
         hits.firstOrNull()?.let { open(it.page, it.spot) }
     })
     Page("Settings", { if (q.isNotEmpty()) clear() else onBack() }, scroll = false, actions = {
-        if (inline) search(Modifier.widthIn(max = 320.dp))
+        if (inline) search(Modifier.widthIn(max = 280.dp))
     }) {
         if (!inline) search(Modifier.padding(top = 4.dp, bottom = 12.dp))
         val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 16.dp
@@ -93,7 +93,7 @@ internal fun SettingsHome(c: Controller, s: Settings, selected: Screen?, onBack:
                     EmptyState("No matching settings", "Try cursor, alerts or keys.", size = 72.dp) {
                         BigButton("Clear search", ::clear, main = false, quiet = rx.card)
                     }
-                } else item {
+                } else if (!inline) item {
                     Text(count(hits.size, "result"), Modifier.padding(start = 12.dp, bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
                         style = MaterialTheme.typography.labelLarge, color = rx.secondary)
                 }
