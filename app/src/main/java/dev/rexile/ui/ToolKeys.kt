@@ -22,8 +22,9 @@ internal object ToolKeys {
 
     // The shell. These are readline's combos, which bash, zsh and fish share.
 
-    private val shellKeys = listOf(key("^R", "ctrl+r", note = "history"), key("^C", "ctrl+c"))
-    private val shellMarks = listOf(text("|"), text("~"), text("/"), text("-"), text(" && ", "&&"))
+    private val interruptKey = key("^C", "ctrl+c")
+    private val search = key("^R", "ctrl+r", note = "history")
+    private val shellMarks = listOf(text("|"), text("-"), text("/"), text("~"), text(" && ", "&&"))
     private val shellEditing = listOf(
         key("^A", "ctrl+a", note = "start"), key("^E", "ctrl+e", note = "end"), key("^W", "ctrl+w", note = "del word"), key("^U", "ctrl+u", note = "del line"),
         key("^K", "ctrl+k", note = "del rest"), key("^Y", "ctrl+y", note = "yank"), key("M-.", "alt+.", note = "last arg"), key("^L", "ctrl+l", note = "clear"),
@@ -39,8 +40,8 @@ internal object ToolKeys {
     /** The keys of a shell. [atPrompt] is false for a script, or a shell on the far side of ssh. */
     fun shell(os: ServerOs, atPrompt: Boolean): List<Suggestion> = when {
         os == ServerOs.Windows -> if (atPrompt) powershell.take(2) + again + powershell.drop(2) else powershell
-        atPrompt -> shellKeys + again + shellMarks + shellEditing
-        else -> shellKeys + shellMarks + shellEditing
+        atPrompt -> listOf(interruptKey, again, search) + shellMarks + shellEditing
+        else -> listOf(interruptKey, search) + shellMarks + shellEditing
     }
 
     // Git.
@@ -60,17 +61,17 @@ internal object ToolKeys {
     private fun vi(t: String, note: String? = null) = Suggestion(t, listOf(Suggestion.Press("escape"), Suggestion.Type(t)) + if (t.startsWith(":")) listOf(Suggestion.Press("enter")) else emptyList(), note)
 
     private val vim = listOf(
-        vi(":w"), vi(":q"), vi(":wq"), vi("u", "undo"), key("^R", "ctrl+r", note = "redo"), vi("/"), vi("gg"), vi("G"), vi("dd"), vi("yy"), vi("p"),
-        vi(":q!"), vi(":cq", "abort"), key("^W", "ctrl+w"),
+        vi(":w"), vi(":wq"), vi(":q"), vi("u", "undo"), vi(":q!"), vi("/"), key("^R", "ctrl+r", note = "redo"), vi("gg"), vi("G"), vi("dd"), vi("yy"), vi("p"),
+        vi(":cq", "abort"), key("^W", "ctrl+w"),
     )
-    private val helix = listOf(vi(":w"), vi(":q"), vi(":wq"), vi("u", "undo"), vi("U", "redo"), vi("/"), vi("gg"), vi("ge", "end"), vi(":q!"), vi(":cq!", "abort"))
+    private val helix = listOf(vi(":w"), vi(":wq"), vi(":q"), vi("u", "undo"), vi(":q!"), vi("/"), vi("U", "redo"), vi("gg"), vi("ge", "end"), vi(":cq!", "abort"))
     private val nano = listOf(
         key("^O", "ctrl+o", note = "save"), key("^X", "ctrl+x", note = "exit"), key("^W", "ctrl+w", note = "find"), key("^K", "ctrl+k", note = "cut"),
         key("^U", "ctrl+u", note = "paste"), key("M-U", "alt+u", note = "undo"), key("^\\", "ctrl+\\", note = "replace"), key("^G", "ctrl+g", note = "help"),
     )
     private val emacs = listOf(
-        key("C-x C-s", "ctrl+x", "ctrl+s", note = "save"), key("C-g", "ctrl+g", note = "cancel"), key("C-/", "ctrl+/", note = "undo"), key("C-s", "ctrl+s", note = "find"),
-        key("M-x", "alt+x"), key("C-k", "ctrl+k"), key("C-y", "ctrl+y"), key("C-x C-f", "ctrl+x", "ctrl+f", note = "open"), key("C-x C-c", "ctrl+x", "ctrl+c", note = "exit"),
+        key("C-x C-s", "ctrl+x", "ctrl+s", note = "save"), key("C-g", "ctrl+g", note = "cancel"), key("C-x C-c", "ctrl+x", "ctrl+c", note = "exit"), key("C-/", "ctrl+/", note = "undo"), key("C-s", "ctrl+s", note = "find"),
+        key("M-x", "alt+x"), key("C-k", "ctrl+k"), key("C-y", "ctrl+y"), key("C-x C-f", "ctrl+x", "ctrl+f", note = "open"),
     )
     private val micro = listOf(
         key("^S", "ctrl+s", note = "save"), key("^Q", "ctrl+q", note = "quit"), key("^Z", "ctrl+z", note = "undo"), key("^Y", "ctrl+y", note = "redo"),
@@ -79,12 +80,12 @@ internal object ToolKeys {
 
     // Viewers, files and monitors.
 
-    private val pager = listOf(quit, space, text("b", note = "back"), text("/"), text("n"), text("N"), text("g", note = "top"), text("G", note = "end"), text("F", note = "follow"))
+    private val pager = listOf(quit, space, text("/"), text("n"), text("b", note = "back"), text("G", note = "end"), text("g", note = "top"), text("N"), text("F", note = "follow"))
     private val yazi = listOf(quit, enter, space.copy(note = "select"), text("y", note = "copy"), text("x", note = "cut"), text("p", note = "paste"), text("a", note = "create"), text("r", note = "rename"), text("."), text("/"), help)
     private val ranger = listOf(quit, space.copy(note = "select"), text("yy", note = "copy"), text("dd", note = "cut"), text("pp", note = "paste"), text("zh", note = "hidden"), text("/"), text("i", note = "view"), help)
     private val files = listOf(quit, enter, space.copy(note = "select"), text("."), text("/"), help)
 
-    private val htop = listOf(quit, key("F3", "f3", note = "find"), key("F4", "f4", note = "filter"), key("F5", "f5", note = "tree"), key("F6", "f6", note = "sort"), key("F9", "f9", note = "kill"), text("u", note = "user"), space.copy(note = "tag"), help)
+    private val htop = listOf(quit, key("F6", "f6", note = "sort"), key("F4", "f4", note = "filter"), key("F3", "f3", note = "find"), key("F5", "f5", note = "tree"), key("F9", "f9", note = "kill"), text("u", note = "user"), space.copy(note = "tag"), help)
     private val btop = listOf(quit, text("f", note = "filter"), text("e", note = "tree"), key("esc", "escape", note = "menu"), text("1"), text("2"), text("3"), text("4"), text("p", note = "preset"), text("+"), text("-"), help)
     private val top = listOf(quit, text("M", note = "memory"), text("P", note = "cpu"), text("1", note = "cores"), text("c", note = "command"), text("H", note = "threads"), text("k", note = "kill"), text("h", note = "help"))
     private val monitor = listOf(quit, text("h", note = "help"), stop)
@@ -96,9 +97,9 @@ internal object ToolKeys {
 
     // Multiplexers, each with its own prefix.
 
-    private val tmux = listOf("c" to "new", "n" to "next", "p" to "previous", "d" to "detach", "z" to "zoom", "[" to "scroll", "%" to "split →", "\"" to "split ↓", "o" to "pane", "w" to "list")
+    private val tmux = listOf("n" to "next", "[" to "scroll", "c" to "new", "d" to "detach", "p" to "previous", "z" to "zoom", "%" to "split →", "\"" to "split ↓", "o" to "pane", "w" to "list")
         .map { (k, note) -> key("^B $k", "ctrl+b", k, note = note) }
-    private val screen = listOf("c" to "new", "n" to "next", "p" to "previous", "d" to "detach", "[" to "scroll", "\"" to "list").map { (k, note) -> key("^A $k", "ctrl+a", k, note = note) }
+    private val screen = listOf("n" to "next", "[" to "scroll", "c" to "new", "d" to "detach", "p" to "previous", "\"" to "list").map { (k, note) -> key("^A $k", "ctrl+a", k, note = note) }
     private val zellij = listOf(
         key("^P", "ctrl+p", note = "panes"), key("^T", "ctrl+t", note = "tabs"), key("^S", "ctrl+s", note = "scroll"), key("^O", "ctrl+o", note = "session"),
         key("^N", "ctrl+n", note = "resize"), key("^G", "ctrl+g", note = "lock"), text("n", note = "new"), text("d", note = "down/detach"), enter, esc,
@@ -107,7 +108,7 @@ internal object ToolKeys {
     // Databases and languages that read a line at a time. Only their own short commands, which work like shortcuts.
 
     private val lineKeys = listOf(key("^R", "ctrl+r", note = "history"), stop, key("^D", "ctrl+d", note = "exit"), key("^L", "ctrl+l", note = "clear"))
-    private val psql = listOf(line("\\dt", note = "tables"), text("\\d ", note = "describe"), line("\\l", note = "databases"), line("\\x", note = "expanded"), line("\\q", note = "quit")) + lineKeys
+    private val psql = listOf(line("\\dt", note = "tables"), text("\\d ", note = "describe")) + lineKeys + listOf(line("\\x", note = "expanded"), line("\\l", note = "databases"), line("\\q", note = "quit"))
     private val sqlite = listOf(line(".tables"), text(".schema ", ".schema"), line(".quit")) + lineKeys
     private val mysql = listOf(text(";"), text("\\G", note = "vertical"), text("\\c", note = "cancel")) + lineKeys
     private val pythonRepl = listOf(text("    ", "⇥4", "indent")) + lineKeys
@@ -121,9 +122,9 @@ internal object ToolKeys {
     // Dev servers, test watchers and builds.
 
     /** What Vite reads, a letter and Return. */
-    private val vite = listOf(stop, line("r", "r ↵", "restart"), line("o", "o ↵", "open"), line("u", "u ↵", "urls"), line("c", "c ↵", "clear"), line("h", "h ↵", "help"), line("q", "q ↵", "quit"))
+    private val vite = listOf(line("r", "r ↵", "restart"), line("o", "o ↵", "open"), stop, line("u", "u ↵", "urls"), line("c", "c ↵", "clear"), line("h", "h ↵", "help"), line("q", "q ↵", "quit"))
     private val server = listOf(stop, enter, clear)
-    private val testWatch = listOf(text("a", note = "all"), text("f", note = "failed"), text("p", note = "file"), text("t", note = "name"), text("u", note = "snapshots"), enter.copy(note = "rerun"), quit, stop)
+    private val testWatch = listOf(text("a", note = "all"), text("f", note = "failed"), enter.copy(note = "rerun"), text("p", note = "file"), text("t", note = "name"), text("u", note = "snapshots"), quit, stop)
     private val flutter = listOf(text("r", note = "reload"), text("R", note = "restart"), text("q", note = "quit"), text("p", note = "paint"), text("o", note = "platform"), text("c", note = "clear"), text("h", note = "help"), text("d", note = "detach"))
     private val expo = listOf(text("r", note = "reload"), text("a", note = "Android"), text("i", note = "iOS"), text("w", note = "web"), text("m", note = "menu"), text("j", note = "debugger"), help, stop)
     private val wrangler = listOf(text("b", note = "browser"), text("d", note = "devtools"), text("c", note = "clear"), text("x", note = "exit"), stop)

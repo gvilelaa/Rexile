@@ -34,11 +34,17 @@ class SuggestionTest {
     }
 
     @Test fun agentsFollowWhatTheyAreDoing() {
-        assertEquals("esc", row("claude", state = ActivityState.Working).first())
+        assertEquals(listOf("esc", "^J"), row("claude", state = ActivityState.Working).take(2))
         assertEquals("^C", row("grok", state = ActivityState.Working).first())
-        assertEquals("⇧⇥", row("claude").first())
-        assertEquals(listOf("y", "a", "p", "d"), row("codex", state = ActivityState.Blocked).take(4))
+        assertEquals(listOf("^J", "⇧⇥", "/", "@"), row("claude").take(4))
+        assertEquals(listOf("y", "esc", "a"), row("codex", state = ActivityState.Blocked).take(3))
         assertEquals(listOf("1", "2", "3"), row("claude", state = ActivityState.Blocked).take(3))
+    }
+
+    /** Writing a longer message is common, so its key shows without scrolling. */
+    @Test fun everyAgentOffersANewLineFirst() {
+        val agents = listOf("claude", "codex", "gemini", "qwen", "agy", "copilot", "opencode", "cursor-agent", "amp", "grok", "crush", "droid", "devin", "goose", "aider", "hermes", "pi", "omp", "cline", "kiro-cli", "junie", "vibe", "mastracode", "pool", "prime-agent", "openclaw")
+        for (name in agents) assertEquals(name, "new line", Suggestions.of(pane(name)).first().note)
     }
 
     @Test fun replsAndScriptsDiffer() {
