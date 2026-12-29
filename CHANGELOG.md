@@ -12,6 +12,23 @@ release candidate channels. APKs and checksums are on the [releases page](https:
 
 ## [Unreleased]
 
+Pin tabs you return to often, jump to the next agent waiting for input and try the terminal before connecting a computer.
+
+### Sessions and agents
+
+- Search across panes by host, folder and session. Pinned tabs stay with their host across reconnects.
+- Rexile can infer activity for Codex, Pi, OpenCode and other supported tools when explicit status signals are missing. Check the terminal before acting on an inferred prompt.
+
+### Terminal and setup
+
+- Explore an interactive demo, then connect over SSH with clearer setup guidance.
+- Recover drafts, navigate terminal matches and use touch controls on small screens. Wider screens get an adaptive sidebar.
+- Select multiple files, search settings and compare theme previews. Transitions respect reduced motion.
+
+### Fixes
+
+- Recheck the target before sending delayed answers or attachments after a connection change.
+
 ## [0.9.1] - 2026-12-29
 
 Rexile uses less CPU while you read earlier lines in a busy terminal. It also gets back to your saved pane sooner on slow connections and recovers when only part of the connection drops.

@@ -103,8 +103,31 @@ the transfer, including on cancellation. The phone shares or saves the archive w
 
 ## Status and progress
 
+- [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status) is the primary source for every program.
+  Read `program_status` on connection and keep its records up to date with changes and removals. A child record's ID
+  may be in the event envelope. Resolve it before applying any root-only handling. The root speaks for notifications.
+  Helpers can still make a pane stand out in the session list when they need attention.
+- With Rex 1.0.1 and a local model fixture, Codex 0.180.0 reported working, approval, interruption (idle), done
+  and error. Its approvals show the environment, reason and command. The reason can itself end in a question mark.
+  Its errors can have no message, so read the last failure line for the notification. Pi 1.12.0 reported working,
+  done and error. Only extract its unmarked reply after a completion and above an empty editor.
+- OpenCode 2.3.0 returned from working to idle after a reply, an interruption and a failure. On that specific
+  transition, check the latest turn footer once. A completed reply or an error can be displayed separately from
+  the idle record. Leave interrupted and ambiguous turns idle.
+- For a recognized foreground agent with no records, look for a current menu, interrupt controls, a turn footer
+  or a status mark in the title. Gemini CLI [documents its title marks](https://github.com/google-gemini/gemini-cli/blob/main/schemas/settings.schema.json).
+  Reuse the last drawn screen after output settles. Skip scrollback, hidden input and incomplete frames. Off screen,
+  a foreground connection can inspect a newly discovered agent. A title transition, the end of progress or a desktop
+  notification can trigger another bounded read. Revision 69 can limit `format` to the active screen. Older servers
+  may include history, so only examine the tail. No timer polls inactive panes.
+- These observations are display hints. They never create server records or enable answers from notifications or
+  the session list. In the terminal, both the current frame and a fresh server read must agree on the question,
+  options and shortcuts before showing or sending a detected answer. Reconnecting cancels a pending answer.
+  A program that sends no events can change unnoticed off screen. Custom themes, key bindings,
+  translations, clipped output and new layouts can hide recognizable cues.
 - `progress_report` (OSC 9;4) arrives as an event of its own. The server doesn't turn it into a program status, and there's
-  no method to read it later, so it's lost if it changed while the client was away.
+  no method to read it later, so it's lost if it changed while the client was away. A paused progress bar can trigger
+  one check for a prompt in a recognized agent. Pause alone is insufficient to report a question.
 - `server.version` names the version `rex_version`.
 
 ## Prompts

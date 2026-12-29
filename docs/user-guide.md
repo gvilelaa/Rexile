@@ -12,11 +12,19 @@
 
 ## Sessions and agents
 
-The first screen lists the sessions of every host, with search and filters.
+The first screen lists the sessions of every host. Tap a count at the top to see just the tabs that need attention,
+failed or are working. Tap it again to clear that filter.
+
+- **Search and filter** accepts several words. Try a computer, a project folder and a program together. If the match
+  is in another pane of a split, opening the result takes you straight to that pane. Use the up and down arrows
+  to select a match. Return opens the selection, or the first match if you haven’t selected one.
+- **Pin tab** is in the menu when you hold a tab. Pinned tabs stay above your sessions on this device, even if you
+  move one to another session. This leaves the tab order on your computer alone. Hold a pin to remove it.
 
 - **An agent that waits** is on top, with its question and its answers. Tap one to answer without opening the terminal.
   Tap the agent's name to open it.
-- **Agents** groups them by what they're doing: waiting on you, working, done. Hold it for options.
+- **Agents** groups panes across computers by activity. Idle includes recognized agents with no active status.
+  Choose **Next Waiting Agent** from the palette to visit pending requests in order, starting with the oldest.
 - The **+** opens a menu. Drag it onto a session to open a tab there, or to the foot of the screen for a new session.
 - **Swipe a tab** to the left to close it, or to the right to mark it as read or unread.
 - **Pull the list down** to check the connection to every host.
@@ -24,13 +32,27 @@ The first screen lists the sessions of every host, with search and filters.
 - **Pane details** in the terminal's menu shows the working directory, the grid size, what's running and any resume
   records. Tap the directory or the block ID to copy it.
 
+### How Rexile reads activity
+
+Rexile uses the status a program reports to Rex. For recognized agents that don’t report a status, it looks for
+signs such as a permission menu, a progress indicator or an end-of-turn marker. Open **Pane details** to check
+whether a status was detected on screen. For example, Codex and Pi can report status directly, while OpenCode can
+return to idle after both a completed turn and an interruption.
+
+A detected question needs review in the terminal. A shortcut appears there only when the visible question and
+the server’s copy agree. Custom prompts and translated controls may be missed. A quiet background pane may need
+to be opened to refresh its status. See [Status and progress](protocol.md#status-and-progress) for details.
+
 ## The terminal
 
 The engine is `libghostty-vt`, the core of Ghostty. It has true color, reflow, graphemes, hyperlinks, scrollback, and
 inline images and animations (Kitty graphics).
 
 - **A question** from the program shows as a card with its answers. Swipe the card down to fold it away.
-- **Find** searches the whole history. You can also jump between shell prompts and drag the scroll bar.
+- **Find** searches the whole history. Hold a word and choose **Find** to search for it, or **Compose** to add the
+  selection to a draft. Use the arrows or F3 and Shift+F3 to move between matches.
+- **Scroll back** to see the history button beside the arrow to the latest output. Tap it to search, jump to the
+  beginning, or move between prompts in shells that mark them. Drag the scroll bar to see your position.
 - **Pinch** changes the text size, or opens the tab overview if you choose that in **Settings > Terminal**.
 - **Links** are checked. Rexile asks before it opens one whose text names another site, or one that opens another app.
   `file://` links download from the server.
@@ -47,15 +69,19 @@ it. Leave the terminal or put Rexile in the background to give the computer cont
 
 ## Typing on a phone
 
-- **The key bar** can be rearranged in **Settings > Keyboard > Key Bar Layout**. It has an arrow joystick, modifiers that
-  lock on a double tap, and second keys on a slide up, which are written over the key.
-- **Suggested keys** follow the program on screen and what it's doing: approve and reject while an agent asks, model and
-  effort keys while it's idle, the right keys for git tools, editors, databases and shells. They match the server's
-  system, PowerShell included.
+- **The key bar** can be rearranged in **Settings > Keyboard > Key Bar Layout**. Drag the joystick for an arrow, hold to
+  repeat, or tap it for navigation and editing keys. Double-tap a modifier to lock it. Slide up for the small action
+  written above a key.
+- **Suggested keys** follow the program on screen and match the server’s system, PowerShell included. Find model and
+  effort keys for agents, and shortcuts for git tools, editors, databases and shells. Approval shortcuts stay hidden
+  during authentication or when a question is inferred from a title or screen.
 - **Your own keys.** Tap **+** at the end of the suggested row. Write a key, several in a row such as `ctrl+x m`, or text
   in quotes.
-- **The composer** floats over the terminal for long prompts and stays open after sending. It takes recent photos, the
-  camera and files, and brings back messages that you sent from the same pane. Hold the send button to leave out Return.
+- **The composer** floats over the terminal for long prompts and stays open after sending. While writing, use the bar
+  to undo, redo, paste, move the cursor or wrap selected text in backticks. These edits stay on your phone. Close with
+  the down arrow to keep the draft in that pane. A dot on the composer button marks unfinished work.
+  Attach photos or files, take a picture, or reuse messages from the same pane. Hold the send button to leave out Return.
+  If the connection drops during a send, check the terminal before retrying. A message can arrive before its receipt.
 - **Paste a picture** and it's uploaded, with its path typed for you. On a split screen, drag a file from another app
   onto a shell.
 - **Autocorrect** can fix recently typed text on the same line. For that, Rexile keeps up to 512 UTF-16 units in memory.
@@ -66,8 +92,10 @@ it. Leave the terminal or put Rexile in the background to give the computer cont
 Phones show one pane at a time. Swipe between them, and swipe back from the first one to leave. Tablets show the
 desktop's layout.
 
-- **Tab overview** shows every tab of a session. Hold a tab to move it, and throw it upward to close it.
-- **Arrange panes** maps the tab, to move, resize, float and zoom its panes with a thumb.
+- **Tab overview** shows the session’s tabs. Hold one to move it and drag near the edge to scroll through a long
+  list. Its menu also gives you controls to move or close it.
+- **Arrange panes** maps the tab. Select a pane to move, resize, float or zoom it. Use the controls on the map
+  when a divider is hard to reach.
 - **New Window** in the command palette and **Move tab to new window** in the tab menu open another Android window.
   Android decides whether it goes side by side. Closing one leaves the shells running.
 
@@ -75,6 +103,10 @@ desktop's layout.
 
 **Browse files** in the terminal's menu searches a directory, shows hidden entries, copies or inserts a path, starts a tab
 in a folder, and saves a file or a folder archive to Downloads.
+
+Tap **Select** to collect paths in different folders. **Review** lets you remove individual items. **Insert**
+adds the quoted paths in selection order, ready for you to check before running the command. **Copy for shell**
+puts the same text on the clipboard. Use the arrow by the folder name to go up or back to your previous search.
 
 On Rex 1.1.0-preview.4 you can also open a browser or a viewer in a split. **Block shortcuts** has the controls that the
 view offers.
@@ -87,8 +119,8 @@ from one host share a group, with those that wait for you at the top.
 With the list of sessions in front of you, an agent that finishes or fails doesn't pop up, because the list shows it. Its
 alert still waits in the shade.
 
-**Answer from the alert.** When a program asks something with a numbered list of answers, such as Claude Code's
-approvals, the alert shows what it's about and has the answers as buttons:
+**Answer from the alert.** When a program reports a question and shows a numbered menu, Rexile can offer the
+choices as buttons. Authentication prompts and questions inferred from the screen require opening the terminal.
 
 - The phone has to be unlocked. Android asks for that first.
 - Rexile reads the terminal again before it sends anything. If the question changed or was answered elsewhere, nothing is
@@ -98,7 +130,8 @@ approvals, the alert shows what it's about and has the answers as buttons:
 - You can only approve what the alert shows in full. For a longer command it has "No" and "Open".
 
 **Reply to an agent.** When an agent such as Claude Code or Codex finishes, the alert has its last reply and a **Reply**
-button. Your message goes out only if the agent still waits at its prompt.
+button if the program reported completion. Your message goes out only if the agent still waits at its prompt.
+If delivery is uncertain, check the terminal before you send the message again.
 
 An alert goes away once you look at the pane or the program moves on. Subagents don't send any.
 
@@ -150,6 +183,9 @@ The terminal's menu lists the ports that its programs have open, and opens one o
 <img src="images/themes.webp" width="260" alt="The Themes page, with Catppuccin Mocha selected">
 
 **Settings > Themes** has 824 themes and an editor, and imports Ghostty and iTerm themes.
+Search by name or sort by contrast. Tap a theme to compare it with the current one. Pin a reference in the preview
+to compare several candidates against it. The terminal keeps its colors until you choose **Use for dark mode**
+or **Use for light mode**. The editor lets you restore just one color at a time.
 
 With **Match Rex on Your Computer** on, Rexile takes the theme of Rex on your computer each time it connects or comes back
 to the front, light or dark mode included.
@@ -167,8 +203,12 @@ You can also import fonts, pick one of nine cursor trails, add home screen short
 <img src="images/palette.webp" width="260" alt="The command palette over the keyboard, with recent tabs and actions for the pane">
 
 The **palette** stands on the keyboard, with the best match next to it. With nothing typed it has the agent that waits,
-your recent tabs and what suits the pane on screen. The chips narrow it to tabs, actions, files, themes or settings, and
-with a hardware keyboard so do `@`, `>`, `/` and `:` as the first letter.
+your recent tabs and what suits the pane on screen. Start with `@` for tabs, `>` for actions, `/` for files, `#` for
+themes or `:` for settings. Tab and Shift+Tab move through hits, Ctrl+Tab changes filters and Enter opens the
+selection. Switching filters keeps the search, with a separate field for remote paths.
+
+In **Settings**, try a setting and its section together, such as “terminal font size”. Choose a result to reveal
+the control. A wide window keeps the list of categories alongside the selected page.
 
 Rexile's actions have the names that Rex uses, so `rex.bind` in the server's `init.lua` works here too: sequences such as
 `ctrl+b>c`, key modes and Lua functions, on hardware keyboards and on the screen's. Your `rex.action`s are in the command

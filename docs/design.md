@@ -5,7 +5,8 @@ How Rexile looks, moves and speaks, for whoever changes a screen.
 ## What comes first
 
 1. **The question.** An agent that waits is the reason to pick up the phone. It's the most visible thing on every
-   screen, in the program's own words, with its answers one tap away.
+   screen, in the program’s own words. Show choices when Rex can confirm the request. A question detected on
+   screen leads to the live terminal for review.
 2. **The terminal.** Everything around it takes its colors from the terminal's theme and gives it as much room as it can.
 3. **The thumb.** What's used often is within reach at the foot of the screen. What's used rarely can be at the top.
 
@@ -35,7 +36,8 @@ A raw Material dialog, sheet, text field, slider or progress bar doesn't belong 
 `Motion.kt` says how things move. In short: they answer a finger at once, settle on a spring, and come from where they
 were asked for. Only layers and drawings move, never the layout, and nothing moves without end except what's working.
 `animated()` turns all of it off with Android's **Remove animations** and in Battery Saver, so every state has to make
-sense without it.
+sense without it. The app observes the animation scale while visible. Opening and closing the tablet sidebar
+changes the remote terminal size once. Move the visual layers separately to avoid repeated line reflow.
 
 ## Touch
 
@@ -51,7 +53,10 @@ isn't on screen.
 ## Wide screens
 
 From 840 dp there are two panes. Pages keep a readable width, sheets stay 620 dp wide, and nothing important is far from
-the edges that the hands hold.
+the edges that the hands hold. Use the available window and the user’s text scale when choosing how many
+columns fit. A short phone in landscape can show an approval and its choices side by side. A narrow phone
+stacks them. Keep both actions clear of the floating controls and leave enough scroll space for the last row
+when the keyboard opens.
 
 ## States
 

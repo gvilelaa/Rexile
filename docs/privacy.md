@@ -14,12 +14,15 @@ Rexile has no account, no analytics, no ads and no crash reporting. Its develope
 
 ## What's stored on the phone
 
-- Hosts, settings, themes and imported fonts, in the app's private storage
+- Hosts, settings, pinned tab identifiers, themes and imported fonts in the app’s private storage
 - Trusted SSH host keys
 - Passwords, passphrases and imported private keys, encrypted with a key in Android Keystore
 - The state of the built-in Tailscale node, if you use it
 
-Composer drafts, and the last 20 messages sent from each pane, stay in memory and go when the window closes. Messages
+Rexile can recognize activity in an agent’s title and recent terminal output. This happens on the device. The app
+uses the connection to that computer to recheck a question before answering.
+
+Composer drafts and the last 20 messages sent from each pane stay in memory until the window closes. Messages
 aren’t remembered at a prompt that hides what’s typed, or with Incognito Keyboard on. Android's backups and device transfers leave the app's data
 out. Uninstalling deletes it. Files you save to Downloads stay there.
 

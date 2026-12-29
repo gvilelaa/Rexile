@@ -34,11 +34,11 @@ scripts/test-server.sh &        # a throwaway server on 127.0.0.1:7399, apart fr
 
 | Test | What it checks |
 | --- | --- |
-| `LiveServerTest` | Streams, input order, layouts, files, forwards, undo, alerts and actions |
+| `LiveServerTest` | Streams, input order, layouts, files, forwards, undo, reported and inferred agent status, reconnects during submission, alerts and actions |
 | `AlertActionsTest` | An alert answers only its own question. Its timeout leaves the next question available, including on Android 10. |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
-| `OnboardingTest` | The setup, and windows |
+| `OnboardingTest` | Setup, permission refusal, switching SSH logins, pinned results, keyboard search, file browsing and windows |
 | `ProgramIconTest` | That every program icon loads |
 | `SshTest` | Keys, jump hosts and host key refusal |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
@@ -46,6 +46,24 @@ scripts/test-server.sh &        # a throwaway server on 127.0.0.1:7399, apart fr
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent histories, saved layouts and recovery from partial and full network loss |
 | `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
 | `RenderedRowsTest` | Compare the hardware-rendered pixels of a reused terminal view with a fresh drawing after edits and scrolling |
+
+### Layout checks
+
+Use the same test host for a compact phone, a phone on its side and a tablet. Include a session with two
+tabs and a pending agent question. Check the screen before and after opening the keyboard.
+
+| Window in dp | Text size | What to check |
+| --- | --- | --- |
+| 320 × 600 | 135% | A two-choice approval fits above the controls. The last search hit can scroll above the keyboard. |
+| 760 × 360 | 120% | The command and choices share the width. Both choices are reachable. |
+| 412 × 865 | 100% | Pin a search result and reopen it. Switch panes with a draft in progress. |
+| 1120 × 730 | 100% | Toggle the sidebar, check the selected pane and resize the window with Settings open. |
+
+Repeat with Android animations disabled. For a right-to-left layout, move the leftmost pane on an asymmetric
+three-pane map and verify the server moved the same pane. The server uses physical coordinates.
+
+`OnboardingTest` accepts `captureWelcome=true` and `captureWorkspace=true` as instrumentation arguments.
+The screenshots go in the debug app’s cache. Use a test computer with synthetic data.
 
 ### SSH
 

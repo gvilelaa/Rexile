@@ -68,20 +68,22 @@ Rexile brings it to your phone, with the keys to answer it.
 - **Answers as buttons**, in the agent’s own words: on the home screen, over the terminal and in the notification.
 - **Alerts** when a program needs you, fails or finishes, with its own icon. For Claude Code and Codex, a finished alert
   has the last reply.
-- **Activity view** that groups agents into waiting on you, working and done, across every host.
+- **Activity across computers**, grouped by requests, errors, work in progress, completed turns and idle agents.
+  [Screen detection](docs/user-guide.md#how-rexile-reads-activity) helps when a program sends no status.
 - **Suggested keys** for each agent, which change while it works or waits for an answer. Add your own to the row.
 
 ### Terminal
 
 - **`libghostty-vt`**, the core of Ghostty: true color, reflow, graphemes, hyperlinks, inline images and animations.
 - **Find** in the whole history, jumps between shell prompts and pixel-smooth scrolling.
+- **Pinned tabs** and search across computers, sessions, programs and folders, down to the matching split.
 - **Tabs, splits and floating panes.** Phones swipe between panes. Tablets show the desktop's layout.
 - **Careful links** that ask before they open a disguised address or another app.
 
 ### Input
 
 - **A key bar** you can rearrange, with an arrow joystick, modifiers that lock and second keys on a slide up.
-- **A composer** for long prompts, with recent photos, the camera and files.
+- **A composer** with a draft for each pane, undo, redo, recent photos, the camera and files.
 - **Pasted pictures** upload themselves and type their path.
 - **Hardware keyboards, mice and trackpads**, with your own `rex.bind` keys from `init.lua`.
 
@@ -94,9 +96,9 @@ Rexile brings it to your phone, with the keys to answer it.
 
 ### And also
 
-- **Files**: browse the server, insert paths, and save files or whole folders to the phone.
+- **Files** with multi-selection across folders, quoted paths and downloads for individual files or whole folders.
 - **Android windows**: keep a shell in sight while you work in another.
-- **Themes** that follow Rex on your computer, a theme editor, and imports from Ghostty and iTerm.
+- **Themes** that follow Rex on your computer, comparison previews, editing and imports from Ghostty and iTerm.
 - **Command palette and remote control**: run any action from your computer with `rex -C PHONE do …`.
 - **Undo** for the last minute of closed panes, tabs and sessions.
 

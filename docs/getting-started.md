@@ -16,8 +16,9 @@ To update, install the newer APK over the old one. Hosts and settings stay. To c
 
 ## 2. Connect
 
-The first start takes you through a short demo that you can skip, the connection, alerts and the look of the terminal.
-**Settings > Setup Guide** shows it again.
+Tap **Get started** to try answering an agent before connecting. The example runs on the phone and sends nothing
+to a computer. **Skip the tour** takes you straight to connection options. Use **Not now** to finish later, or
+replay the steps from **Settings > Setup Guide**.
 
 ### With Tailscale
 
@@ -46,7 +47,9 @@ the server.
 2. Import a private key, or create one on the phone and add its public half to the server's `authorized_keys`.
 3. Compare the fingerprint that Rexile shows with the server's, and confirm it.
 
-Rexile finds the Rex socket on its own. Jump hosts and proxies are in the host's settings.
+Check the user, host and port under the login field. Enter a password in the separate password field if needed.
+Changing the login clears the password. Rexile finds the Rex socket on its own. Jump hosts and proxies are in
+the host's settings.
 
 ### With an address
 
