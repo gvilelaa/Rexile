@@ -80,8 +80,24 @@ view offers.
 
 ## Alerts
 
-Rexile tells you when a program needs you, fails or finishes, unless you're looking at that pane. A tap opens it. When
-Claude Code or Codex finishes, the alert has its last reply.
+Rexile tells you when a program needs you, fails or finishes, unless you're looking at that pane. A tap opens it. Alerts
+from one host share a group, with those that wait for you at the top.
+
+With the list of sessions in front of you, an agent that finishes or fails doesn't pop up, because the list shows it. Its
+alert still waits in the shade.
+
+**Answer from the alert.** When a program asks something with a numbered list of answers, such as Claude Code's
+approvals, the alert shows what it's about and has the answers as buttons:
+
+- The phone has to be unlocked. Android asks for that first.
+- Rexile reads the terminal again before it sends anything. If the question changed or was answered elsewhere, nothing is
+  sent and the alert says so. The same goes for a host that's out of reach.
+- Buttons shorten long answers. "Yes, always" and "Yes, this session" allow more than this once, and the alert then has
+  the full wording.
+- You can only approve what the alert shows in full. For a longer command it has "No" and "Open".
+
+**Reply to an agent.** When an agent such as Claude Code or Codex finishes, the alert has its last reply and a **Reply**
+button. Your message goes out only if the agent still waits at its prompt.
 
 An alert goes away once you look at the pane or the program moves on. Subagents don't send any.
 
@@ -100,7 +116,10 @@ To get alerts when Rexile isn't open:
 - If you return within about a minute, Rexile usually downloads only what's missing. After that, or if a lot was printed,
   it loads a fresh snapshot.
 - With Keep Connected on, the control connection still receives agent events. Android requires an ongoing notification for
-  this, which you can hide in the same settings.
+  this. It says which agents work and which need you, and you can hide it in the same settings. When an agent reports how
+  far it is, it shows that too, and Android 16 can put it in the status bar.
+- If you answer an alert after Android ended the app, Rexile connects for that answer. With Keep Connected on, it stays
+  connected again.
 - While the phone sleeps, Rexile checks the connection about every 15 minutes. Without a network, it waits for one.
 - After reconnecting, it checks the latest state of the agents it knows. It can miss a state that came and went while
   offline.

@@ -6,7 +6,7 @@ Rexile has no account, no analytics, no ads and no crash reporting. Its develope
 
 | To | When |
 | --- | --- |
-| The servers you add | While Rexile is open, and in the background with Keep Connected on |
+| The servers you add | While Rexile is open, in the background with Keep Connected on, and for a moment when you answer an alert |
 | Tailscale's servers, or your own control server | Only with the built-in Tailscale on. Its log upload is off unless you turn it on. |
 | A web page | When you open a link |
 
@@ -28,9 +28,13 @@ out. Uninstalling deletes it. Files you save to Downloads stay there.
 | --- | --- | --- |
 | Network | To reach your servers | Never |
 | Notifications | Alerts, and the notice that Android requires while staying connected | When you turn alerts on |
+| Live notifications | The progress of an agent in the status bar, from Android 16 on | Never |
 | Foreground service | Keep Connected | Never |
 | Camera | Scanning pairing codes and taking photos for the composer | When you use it |
 | Photos and videos | The row of recent photos in **Add to message** | When you open it |
 | Vibration | Haptic feedback | Never |
 
-Notifications can show the last reply of an agent. To keep it off the lock screen, use Android's notification settings.
+Notifications can show the last reply of an agent, and what a program asks, such as the command it wants to run. To keep
+that off the lock screen, use Android's notification settings. What you answer or write in a notification goes to the
+server that the program runs on, and nowhere else. A question travels inside its notification, so that the answer can be
+checked against it, and goes with it.

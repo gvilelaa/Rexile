@@ -33,6 +33,7 @@ scripts/test-server.sh &        # a throwaway server on 127.0.0.1:7399, apart fr
 | Test | What it checks |
 | --- | --- |
 | `LiveServerTest` | Streams, input order, layouts, files, forwards, undo, alerts and actions |
+| `AlertActionsTest` | That an alert answers its own question and no other |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
 | `OnboardingTest` | The setup, and windows |

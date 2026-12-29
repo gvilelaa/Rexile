@@ -21,6 +21,7 @@ import dev.rexile.net.Tailscale
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
+import dev.rexile.ui.Answers
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import dev.rexile.ui.Controller
@@ -178,6 +179,32 @@ class Graph(private val app: Application) {
         hubList.value.forEach { if (it.host.enabled) launch { it.checkUpAndWait() } }
     }
 
+    /**
+     * Runs [work] with a connection to a host, for an alert that's answered after the app was put away or ended. Null when
+     * there's none within [patience]. A connection made for this ends with it, unless it's to be kept anyway.
+     */
+    suspend fun <T> reach(hostId: String, patience: Long, work: suspend (HostHub) -> T): T? {
+        val hub = hub(hostId)?.takeIf { it.host.enabled } ?: return null
+        val opened = hub.state.value.link == LinkState.Off
+        var kept = false
+        if (opened) {
+            // Android ended the app with the service in it. Tapping an alert is one of the few moments when it can come back.
+            kept = !foreground.value && settings.value.keepConnected && ConnectionService.start(app)
+            watchNetwork()
+            if (settings.value.tailscaleEnabled) tailscale.start(settings.value)
+            (if (kept) hubList.value.filter { it.host.enabled } else listOf(hub)).forEach {
+                it.background = !foreground.value
+                it.start()
+            }
+        } else hub.nudge()
+        try {
+            withTimeoutOrNull(patience) { hub.state.first { it.link == LinkState.Online } } ?: return null
+            return work(hub)
+        } finally {
+            if (opened && !kept && !ConnectionService.running) disconnectAll()
+        }
+    }
+
     private fun nudge() = hubList.value.forEach { if (it.state.value.link != LinkState.Online) it.nudge() }
 
     /** Tries one address of a host that's still being edited, and leaves nothing behind on the server. */
@@ -284,6 +311,7 @@ class Graph(private val app: Application) {
         old.values.filter { o -> list.none { it.id == o.host.id } }.forEach {
             closeTerminals(it)
             it.stop(clean = true)
+            notifier.forget(it.host.id)
             watchers.remove(it.host.id)?.cancel()
         }
         hubList.value = next
@@ -373,18 +401,27 @@ class Graph(private val app: Application) {
     /** Whether the pane is on screen. Anything else can go unnoticed, even with the app open. */
     private fun watching(hub: HostHub, blockId: String) = foreground.value && blockId in hub.visibleBlocks.value
 
+    private fun quiet(s: HubSignal.Status) = listShows(s.status.state, foreground.value && activeWindow.value?.listInView == true)
+
     private suspend fun announce(hub: HostHub, s: HubSignal.Status) {
-        val agent = Programs.find(hub.state.value.blocks[s.blockId]).agent
-        if (s.status.state != ActivityState.Done || s.status.message != null || !agent) return notifier.status(hub, s)
         fun current() = !watching(hub, s.blockId) && hub.state.value.blocks[s.blockId]?.main == s.status
-        val said = withTimeoutOrNull(4_000) {
-            // The status can arrive just ahead of the last lines.
-            delay(300)
-            if (!current()) return@withTimeoutOrNull null
-            hub.previewEnd(s.sessionId, s.blockId, format = "text")?.let(::lastReply)
+        val asks = s.status.state == ActivityState.Blocked && s.status.kind != "auth"
+        val finished = s.status.state == ActivityState.Done && s.status.message == null && Programs.find(hub.state.value.blocks[s.blockId]).agent
+        // What's on screen is worth its traffic only if someone gets to see it.
+        if (!asks && !finished || !notifier.arrives(if (asks) Notifier.WAITING else Notifier.DONE)) return notifier.status(hub, s, quiet = quiet(s))
+        var question = if (asks) Answers.known(hub, s.blockId, s.status) else null
+        var said: String? = null
+        if (question == null) withTimeoutOrNull(4_000) {
+            // The status can arrive just ahead of the last lines. A question gets a second look, because without it there are no answers.
+            for (wait in if (asks) longArrayOf(300, 1_000) else longArrayOf(300)) {
+                delay(wait)
+                if (!current()) return@withTimeoutOrNull
+                if (asks) question = Answers.read(hub, s.sessionId, s.blockId) else said = hub.previewEnd(s.sessionId, s.blockId, format = "text")?.let(::lastReply)
+                if (question != null) break
+            }
         }
         // It may have moved on, or someone may have come to look, in the meantime.
-        if (current()) notifier.status(hub, s, said)
+        if (current()) notifier.status(hub, s, said, question, quiet(s))
     }
 
     private fun perform(hub: HostHub, s: HubSignal.Perform) {

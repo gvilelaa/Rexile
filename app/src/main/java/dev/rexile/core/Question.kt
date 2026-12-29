@@ -83,6 +83,7 @@ data class Question(val ask: String, val about: List<String>, val choices: List<
 
             var top = first - 1
             while (top >= 0 && lines[top].isBlank()) top--
+            val indent = if (top < 0) 0 else lines[top].takeWhile { it == ' ' }.length
             val ask = ArrayDeque<String>()
             while (top >= 0 && lines[top].isNotBlank() && !rule(lines[top]) && ask.size < 4) ask.addFirst(lines[top--].trim())
             val about = ArrayDeque<String>()
@@ -97,7 +98,8 @@ data class Question(val ask: String, val about: List<String>, val choices: List<
                 }
             }
             // The rest of the box or of what's under the last rule. Without either, it's the conversation and says nothing about this.
-            val from = (top downTo maxOf(0, top - 40)).firstOrNull { rule(lines[it]) }
+            // A rule further in than the question is part of the command, and what's above it matters as much.
+            val from = (top downTo maxOf(0, top - 40)).firstOrNull { rule(lines[it]) && lines[it].takeWhile { c -> c == ' ' }.length <= indent }
             if (from != null) for (n in top downTo from + 1) if (lines[n].isNotBlank()) about.addFirst(lines[n].trim())
             if (ask.isEmpty() && about.isEmpty()) return null
             return Question(plainText(ask.joinToString(" ")).ifBlank { about.removeLast() }, about.map(::plainText).filter { it.isNotBlank() }, choices)

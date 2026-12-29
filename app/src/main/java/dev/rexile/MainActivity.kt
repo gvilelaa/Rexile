@@ -253,6 +253,8 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
             val top = c.current
             val hosts by graph.hubs.collectAsStateWithLifecycle()
             val beside = wide && hosts.isNotEmpty() && (top is Screen.Sessions || top is Screen.Terminal)
+            val listed = top is Screen.Sessions || beside && settings.sidebar
+            SideEffect { c.listInView = listed }
             val screens = remember { SeekableTransitionState(top) }
             // Whether a finger is pulling the screen away. The one below it already shows then.
             var pulling by remember { mutableStateOf(false) }

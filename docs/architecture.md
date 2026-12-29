@@ -32,7 +32,7 @@ flowchart TB
 
 | Path | What's there | Start with |
 | --- | --- | --- |
-| `app/src/main/java/dev/rexile` | The app, its long-lived objects and alerts | `RexApp.kt` (`Graph`), `Notifier.kt` |
+| `app/src/main/java/dev/rexile` | The app, its long-lived objects and alerts | `RexApp.kt` (`Graph`), `Notifier.kt`, `AlertActions.kt` |
 | `…/core` | The Rex protocol, session state, transfers, layouts, keymap and program detection | `HostHub.kt`, `TerminalSession.kt` |
 | `…/net` | Addresses, routes and sign-ins | `Router.kt`, `Ssh.kt`, `Tailscale.kt` |
 | `…/term` | The terminal view, painter, box drawing, fonts and themes | `TerminalView.kt`, `NativeTerminal.kt` |

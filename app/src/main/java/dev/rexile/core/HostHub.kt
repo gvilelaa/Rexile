@@ -926,6 +926,17 @@ class HostHub(
         }
     }
 
+    /**
+     * Sends [calls] over the connection there is right now, or not at all, and returns once the server has taken them. For
+     * what must never arrive late, such as an answer that someone gave in an alert.
+     */
+    suspend fun callNow(calls: List<Pair<String, JsonObject>>, timeoutMs: Long = 4_000): Boolean {
+        val conn = live.value?.conn ?: return false
+        val sent = calls.map { (method, payload) -> conn.send(method, payload) }
+        withTimeout(timeoutMs) { sent.awaitAll() }
+        return true
+    }
+
     /** Data streams and ownership need a real attachment, which attach_all isn't. */
     suspend fun ensureAttached(sessionId: String) {
         // Bootstrap itself needs attachLock before it can publish the live connection.
