@@ -18,7 +18,7 @@ The version is written once, as `appVersion` in `app/build.gradle.kts`. Android'
 | Stable | `0.9.0` | 99 | 90099 |
 
 So each step installs over the one before it. The releases up to 0.8.0, pre-releases included, were cut again from the
-history on 2026-12-29, so all of them follow this rule.
+history on 2026-12-29, so all of them follow this rule and are signed with the release key.
 
 ## Channels
 

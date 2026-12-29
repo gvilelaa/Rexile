@@ -145,11 +145,11 @@ Updates earlier versions in place.
 
 ## [0.5.1] - 2026-12-28
 
-**A release key of its own.** The app is the same as 0.5.0, now signed with its own release key.
+**A release script.** The app is the same as 0.5.0. This version added the script that tests, builds, signs and checksums a release.
 
 ### 📲 Installing
 
-It updates earlier versions in place and keeps their data. After that, Android refuses APKs from 0.5.0 and before.
+Updates earlier versions in place.
 
 ## [0.5.0] - 2026-12-28
 
@@ -179,7 +179,7 @@ It updates earlier versions in place and keeps their data. After that, Android r
 
 ### 📲 Installing
 
-Signed with a debug key, like every release up to 0.5.0. 0.5.1 and later update it in place and keep its data.
+Updates earlier versions in place.
 
 ### 🧪 Pre-releases
 
@@ -203,7 +203,7 @@ Signed with a debug key, like every release up to 0.5.0. 0.5.1 and later update 
 
 ### 📲 Installing
 
-Signed with a debug key, like every release up to 0.5.0. 0.5.1 and later update it in place and keep its data.
+Updates earlier versions in place.
 
 ### 🧪 Pre-releases
 
@@ -232,7 +232,7 @@ Signed with a debug key, like every release up to 0.5.0. 0.5.1 and later update 
 
 ### 📲 Installing
 
-Signed with a debug key, like every release up to 0.5.0. 0.5.1 and later update it in place and keep its data.
+Updates earlier versions in place.
 
 ### 🧪 Pre-releases
 
@@ -256,7 +256,7 @@ Signed with a debug key, like every release up to 0.5.0. 0.5.1 and later update 
 
 ### 📲 Installing
 
-Signed with a debug key, like every release up to 0.5.0. 0.5.1 and later update it in place and keep its data.
+Signed with the release key, like every release.
 
 ### 🧪 Pre-releases
 
