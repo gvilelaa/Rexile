@@ -32,6 +32,9 @@ WELCOME. After that:
 - An empty binary message ends the sender's input. The other direction stays open.
 - The server closes with status 1000 once everything is in place. Any other status means the transfer failed.
 
+Keep the empty message when splitting a large message into chunks. On a forwarded socket it calls
+`shutdownOutput()` on just that side. Keep the client's input open for its reply.
+
 For `upload_begin` in the terminal, the client sends the file's bytes and then an empty message. For `download_begin`,
 it sends an empty message at once and reads until the close. Small downloads can already have closed by the time
 the empty message is queued. Check the final status and the byte count where a size was given. Delete the
@@ -63,6 +66,10 @@ the transfer, including on cancellation. The phone shares or saves the archive w
 - The socket can be opened before there's a ticket, as long as the HELLO follows within 5 seconds.
 - The snapshot decoder reads ahead, so take the bytes past `SOURCE_OFFSET` and feed them to the terminal.
 - Rex's APC messages can be split across WebSocket messages. Hold back any tail that could start one.
+  If a control record with this stream's nonce remains unterminated beyond 1 MiB, fail the decoder and
+  request a fresh snapshot. This guard does not limit ordinary text or Kitty graphics.
+- Advance the resume offset only by the bytes handed to the decoder. A failed snapshot wakes the producer
+  and starts over with a new ticket. Never resume that broken decoder.
 - `client.key` with `key` set to `unidentified` types `text` of any length, in order with other keys.
   `com.superlogical.terminal.write` doesn't keep that order.
 
@@ -77,9 +84,18 @@ the transfer, including on cancellation. The phone shares or saves the archive w
 ## Connecting in few trips
 
 - `session.bootstrap` returns the layout of every session in `attach_session_ids`, and with `data_tickets` a ticket for
-  each of their terminals. One trip replaces four.
+  each of their terminals. One trip replaces four. The server skips unknown session IDs. On a cold
+  restore include the saved session once, retain only the matching ticket, and still wait for a mounted
+  terminal to open a data connection. A stale ID falls back to the current layout and normal ticket request.
 - `client.set_label` with the label that the client has already does nothing and answers with `{}`, which makes it the
   cheapest way to see whether the server is there.
+- Control and data can fail independently. Recent data can extend a control request's deadline by at most
+  one additional response window. Unsolicited events can still arrive while requests from the phone
+  go missing. An earlier reply buys more time, but only the reply to the latest request clears the wait.
+  While foregrounded, check after 20 seconds of quiet or 60 seconds without control traffic even if
+  terminals are busy. Use four minutes in the background while awake.
+- Changes to one layout during a pending `session.view` need one follow-up read. Apply the latest revision
+  and request metadata only for new or missing panes. Reconnect still refreshes the host.
 - There's no way to leave out a kind of block event. An agent that animates its title sends about one a second.
   `rex.on` has no effect in `client.set_script`.
 - `format` returns the whole history, and fails when it's over 1 MiB. With `max_bytes` it returns an `id` and the

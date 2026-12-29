@@ -23,6 +23,12 @@ Composer drafts, and the last 20 messages sent from each pane, stay in memory an
 aren’t remembered at a prompt that hides what’s typed, or with Incognito Keyboard on. Android's backups and device transfers leave the app's data
 out. Uninstalling deletes it. Files you save to Downloads stay there.
 
+Rexile keeps temporary copies in its private cache for the camera, pasted pictures, uploads from document
+providers and files opened or shared with other apps. It removes temporary upload copies after a transfer,
+including on failure. On startup it checks for leftover transfer files older than a day. Android can reclaim
+cache space earlier. A file saved directly to Downloads stays pending until the transfer checks pass.
+If the transfer fails, Rexile asks Android to remove the pending entry.
+
 ## Permissions
 
 | Permission | Why | When Android asks |

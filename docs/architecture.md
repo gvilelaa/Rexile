@@ -100,15 +100,49 @@ learns which kind it has.
 
 Names are resolved on the far side, because a tailnet or SSH name means nothing on the phone.
 
+## Keeping work bounded
+
+| Resource | How Rexile controls it |
+| --- | --- |
+| Control events | A 256-event queue preserves order and slows the socket reader when full. Handle events without waiting for another control reply. |
+| Layout and pane reads | Up to 64 initial layouts at once, 16 concurrent layout refreshes and 24 metadata calls per host. Large hosts show the first 64 layouts before the rest finish. A full refresh has at most 12 pane workers. A repeated layout change during a read marks that layout for one more pass. |
+| Terminal and transfer data | Each socket queues 16 immutable chunks of up to 64 KiB plus the current WebSocket message. The native terminal accepts at most 512 KiB of unread input at a time. |
+| Session list | Keep one previous snapshot per displayed host. Rebuild a tab when it or any of its panes changes. Forget rows when their tabs leave the list. |
+| Cached resources | Eight terminal font families, 4 MiB of notification artwork and up to six warm terminals (two on low-RAM devices). Active panes stay open. Android trim callbacks release idle terminals and cached artwork. |
+
+Keep all bytes, key events and requests that change server state in order. Combine disposable updates
+such as redraws, transfer progress and animated titles. A fresh connection reads authoritative state.
+Responses from an old connection must never replace a more recent layout or restore a removed agent.
+During cold restore, the first bootstrap includes the saved session to fetch its layout and ticket
+before its view exists. Opening the stream still requires a live consumer. Only a mounted view or a
+deliberate preload can keep the terminal active.
+
 ## From bytes to pixels
 
 1. The data connection hands over bytes. Its queue is limited, so a slow phone slows the server down instead of filling
    the memory.
-2. One thread for each terminal calls `pump()`, which feeds Ghostty a piece at a time and lets the screen draw in between.
+2. Each active terminal has a decoder thread. It feeds Ghostty up to 8 KiB at a time during a burst and
+   waits for queued UI calls between slices. A parked terminal releases its decoder thread and input
+   buffers once the server's resume window expires. Its last screen is still available.
 3. The UI thread calls `update()`, which copies the visible cells to a shared buffer with a fingerprint for each row.
-4. `TerminalView` reuses the drawing of any row whose fingerprint it knows, wherever the row moved to.
+4. `TerminalView` records visible rows on demand. It reuses a drawing when a fingerprint matches
+   and moves its RenderNode only when the row changes position.
+   In stationary scrollback it checks the visible rows and screen metadata before scheduling a draw.
+   Only dirty flags and the hidden scrollbar can change without a redraw. Selection, search, images,
+   shared views and a visible scrollbar use the normal drawing path.
 
 The view is a classic Android `View` inside Compose, because it needs control over drawing, touch and the keyboard.
+It reuses row recordings, sizes row metadata by height and releases offscreen image references. PNG decoding
+copies Android bitmap rows into Ghostty's storage without an intermediate Java array of all the pixels.
+
+Battery Saver and severe thermal pressure pause decorative motion, double the interval for overview
+previews and target about 30 frames per second for continuous output. The view reserves the next
+redraw before accepting another notification from the decoder. Touch and keyboard input still request
+frames directly. Reduced motion on its own leaves terminal output at its normal cadence.
+
+When a layout contains more panes than fit in the cache, wait for Compose to register the new views
+before evicting idle terminals. Recheck the limit when the last view releases a pane. A second window
+keeps its own reference so switching layouts in one window cannot evict the other window's terminal.
 
 ## In the background
 
@@ -118,5 +152,13 @@ it alive, and an alarm checks on it about every 15 minutes while the phone sleep
 
 ## What's saved
 
-Each kind of data has a JSON file in the app's private storage, written atomically. A file that can't be read is kept as
-`.bad` instead of being overwritten. Secrets are encrypted with a key in Android Keystore. See [Privacy](privacy.md).
+Each kind of data has a JSON file in the app's private storage. Existing files load synchronously so the
+first screen sees the saved settings. A new install defers serializer setup until an edit. Each store's
+writer starts on the first change, waits for 150 ms of quiet (at most one second) and streams the latest value through
+`AtomicFile`. It retries a failed write after two seconds and again on the next edit. A file that can't be
+read is kept as `.bad`. If that copy fails, leave the original in place. Secrets are encrypted with a key
+in Android Keystore. See [Privacy](privacy.md).
+
+Downloads go straight to a pending MediaStore entry or a private file for sharing. Publish only after the
+stream closes cleanly and size or archive checks pass. Stage external upload sources whose size can be
+unreliable. Use the existing private file for camera and clipboard images.

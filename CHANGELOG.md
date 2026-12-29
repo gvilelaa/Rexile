@@ -12,6 +12,25 @@ release candidate channels. APKs and checksums are on the [releases page](https:
 
 ## [Unreleased]
 
+Rexile uses less CPU while you read earlier lines in a busy terminal. It also gets back to your saved pane sooner on slow connections and recovers when only part of the connection drops.
+
+### ⚡ Performance
+
+- **Busy terminals.** While you read earlier lines, new output can arrive without redrawing an unchanged screen. Large session lists and terminal images also need less temporary memory.
+- **Slow connections.** Reopening a saved pane takes fewer network round trips. Several quick changes to a layout can share one request.
+- **Battery Saver and heat.** Rexile pauses decorative motion, refreshes previews less often and aims for 30 frames per second during continuous output. Touch and keyboard input still request an immediate redraw.
+- **Storage.** Files and folders stream straight to Downloads and appear once the transfer checks pass. Photos taken in the composer no longer need a second temporary copy.
+- **Smaller download.** The APK is about 1.2 MB smaller with the same built-in Tailscale connection options.
+
+### 🔧 Fixes
+
+- Rexile detects a lost control connection even while terminal output or updates from other clients keep arriving.
+- Forwarded connections can finish sending a reply after the remote end stops writing.
+- Closing a window while its terminal is loading releases the background work that was waiting for output.
+- On Android 10, the next question from an agent stays available when the previous answer’s confirmation expires.
+- Opening a large split layout keeps every visible pane open, including on low-memory devices.
+- Rexile saves changes to hosts and settings made immediately after startup and retries failed writes when storage is temporarily unavailable.
+
 ## [0.9.0] - 2026-12-29
 
 Answer your agents from anywhere. When one has a question, its own answers are buttons: on the home screen, over the terminal, in the palette and in the notification. Every other screen is new around that.
