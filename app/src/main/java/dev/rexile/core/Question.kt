@@ -21,16 +21,30 @@ data class Choice(val number: Int, val label: String, val detail: String? = null
  * run, and the answers as the program words them.
  */
 data class Question(val ask: String, val about: List<String>, val choices: List<Choice>) {
+    /** Only a fixed heading can be set aside. A target, a rationale or part of the command must stay visible. */
+    val hasCommandHeading: Boolean
+        get() = about.size > 1 && when (about.first()) {
+            "Bash command", "Shell command", "PowerShell command" -> true
+            else -> false
+        }
+
     /** Whether it's still the one that someone read. The mark on an answer may have moved in the meantime. */
-    fun same(other: Question?) = other != null && other.ask == ask && other.about == about && other.choices.map { it.number to it.label } == choices.map { it.number to it.label }
+    fun same(other: Question?) = other != null && other.ask == ask && other.about == about &&
+        other.choices.size == choices.size && choices.indices.all { i ->
+            val there = other.choices[i]
+            choices[i].copy(selected = there.selected) == there
+        }
 
     companion object {
         private const val MARKS = "❯›▶►➤>●◉"
-        private val option = Regex("""^(\s*)([$MARKS]\s*)?(\d)[.)]\s+(\S.*)$""")
-        private val shortcut = Regex("""\s*\((esc|[a-z])\)$""")
+        private val option = Regex("""^(\s*)([$MARKS]\s*)?([1-9])[.)]\s+(\S.*)$""")
+        private val shortcut = Regex("""\s*\((esc|[a-z])\)$""", RegexOption.IGNORE_CASE)
         /** Another way to give the same answer. Its number is enough. */
         private val also = Regex("""\s*\((shift\+tab|tab|enter|ctrl\+\w)\)$""")
         private val checkbox = Regex("""^(\[[ xX✓✔]?]|[☐☑☒◻◼])\s*""")
+        private val visible = Regex("""[^\p{C}\p{M}\p{Z}\u2800]""")
+        private val newer = Regex("""^(?:[●⏺•✦■❯›▶▸] |[»❯›>$#]$|[$#>] |[^@\s]+@\S+[$#] |(?:Working|Thinking)\b)""")
+        private val clipped = Regex("""(?i)(?:…|\.{3})\s*\+?\d+ (?:more )?lines?\b|(?:ctrl\+\w|tab) to (?:expand|see (?:all|more))""")
         private const val EDGES = "│┃║|▌▏▕"
         private const val RULES = "─━═╌┄╭╮╰╯┌┐└┘├┤▔▁╔╗╚╝"
 
@@ -72,8 +86,11 @@ data class Question(val ask: String, val about: List<String>, val choices: List<
                 at++
                 while (at < lines.size && !option.matches(lines[at]) && lines[at].isNotBlank() && !rule(lines[at]) && lines[at].takeWhile { it == ' ' }.length > indent) {
                     val more = lines[at].trim()
+                    if (newer.containsMatchIn(more)) return null
                     // A line that had room for the next word ended on purpose.
-                    if (detail.isEmpty() && before.length + 1 + more.substringBefore(' ').length > wide) label += " $more" else detail = "$detail $more".trim()
+                    val continues = before.length + 1 + more.substringBefore(' ').length > wide ||
+                        shortcut.containsMatchIn(more) || also.containsMatchIn(more)
+                    if (detail.isEmpty() && continues) label += " $more" else detail = "$detail $more".trim()
                     before = lines[at]
                     end = at
                     at++
@@ -82,11 +99,32 @@ data class Question(val ask: String, val about: List<String>, val choices: List<
                 val key = shortcut.find(label)
                 if (key != null) label = label.removeRange(key.range)
                 label = label.replace(also, "")
-                choices += Choice(m.groupValues[3].toInt(), plainText(label.trim()), plainText(detail).ifBlank { null }, key?.groupValues?.get(1), m.groupValues[2].isNotBlank())
+                val shortcutKey = key?.groupValues?.get(1)?.let { if (it.equals("esc", true)) "esc" else it }
+                choices += Choice(m.groupValues[3].toInt(), plainText(label.trim()), plainText(detail).ifBlank { null }, shortcutKey, m.groupValues[2].isNotBlank())
             }
-            if (choices.count { it.selected } != 1 || choices.any { it.label.isBlank() }) return null
+            if (choices.count { it.selected } != 1 || choices.any { !visible.containsMatchIn(it.label) }) return null
+            val keys = choices.mapNotNull { it.key }
+            if (keys.distinct().size != keys.size) return null
             // Below it there's room for a hint and the program's status line. More than that is something newer.
-            if (lines.drop(maxOf(end, last) + 1).count { it.isNotBlank() && !rule(it) } > 4) return null
+            val trailer = lines.drop(maxOf(end, last) + 1).filter { it.isNotBlank() && !rule(it) }
+            if (trailer.size > 4 || trailer.any { newer.containsMatchIn(it.trim()) }) return null
+
+            // Codex shows a target environment, a justification (often another question) and then
+            // the command. Keep all three, including wrapped lines, even on a narrow terminal.
+            val header = (first - 1 downTo maxOf(0, first - 48)).takeWhile {
+                !rule(lines[it]) && !lines[it].trimStart().startsWith("› ")
+            }.firstOrNull { lines[it].trimStart().startsWith("Would you like to ") }
+            if (header != null) {
+                val lastLine = (header until minOf(header + 5, first)).firstOrNull { lines[it].endsWith('?') }
+                if (lastLine != null) {
+                    val ask = (header..lastLine).joinToString(" ") { plainText(lines[it]) }
+                    val about = (lastLine + 1 until first).map { lines[it].trim() }.filter { it.isNotEmpty() }
+                    if (about.any { it.startsWith("$ ") || it.startsWith("Environment:") || it.startsWith("Reason:") }) {
+                        if (about.any { plainText(it) != it || clipped.containsMatchIn(it) }) return null
+                        return Question(ask, about, choices)
+                    }
+                }
+            }
 
             var top = first - 1
             while (top >= 0 && lines[top].isBlank()) top--
@@ -108,16 +146,24 @@ data class Question(val ask: String, val about: List<String>, val choices: List<
             // A rule further in than the question is part of the command, and what's above it matters as much.
             val from = (top downTo maxOf(0, top - 40)).firstOrNull { rule(lines[it]) && lines[it].takeWhile { c -> c == ' ' }.length <= indent }
             if (from != null) for (n in top downTo from + 1) if (lines[n].isNotBlank()) about.addFirst(lines[n].trim())
-            if (ask.isEmpty() && about.isEmpty()) return null
-            return Question(plainText(ask.joinToString(" ")).ifBlank { about.removeLast() }, about.map(::plainText).filter { it.isNotBlank() }, choices)
+            // A visually empty prompt can contain only formatting controls. Don't promote its
+            // command or its history to the question, and never offer a clipped command.
+            val prompt = plainText(ask.joinToString(" "))
+            if (!visible.containsMatchIn(prompt) || about.any { plainText(it) != it || clipped.containsMatchIn(it) }) return null
+            return Question(prompt, about.toList(), choices)
         }
 
         /** A line without the sides of the box around it. */
         private fun bare(line: String): String {
             var l = line.trimEnd()
             val start = l.indexOfFirst { it != ' ' }
-            if (start >= 0 && l[start] in EDGES) l = " ".repeat(start) + " " + l.substring(start + 1)
-            if (l.isNotEmpty() && l.last() in EDGES) l = l.dropLast(1).trimEnd()
+            if (start < 0 || l[start] !in EDGES) return l
+            // A shell pipeline can start or end on a line by itself. An ASCII bar is
+            // only a box side if its matching edge is also present.
+            val pair = l.lastIndex > start && l.last() == l[start]
+            if (!pair && l[start] == '|') return l
+            if (pair) l = l.dropLast(1).trimEnd()
+            l = " ".repeat(start + 1) + l.substring(start + 1)
             return l
         }
 

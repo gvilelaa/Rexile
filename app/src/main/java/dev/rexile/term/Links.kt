@@ -32,11 +32,23 @@ object Links {
         if (at in m.range.first until m.range.first + t.length) (if ("://" in t || t.startsWith("mailto:")) t else "http://$t") else null
     }
 
-    fun screenText(f: NativeTerminal.Frame): String = buildString {
+    /** Screen readers need the actual text, without the spacer cells after a wide character. */
+    fun screenText(f: NativeTerminal.Frame, term: NativeTerminal? = null): String = buildString {
         for (r in 0 until f.rows) {
-            val line = StringBuilder()
-            for (c in 0 until f.cols) line.append(char(f, c, r))
-            appendLine(line.trimEnd())
+            val start = length
+            for (c in 0 until f.cols) {
+                val i = f.index(c, r)
+                val cp = f.cells.get(i)
+                val flags = f.cells.get(i + 3)
+                when {
+                    flags and NativeTerminal.SPACER != 0 -> continue
+                    flags and NativeTerminal.GRAPHEME != 0 -> append(term?.grapheme(cp) ?: " ")
+                    cp in 0x20..Character.MAX_CODE_POINT -> appendCodePoint(cp)
+                    else -> append(' ')
+                }
+            }
+            while (length > start && last().isWhitespace()) setLength(length - 1)
+            append('\n')
         }
     }.trimEnd()
 

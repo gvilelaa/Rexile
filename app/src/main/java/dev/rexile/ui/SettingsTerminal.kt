@@ -47,20 +47,25 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable
-internal fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
+internal fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit, actions: @Composable RowScope.() -> Unit) {
     val fresh = LocalCascade.current != null
     val scroll = remember { c.desk.scroll("terminal rows", fresh) }
-    Leaf(c, "terminal", "Terminal", scroll = false) {
+    Leaf(c, "terminal", "Terminal", actions = actions, scroll = false) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val tall = (maxHeight * 0.32f).coerceIn(108.dp, 206.dp)
+            // Keep the live preview in sight unless it would crowd out the controls in a short window.
+            val pin = maxHeight >= 360.dp
+            val tall = (maxHeight * 0.30f).coerceIn(112.dp, 206.dp)
+            @Composable fun preview() = LiveTerminal(c, s, LocalTermTheme.current, Modifier.padding(top = 8.dp).fillMaxWidth().height(tall))
             Column {
-                LiveTerminal(c, s, LocalTermTheme.current, Modifier.padding(top = 12.dp).fillMaxWidth().height(tall))
+                if (pin) preview()
                 Box(Modifier.weight(1f)) {
-                    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(top = 20.dp)) {
+                    Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
+                        if (!pin) preview()
+                        Spacer(Modifier.height(16.dp))
                         TerminalRows(c, s, set)
                         Spacer(Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp))
                     }
-                    Fade(20.dp, down = false)
+                    if (pin) Fade(16.dp, down = false)
                 }
             }
         }
@@ -70,7 +75,7 @@ internal fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Settin
 @Composable
 private fun TerminalRows(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     val theme = LocalTermTheme.current
-    Group {
+    Group("Text size and spacing") {
         SliderRow("Font Size", s.fontSize, 6f..28f, 43, { "%.1f".format(it) }, live = true) { v -> set { it.copy(fontSize = v) } }
         SliderRow("Line Height", s.lineHeight.toFloat(), -15f..50f, 12, { "%+d%%".format(it.toInt()) }, live = true) { v -> set { it.copy(lineHeight = v.toInt()) } }
     }
@@ -84,7 +89,8 @@ private fun TerminalRows(c: Controller, s: Settings, set: ((Settings) -> Setting
         RowDivider()
         ToggleRow("Force Style", s.cursorForce, "Keep this style when programs ask for another") { v -> set { it.copy(cursorForce = v) } }
         RowDivider()
-        SegmentRow("Blink Speed, when programs ask for it", BlinkPref.entries.map { it to it.name }, s.cursorBlink) { v -> set { it.copy(cursorBlink = v) } }
+        SegmentRow("Blink Speed", BlinkPref.entries.map { it to it.name }, s.cursorBlink) { v -> set { it.copy(cursorBlink = v) } }
+        Note(Glyphs.Info, "Applies when a program requests a blinking cursor.", Modifier.padding(bottom = 6.dp))
         RowDivider()
         ToggleRow("Smooth Movement", s.cursorSmooth) { v -> set { it.copy(cursorSmooth = v) } }
         RowDivider()

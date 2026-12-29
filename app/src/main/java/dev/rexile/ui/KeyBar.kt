@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,9 +96,12 @@ private sealed interface Above {
 @Composable
 internal fun KeyBar(
     view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, stop: Suggestion?, composing: Boolean,
-    blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit, low: Boolean = false, dock: (@Composable () -> Unit)?,
+    blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit, low: Boolean = false, dock: (@Composable () -> Unit)?, hasDraft: Boolean = false,
+    shortcuts: Boolean = true, onSend: (Suggestion) -> Unit = {},
 ) {
-    var panel by remember { mutableStateOf<BarKey?>(null) }
+    var panel by remember(view, shortcuts) { mutableStateOf<BarKey?>(null) }
+    androidx.activity.compose.BackHandler(enabled = panel != null && view != null) { panel = null }
+    fun toggle(key: BarKey) { panel = if (panel == key) null else key }
     var tick by remember { mutableIntStateOf(0) }
     DisposableEffect(view) {
         view?.mods?.onChange = { tick++ }
@@ -104,8 +109,13 @@ internal fun KeyBar(
     }
     val feel = LocalFeel.current
     val echo = remember { KeyEcho() }
-    fun send(s: Suggestion) { feel(Feel.Key); view?.let(s::send) }
-    val above = panel?.let(Above::Panel) ?: if (keyboardUp) (if (settings.suggestedKeys && !low) Above.Keys else Above.Nothing) else if (dock != null) Above.Dock else Above.Nothing
+    fun send(s: Suggestion) { if (shortcuts) { feel(if (s == stop) Feel.Confirm else Feel.Key); onSend(s) } }
+    val above = panel?.let(Above::Panel) ?: when {
+        keyboardUp && (!settings.suggestedKeys || low) -> Above.Nothing
+        keyboardUp && suggestions.isNotEmpty() -> Above.Keys
+        dock != null -> Above.Dock
+        else -> Above.Nothing
+    }
     Box(Modifier.fillMaxWidth().onPlaced { echo.within(it) }) {
         Column(Modifier.fillMaxWidth()) {
             val still = !animated()
@@ -120,10 +130,15 @@ internal fun KeyBar(
                 when (what) {
                     Above.Nothing -> Spacer(Modifier.fillMaxWidth())
                     Above.Dock -> Box(Modifier.fillMaxWidth().height(SLOT.dp)) { dock?.invoke() }
-                    Above.Keys -> ProgramKeys(suggestions, stop, ink, echo, onOwnKeys, ::send)
-                    is Above.Panel -> KeyPanel(what.key, settings, ink, echo, { feel(Feel.Key); view?.send(KeyInput.text(it)) }) { i ->
-                        view?.commitTyping()
-                        send(Suggestion.of(i))
+                    Above.Keys -> if (shortcuts) key(view) { ProgramKeys(suggestions, stop, ink, echo, onOwnKeys, ::send) }
+                    is Above.Panel -> if (shortcuts || what.key != BarKey.Shortcuts) key(view) {
+                        val target = view.takeIf { what == above }
+                        KeyPanel(what.key, settings, ink, echo, target, { feel(Feel.Key); target?.send(KeyInput.text(it)) }) { i ->
+                            if (target != null) {
+                                target.commitTyping()
+                                send(Suggestion.of(i))
+                            }
+                        }
                     }
                 }
             }
@@ -134,25 +149,26 @@ internal fun KeyBar(
                     KeyGroup(ink) {
                         Key("", "Command Palette", ink, null, icon = commandGlyph, onTap = { feel(Feel.Key); onPalette() })
                         if (blockActions) Key("", "Block shortcuts", ink, null, icon = Glyphs.Keyboard, onTap = { feel(Feel.Key); onBlockActions() })
-                        else Key("", "Composer", ink, null, icon = Glyphs.Compose, held = if (composing) Held.Open else Held.No, onTap = { feel(Feel.Key); onComposer() })
+                        else Key("", if (hasDraft) "Composer, resume draft" else "Composer", ink, null, icon = Glyphs.Compose, held = if (composing) Held.Open else Held.No, badge = hasDraft, onTap = { feel(Feel.Key); onComposer() })
                     }
                     val scroll = rememberScrollState()
                     Box(Modifier.weight(1f, fill = !wide).clip(CircleShape).background(ink.chip)) {
                         Row(Modifier.fadeOverflow(scroll).horizontalScroll(scroll).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            BarKeys(view, settings, ink, echo, panel, tick) { panel = if (panel == it) null else it }
+                            // A key held across a pane switch must never repeat into the next pane.
+                            key(view) { BarKeys(view, settings, ink, echo, panel, tick, shortcuts, ::toggle) }
                             // In a window with no height to spare, they go on in the same line.
-                            if (low && keyboardUp && settings.suggestedKeys) {
+                            if (low && keyboardUp && settings.suggestedKeys && suggestions.isNotEmpty()) key(view, suggestions) {
                                 Box(Modifier.padding(horizontal = 6.dp).size(1.dp, 18.dp).background(ink.line))
                                 Row(Modifier.padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { suggestions.forEach { s -> SmallKey(s, ink, echo) { send(s) } } }
                             }
                         }
                     }
-                    KeyGroup(ink) {
+                    key(view) { KeyGroup(ink) {
                         // A tablet has the room for arrows that need no dragging.
                         if (wide) listOf(BarKey.Left, BarKey.Down, BarKey.Up, BarKey.Right).filter { it.id !in settings.barKeys }.forEach { PlainKey(it, view, settings, ink, echo) }
-                        if (BarKey.Joystick.id in settings.barKeys) Joystick(settings, ink, echo) { dir, again -> feel(if (again) Feel.Tick else Feel.Key); view?.send(KeyInput(dir)) }
+                        if (BarKey.Joystick.id in settings.barKeys) Joystick(settings, ink, echo, panel == BarKey.Joystick, { feel(Feel.Key); toggle(BarKey.Joystick) }) { dir, again -> feel(if (again) Feel.Tick else Feel.Key); view?.send(KeyInput(dir)) }
                         Key("", if (keyboardUp) "Hide keyboard" else "Show keyboard", ink, null, icon = if (keyboardUp) Glyphs.KeyboardHide else Glyphs.Keyboard, onTap = { feel(Feel.Key); if (keyboardUp) view?.hideKeyboard() else view?.showKeyboard() })
-                    }
+                    } }
                 }
             }
         }
@@ -162,10 +178,10 @@ internal fun KeyBar(
 
 /** The keys that someone chose for the bar, in their order. A new [tick] redraws the latches after a key used them up. */
 @Composable
-private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, panel: BarKey?, tick: Int, onPanel: (BarKey) -> Unit) {
+private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, panel: BarKey?, tick: Int, shortcuts: Boolean, onPanel: (BarKey) -> Unit) {
     val os = LocalServerOs.current
     val feel = LocalFeel.current
-    settings.barKeys.mapNotNull(BarKey::of).forEach { k -> key(k) {
+    settings.barKeys.mapNotNull(BarKey::of).forEach { k -> if (shortcuts || k != BarKey.Shortcuts) key(k) {
         val label = if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os)
         val icon = k.icon(settings, os)
         when (k) {
@@ -178,10 +194,10 @@ private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: Key
                     else -> StickyMods.SHIFT
                 }
                 val hold = remember(view, tick) { view?.mods?.get(which) ?: StickyMods.Hold.Off }
-                var last by remember { mutableStateOf(0L) }
+                var last by remember { mutableLongStateOf(0L) }
                 Key(label, k.title, ink, echo, icon = icon, held = when (hold) { StickyMods.Hold.Off -> Held.No; StickyMods.Hold.Once -> Held.Once; StickyMods.Hold.Locked -> Held.Locked }, onTap = {
-                    val now = System.currentTimeMillis()
-                    val quick = now - last < 350
+                    val now = android.os.SystemClock.uptimeMillis()
+                    val quick = last != 0L && now - last < 350
                     last = now
                     val next = when (hold) {
                         StickyMods.Hold.Off -> StickyMods.Hold.Once
@@ -202,11 +218,11 @@ private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: Key
 }
 
 @Composable
-private fun PlainKey(k: BarKey, view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho) {
+private fun PlainKey(k: BarKey, view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, modifier: Modifier = Modifier, cap: Boolean = false) {
     val os = LocalServerOs.current
     val feel = LocalFeel.current
     Key(
-        if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, ink, echo, icon = k.icon(settings, os), repeats = k.repeats, hint = k.hintOn(os),
+        if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, ink, echo, modifier, icon = k.icon(settings, os), repeats = k.repeats, hint = k.hintOn(os), cap = cap,
         onUp = k.upOn(os)?.let { up -> { feel(Feel.Lift); KeyInput.parse(up)?.let { view?.send(it) } } },
         onTap = { feel(Feel.Key); KeyInput.parse(k.key!!)?.let { view?.send(it) } },
     )
@@ -234,23 +250,25 @@ internal fun BarKey.icon(settings: Settings, os: ServerOs): ImageVector? = if (!
 @Composable
 private fun ProgramKeys(all: List<Suggestion>, stop: Suggestion?, ink: Ink, echo: KeyEcho, onOwnKeys: () -> Unit, send: (Suggestion) -> Unit) {
     val still = !animated()
+    val current = all to stop
     AnimatedContent(
-        all to stop, Modifier.fillMaxWidth(), label = "suggestions", transitionSpec = {
+        current, Modifier.fillMaxWidth(), label = "suggestions", transitionSpec = {
             if (still) EnterTransition.None togetherWith ExitTransition.None using null
             else (slideInVertically(tween(240, easing = swift)) { it / 2 } + fadeIn(tween(170, 40))) togetherWith (slideOutVertically(tween(200, easing = swift)) { -it / 2 } + fadeOut(tween(90))) using null
         },
     ) { (all, stop) ->
+        // The outgoing row remains visible for a few frames. Its actions no longer belong to the program.
+        val enabled = current.first == all && current.second == stop
         // Another program's row starts from its first key.
         val row = remember(all) { ScrollState(0) }
         Row(Modifier.fillMaxWidth().height(SLOT.dp), Arrangement.Center, Alignment.CenterVertically) {
             if (stop != null) {
-                val feel = LocalFeel.current
-                Box(Modifier.padding(start = 10.dp, end = 2.dp)) { SmallKey(stop.copy(label = "Stop", note = null), ink, null, "Stop, ${stop.label}", Glyphs.CircleStop, ink.tone(rx.danger)) { feel(Feel.Confirm); send(stop) } }
+                Box(Modifier.padding(start = 10.dp, end = 2.dp)) { SmallKey(stop.copy(label = "Stop", note = null), ink, null, "Stop, ${stop.label}", Glyphs.CircleStop, ink.tone(rx.danger)) { if (enabled) send(stop) } }
             }
             Row(
                 Modifier.weight(1f, fill = false).fadeOverflow(row).horizontalScroll(row).padding(start = if (stop != null) 6.dp else 10.dp, end = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                all.forEach { s -> if (s != stop) SmallKey(s, ink, echo) { send(s) } }
+                all.forEach { s -> if (s != stop) SmallKey(s, ink, echo) { if (enabled) send(s) } }
                 Box(Modifier.padding(horizontal = 2.dp).size(1.dp, 18.dp).background(ink.line))
                 SmallKey(Suggestion("Yours", emptyList()), ink, null, "Your keys", Glyphs.Plus, onTap = onOwnKeys)
             }
@@ -258,13 +276,41 @@ private fun ProgramKeys(all: List<Suggestion>, stop: Suggestion?, ink: Ink, echo
     }
 }
 
-/** The characters that phone keyboards hide, or the groups of shortcuts, in a grid for two thumbs. */
+private val navigationKeys = listOf(
+    BarKey.Home, BarKey.Left, BarKey.Down, BarKey.Up, BarKey.Right, BarKey.End,
+    BarKey.PageUp, BarKey.PageDown, BarKey.Tab, BarKey.Delete, BarKey.Backspace, BarKey.Enter,
+)
+
+/** A tap on the joystick shows full-size keys. Even with the keyboard up the terminal keeps a few lines. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho, onType: (String) -> Unit, onSend: (ShortcutItem) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho, view: TerminalView?, onType: (String) -> Unit, onSend: (ShortcutItem) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
     val width = maxWidth.coerceAtMost(760.dp)
-    Column(Modifier.width(width).heightIn(max = 236.dp).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp).padding(top = 6.dp, bottom = 4.dp)) {
-        if (which == BarKey.Characters) {
-            KeyGrid(settings.characters.map { it.toString() }, (width / 49.dp).toInt().coerceIn(6, 16)) { ch, m -> Key(ch, "Type $ch", ink, echo, m, cap = true, onTap = { onType(ch) }) }
+    val available = with(LocalDensity.current) {
+        (LocalWindowInfo.current.containerSize.height - WindowInsets.imeAnimationTarget.getBottom(this) - WindowInsets.statusBars.getTop(this)).toDp()
+    }
+    val height = (available - 160.dp).coerceIn(54.dp, 236.dp)
+    val across = ((width - 11.dp) / 49.dp).toInt().coerceIn(1, 16)
+    if (which == BarKey.Joystick && across < 12 && available < 310.dp) {
+        // On a short screen the second row would leave only the prompt visible.
+        val row = rememberScrollState()
+        val cell = ((width - 41.dp) / 6).coerceIn(44.dp, 64.dp)
+        Row(Modifier.width(width).padding(horizontal = 8.dp, vertical = 2.dp).fadeOverflow(row).horizontalScroll(row), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            navigationKeys.forEach { PlainKey(it, view, settings, ink, echo, Modifier.width(cell), cap = true) }
+        }
+        return@BoxWithConstraints
+    }
+    Column(Modifier.width(width).heightIn(max = height).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp).padding(top = 6.dp, bottom = 4.dp)) {
+        if (which == BarKey.Joystick) {
+            val columns = when {
+                across >= 12 -> 12
+                across >= 6 -> 6
+                else -> minOf(across, 4)
+            }
+            KeyGrid(navigationKeys, columns) { k, m -> PlainKey(k, view, settings, ink, echo, m, cap = true) }
+        } else if (which == BarKey.Characters) {
+            val characters = remember(settings.characters) { settings.characters.codePoints().toArray().map { String(Character.toChars(it)) } }
+            KeyGrid(characters, across) { ch, m -> Key(ch, "Type $ch", ink, echo, m, cap = true, onTap = { onType(ch) }) }
         } else {
             var group by remember { mutableStateOf(settings.shortcutGroups.firstOrNull()?.id) }
             if (settings.shortcutGroups.size > 1) Row(Modifier.padding(bottom = 7.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -273,7 +319,7 @@ private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho,
             val items = settings.shortcutGroups.firstOrNull { it.id == group }?.items.orEmpty()
             // Long names need wide keys, and there are fewer of them on a line.
             val longest = items.maxOfOrNull { it.label.length } ?: 1
-            key(group) { KeyGrid(items, (width / (if (longest <= 3) 60 else 92).dp).toInt().coerceIn(3, 12)) { i, m -> Key(i.label, i.label, ink, echo, m, cap = true, onTap = { onSend(i) }) } }
+            key(group) { KeyGrid(items, (width / (if (longest <= 3) 60 else 92).dp).toInt().coerceIn(1, 12)) { i, m -> Key(i.label, i.label, ink, echo, m, cap = true, onTap = { onSend(i) }) } }
             if (items.isEmpty()) Text("This group is empty. Fill it in Settings, under Keyboard.", Modifier.padding(horizontal = 8.dp, vertical = 14.dp), color = ink.soft, style = MaterialTheme.typography.bodyMedium)
         }
     }

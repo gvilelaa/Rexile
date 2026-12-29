@@ -143,7 +143,7 @@ internal fun HostMenu(c: Controller, hub: HostHub, st: HostState, open: Boolean,
     val asks = st.blocks.values.any { it.status?.state == ActivityState.Blocked }
     val unread = st.blocks.values.any { it.unread }
     item("New session…", Glyphs.Plus, enabled = st.link == LinkState.Online) { c.newSessionOn = hub }
-    if (asks) item("Next waiting agent", Glyphs.Hand) { c.run("client.activity.next") }
+    if (asks) item("Next waiting agent", Glyphs.Hand, enabled = st.link == LinkState.Online) { c.nextWaiting(hub) }
     if (unread) item("Mark all as read", Glyphs.CheckCheck) { hub.markAllRead() }
     line()
     item("Edit host…", Glyphs.Pencil) { c.push(Screen.HostEditor(hub.host.id)) }
@@ -307,7 +307,8 @@ internal fun SwipeRow(unread: Boolean, onRead: (() -> Unit)?, onClose: () -> Uni
     var wide by remember { mutableIntStateOf(0) }
     val out by remember { derivedStateOf { if (pull.value < -0.5f) -1 else if (pull.value > 0.5f) 1 else 0 } }
     val near = with(LocalDensity.current) { 76.dp.toPx() }
-    val armed by remember { derivedStateOf { wide > 0 && (-pull.value > wide * 0.42f || pull.value >= near) } }
+    val still by rememberUpdatedState(!animated())
+    val armed by remember(near) { derivedStateOf { wide > 0 && (-pull.value > wide * 0.42f || pull.value >= near) } }
     val fast = with(LocalDensity.current) { 1_100.dp.toPx() }
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
     val feel = LocalFeel.current
@@ -323,7 +324,7 @@ internal fun SwipeRow(unread: Boolean, onRead: (() -> Unit)?, onClose: () -> Uni
             }, Orientation.Horizontal,
             onDragStopped = { v ->
                 if (pull.value < 0 && (armed && v < fast || v < -fast && -pull.value > wide * 0.1f)) {
-                    pull.animateTo(-wide.toFloat(), spring(1f, 700f), v.coerceAtMost(0f))
+                    if (still) pull.snapTo(-wide.toFloat()) else pull.animateTo(-wide.toFloat(), spring(1f, 700f), v.coerceAtMost(0f))
                     close()
                     // The row leaves when the server says the tab closed. If it refuses, slide back.
                     delay(1_200)
@@ -331,7 +332,7 @@ internal fun SwipeRow(unread: Boolean, onRead: (() -> Unit)?, onClose: () -> Uni
                     feel(Feel.Drop)
                     read?.invoke()
                 }
-                pull.animateTo(0f, spring(0.78f, 520f))
+                if (still) pull.snapTo(0f) else pull.animateTo(0f, spring(0.82f, 580f))
             },
         ),
     ) {
@@ -359,11 +360,16 @@ private fun SwipeBack(armed: Boolean, icon: androidx.compose.ui.graphics.vector.
 /** [text] with what someone searches for marked in it. */
 @Composable
 internal fun found(text: String, query: String): AnnotatedString {
-    val at = if (query.isBlank()) -1 else text.indexOf(query.trim(), ignoreCase = true)
     val color = rx.accent
     return remember(text, query, color) {
-        if (at < 0) AnnotatedString(text)
-        else buildAnnotatedString { append(text); addStyle(SpanStyle(color, fontWeight = FontWeight.SemiBold), at, (at + query.trim().length).coerceAtMost(text.length)) }
+        if (query.isBlank()) AnnotatedString(text) else buildAnnotatedString {
+            append(text)
+            val highlight = SpanStyle(color, fontWeight = FontWeight.SemiBold)
+            for (word in searchWords(query)) {
+                val at = text.indexOf(word, ignoreCase = true)
+                if (at >= 0) addStyle(highlight, at, at + word.length)
+            }
+        }
     }
 }
 
@@ -376,7 +382,8 @@ internal fun PaneCount(n: Int, modifier: Modifier = Modifier) = Row(modifier.sem
 
 /** [under] names the session, in the activity view, where rows aren't grouped by it. [time] is how long ago it last said something. */
 @Composable
-internal fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, under: String?, time: String, selected: Boolean, query: String, onRead: (() -> Unit)?, onClose: () -> Unit) {
+internal fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, under: String?, time: String, selected: Boolean, query: String, pinned: Boolean, paneOnly: Boolean, onRead: (() -> Unit)?, onClose: () -> Unit) {
+    val closeLabel = if (paneOnly) "Close pane" else "Close tab"
     var menu by remember { mutableStateOf(false) }
     val source = remember { MutableInteractionSource() }
     val chosen = animateFloatAsState(if (selected) 1f else 0f, moving(spring(0.86f, 520f)), label = "selected")
@@ -400,7 +407,9 @@ internal fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, 
                     if (r.unread) stateDescription = "Unread"
                     if (selected) this.selected = true
                     // What a swipe does, for someone who can't.
-                    customActions = listOfNotNull(CustomAccessibilityAction("Close tab") { onClose(); true }, onRead?.let { read -> CustomAccessibilityAction(if (r.unread) "Mark as read" else "Mark as unread") { read(); true } })
+                    customActions = listOfNotNull(
+                        CustomAccessibilityAction(if (pinned) "Unpin tab" else "Pin tab") { c.pinTab(hub, r.tab, !pinned); true },
+                        CustomAccessibilityAction(closeLabel) { onClose(); true }, onRead?.let { read -> CustomAccessibilityAction(if (r.unread) "Mark as read" else "Mark as unread") { read(); true } })
                 }.heightIn(min = 64.dp).padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -408,6 +417,7 @@ internal fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, 
             Column(Modifier.padding(start = 15.dp).weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(found(r.title, query), Modifier.weight(1f, fill = false), style = MaterialTheme.typography.bodyLarge, fontWeight = if (r.unread || asks) FontWeight.SemiBold else FontWeight.Medium, color = rx.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (pinned) Icon(Glyphs.Pin, "Pinned", Modifier.padding(start = 6.dp).popIn().size(14.dp), tint = rx.secondary)
                     if (r.tab.panes.size > 1) PaneCount(r.tab.panes.size, Modifier.padding(start = 9.dp))
                 }
                 if (r.says.isNotEmpty()) Text(
@@ -421,7 +431,9 @@ internal fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, 
                 if (under != null) Text(found(under, query), Modifier.padding(top = 3.dp), style = MaterialTheme.typography.labelMedium, color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (r.status != null) {
-                if (time.isNotEmpty()) Text(time, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelMedium, color = rx.tertiary, maxLines = 1)
+                val progress = r.status.progress?.takeIf { r.state == ActivityState.Working }
+                if (progress != null) Text("$progress%", Modifier.padding(start = 9.dp), style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMono.current), color = rx.accent, maxLines = 1)
+                else if (time.isNotEmpty()) Text(time, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.labelMedium, color = rx.tertiary, maxLines = 1)
                 StatusMark(r.state, Modifier.padding(start = 9.dp), r.status.progress, 21.dp)
             }
         }
@@ -433,21 +445,21 @@ internal fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, 
                 item(program.name.ifEmpty { p.label }, leading = { ProgramTile(program, 20.dp, behind = rx.raised) }) { c.open(hub, s.id, p.blockId) }
             }
             if (r.tab.panes.size > 1) line()
+            item(if (pinned) "Unpin tab" else "Pin tab", Glyphs.Pin) { c.pinTab(hub, r.tab, !pinned) }
             item("Rename…", Glyphs.Pencil) { c.rename = RenameRequest(hub, LabelKind.Tab, s.id, r.tab.id, r.tab.label) }
             item("Move up", Glyphs.ArrowUp, enabled = i > 0) { c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs[i - 1].id) } }
             item("Move down", Glyphs.ArrowDown, enabled = i < s.tabs.lastIndex) { c.attempt { hub.moveTab(s.id, r.tab.id, s.tabs.getOrNull(i + 2)?.id) } }
             MoveTargets(c, hub, s, r.tab)
             r.pane?.let { p ->
                 item("Copy tab link", Glyphs.Link) { c.copy(c.tabLink(s.id, p.blockId)) }
-                if (r.unread) item("Mark as read", Glyphs.Check) { markRead(hub, r) } else item("Mark as unread", Glyphs.Eye) { hub.markUnread(p.blockId) }
+                onRead?.let { read -> item(if (r.unread) "Mark as read" else "Mark as unread", if (r.unread) Glyphs.Check else Glyphs.Eye, onClick = read) }
             }
             line()
-            item("Close tab", Glyphs.Close, danger = true) { c.closeTab(hub, s, r.tab) }
+            item(closeLabel, Glyphs.Close, danger = true, onClick = onClose)
         }
     }
 }
 
-internal fun markRead(hub: HostHub, r: TabRow) = r.tab.panes.forEach { hub.markRead(it.blockId) }
 
 @Composable
 internal fun MenuScope.MoveTargets(c: Controller, hub: HostHub, session: SessionView, tab: Tab) {

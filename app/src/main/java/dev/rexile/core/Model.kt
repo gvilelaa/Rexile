@@ -132,13 +132,15 @@ data class ProgramStatus(
     val message: String?,
     val progress: Int?,
     val updatedAt: Long,
+    /** Read from the screen or title. This is not a server record and must never authorize remote input. */
+    val inferred: Boolean = false,
 )
 
 internal val ProgramStatus.notable: Boolean
     get() = state == ActivityState.Done || state == ActivityState.Blocked || state == ActivityState.Error
 
 internal fun ProgramStatus.needsAlertAfter(previous: ProgramStatus?): Boolean =
-    notable && this != previous && (previous == null || updatedAt >= previous.updatedAt)
+    !inferred && notable && this != previous && (previous == null || updatedAt >= previous.updatedAt)
 
 /**
  * Claude Code goes on saying it works after its turn, for as long as a shell it left in the background runs, which may
@@ -147,10 +149,12 @@ internal fun ProgramStatus.needsAlertAfter(previous: ProgramStatus?): Boolean =
 private val onlyShells = Regex("""\d+ shells? still running""")
 
 private fun ProgramStatus.settled(): ProgramStatus =
-    if (id.isEmpty() && state == ActivityState.Working && app == "claude-code" && message?.matches(onlyShells) == true) copy(state = ActivityState.Done, message = null) else this
+    if (id.isEmpty() && state == ActivityState.Working && (app == "claude-code" || app == "claude") && message?.matches(onlyShells) == true) copy(state = ActivityState.Done, message = null) else this
 
-fun parseProgramStatus(o: JsonObject): ProgramStatus = ProgramStatus(
-    id = o.str("id").orEmpty(),
+fun parseProgramStatus(o: JsonObject): ProgramStatus = parseProgramStatus(o, null)
+
+internal fun parseProgramStatus(o: JsonObject, recordId: String?): ProgramStatus = ProgramStatus(
+    id = recordId ?: o.str("id").orEmpty(),
     state = when (o.str("state")) {
         "working" -> ActivityState.Working
         "done" -> ActivityState.Done
@@ -162,7 +166,7 @@ fun parseProgramStatus(o: JsonObject): ProgramStatus = ProgramStatus(
     app = o.str("effective_app") ?: o.str("app"),
     title = o.str("title")?.let(::plainText)?.ifEmpty { null },
     message = o.str("msg")?.let(::plainText)?.ifEmpty { null },
-    progress = o.int("progress"),
+    progress = o.int("progress")?.takeIf { it in 0..100 },
     updatedAt = parseTime(o.str("updated_at")),
 ).settled()
 
@@ -195,8 +199,11 @@ fun sameTitle(a: String?, b: String?): Boolean {
     return a.isNotEmpty() && b.isNotEmpty() && !a[0].isLetterOrDigit() && !b[0].isLetterOrDigit() && rest(a) == rest(b)
 }
 
+internal val actionRequired = Regex("""^\[\s*[!.]\s*]\s*Action Required\s*\|\s*""")
+
 /** A title without the mark an agent puts in front, which turns while it works. */
 fun withoutMark(title: String): String {
+    if (title.startsWith('[')) return title.replaceFirst(actionRequired, "")
     var i = 0
     while (i < title.length) {
         val c = title.codePointAt(i)
@@ -207,22 +214,23 @@ fun withoutMark(title: String): String {
 }
 
 /** What a program says with OSC 9;4, the older way to report progress. A null percentage means it's busy. */
-data class ProgressReport(val state: ActivityState, val progress: Int?)
+data class ProgressReport(val state: ActivityState, val progress: Int?, val paused: Boolean = false)
 
 fun parseProgress(o: JsonObject): ProgressReport? = when (o.str("state")) {
     null, "remove" -> null
     "error" -> ProgressReport(ActivityState.Error, o.int("progress"))
     "indeterminate" -> ProgressReport(ActivityState.Working, null)
-    else -> ProgressReport(ActivityState.Working, o.int("progress")?.coerceIn(0, 100))
+    else -> ProgressReport(ActivityState.Working, o.int("progress")?.coerceIn(0, 100), paused = o.str("state") == "pause")
 }
 
 fun parseTime(s: String?): Long =
     s?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() } ?: 0L
 
-data class ProcessInfo(val name: String, val path: String, val argv0: String?, val script: String?, val cwd: String?, val invokedPath: String? = null)
+data class ProcessInfo(val name: String, val path: String, val argv0: String?, val script: String?, val cwd: String?, val invokedPath: String? = null, val pid: Int? = null)
 
 fun parseProcess(o: JsonObject) = ProcessInfo(
     name = o.str("name").orEmpty(),
+    pid = o.int("pid"),
     path = o.str("path").orEmpty(),
     argv0 = o.str("argv0"),
     invokedPath = o.str("invoked_path"),
@@ -243,6 +251,8 @@ data class BlockInfo(
     val unread: Boolean = false,
     /** Progress that a program reported without a status. It stands in for one until a status arrives. */
     val report: ProgressReport? = null,
+    /** Only for a foreground agent that hasn't reported any status. Kept separate from Rex's records. */
+    val observed: ProgramStatus? = null,
 ) {
     /**
      * The status that matters most, so that a blocked agent is never hidden by a working one. What a program left running,
@@ -256,15 +266,27 @@ data class BlockInfo(
             next.state == best.state && next.updatedAt > best.updatedAt -> next
             else -> best
         }
-    } ?: report?.takeIf { statuses.isEmpty() }?.let { ProgramStatus("", it.state, null, null, null, null, it.progress, 0) }
+    } ?: when {
+        exited -> null
+        openCodeAtRest -> observed?.takeIf { it.state == ActivityState.Done || it.state == ActivityState.Error }
+        statuses.isNotEmpty() -> null
+        observed?.state == ActivityState.Blocked && report?.state != ActivityState.Error -> observed
+        report != null -> ProgramStatus("", report.state, null, null, null, null, report.progress, 0)
+        else -> observed
+    }
 
     /** What the program itself says. Its helpers, such as an agent's subagents, report under IDs of their own and never alert. */
-    val main: ProgramStatus? get() = statuses[""] ?: status
+    val main: ProgramStatus? get() = if (status?.inferred == true) status else statuses[""] ?: status
 
     /** What runs here. Finding it takes some matching, and most changes elsewhere leave this block as it was. */
     val program: Program by lazy(LazyThreadSafetyMode.PUBLICATION) { Programs.match(this) }
 
     val cwd: String? get() = (process?.cwd ?: pwd)?.let { shortenHome(it, home) }
+
+    /** Interpreters can keep the same name and PID while the program they run changes. */
+    internal fun sameProgram(next: ProcessInfo?) = process?.copy(cwd = null) == next?.copy(cwd = null)
+    internal fun withProcess(next: ProcessInfo?): BlockInfo = if (sameProgram(next)) copy(process = next)
+        else copy(process = next, observed = null, report = null, unread = unread && observed == null)
 }
 
 private val homePrefix = Regex("^(/home/|/Users/)[^/]+")

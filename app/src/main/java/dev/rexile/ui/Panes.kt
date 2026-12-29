@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -26,6 +27,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -40,6 +42,12 @@ import dev.rexile.core.Layouts.at
 import dev.rexile.data.EdgeColor
 import dev.rexile.data.EdgeMotion
 import dev.rexile.data.PaneMotion
+
+/** The desktop and touch positions both start at the left. Text and controls keep the device's direction. */
+internal val paneOrigin = AbsoluteAlignment.TopLeft
+
+internal fun Modifier.paneBounds(r: Rect4, w: Dp, h: Dp) =
+    absoluteOffset(w * r.x, h * r.y).size(w * r.w, h * r.h)
 
 /** Ratios of the dividers that a finger is moving, ahead of the server's answer. */
 class LiveSplits {
@@ -76,23 +84,32 @@ internal fun Dividers(hub: HostHub, sessionId: String, layout: LayoutNode, live:
     layout.splits().forEach { s ->
         val f = frames[s.id] ?: return@forEach
         val k = live.ratios[s.id] ?: s.ratio
-        val now by rememberUpdatedState(k)
         val reach = 28.dp
         key(s.id) {
+            val now by rememberUpdatedState(k)
             var held by remember { mutableStateOf(false) }
-            val place = if (s.horizontal) Modifier.offset(w * (f.x + f.w * k) - reach / 2, h * f.y).size(reach, h * f.h) else Modifier.offset(w * f.x, h * (f.y + f.h * k) - reach / 2).size(w * f.w, reach)
+            val place = if (s.horizontal) {
+                Modifier.absoluteOffset(w * (f.x + f.w * k) - reach / 2, h * f.y).size(reach, h * f.h)
+            } else {
+                Modifier.absoluteOffset(w * f.x, h * (f.y + f.h * k) - reach / 2).size(w * f.w, reach)
+            }
             fun even() { live.drag(hub, sessionId, s, 0.5f, last = true); feel(Feel.Drop) }
             Box(
                 place.semantics {
-                    contentDescription = "Divider. Drag to resize."
+                    contentDescription = if (s.horizontal) "Width of left pane" else "Height of top pane"
+                    progressBarRangeInfo = ProgressBarRangeInfo(k.coerceIn(0.08f, 0.92f), 0.08f..0.92f)
+                    setProgress { fraction ->
+                        live.drag(hub, sessionId, s, fraction, last = true)
+                        true
+                    }
                     customActions = listOf(CustomAccessibilityAction("Make both sides even") { even(); true })
-                }.pointerInput(s.id) { detectTapGestures(onDoubleTap = { even() }) }.pointerInput(s.id, s.horizontal, f.w, f.h) {
+                }.pointerInput(s.id) { detectTapGestures(onDoubleTap = { even() }) }.pointerInput(s.id, s.horizontal, f.w, f.h, w, h) {
                     var r = 0f
                     val length = (if (s.horizontal) w.toPx() * f.w else h.toPx() * f.h).coerceAtLeast(1f)
                     detectDragGestures({ r = now; held = true; feel(Feel.Lift) }, { held = false; live.drag(hub, sessionId, s, r, last = true); feel(Feel.Drop) }, { held = false }) { change, d ->
                         change.consume()
                         val was = live.ratios[s.id]
-                        r += (if (s.horizontal) d.x else d.y) / length
+                        r = (r + (if (s.horizontal) d.x else d.y) / length).coerceIn(0.08f, 0.92f)
                         live.drag(hub, sessionId, s, r, last = false)
                         if (was != 0.5f && live.ratios[s.id] == 0.5f) feel(Feel.Tick)
                     }
@@ -143,7 +160,7 @@ private fun Modifier.gliding(r: Rect4, w: Dp, h: Dp, held: Boolean, how: PaneMot
     val from = remember { arrayOf(r.copy(x = r.x + r.w * 0.04f, y = r.y + r.h * 0.04f, w = r.w * 0.92f, h = r.h * 0.92f), r) }
     val at = remember { Animatable(0f) }
     val allowed = animated()
-    LaunchedEffect(r, held) {
+    LaunchedEffect(r, held, allowed, how) {
         if (r != from[1]) {
             // From wherever the last move had got to.
             val k = at.value
@@ -159,7 +176,7 @@ private fun Modifier.gliding(r: Rect4, w: Dp, h: Dp, held: Boolean, how: PaneMot
         // The first frame after a change comes before the effect above has seen it.
         val k = if (r != from[1]) (if (held) 1f else 0f) else at.value
         val a = if (r != from[1]) from[1] else from[0]
-        if (k == 1f) return@graphicsLayer
+        if (k == 1f || !allowed || how == PaneMotion.Off || r.w <= 0 || r.h <= 0) return@graphicsLayer
         transformOrigin = TransformOrigin(0f, 0f)
         translationX = (a.x - r.x) * w.toPx() * (1 - k)
         translationY = (a.y - r.y) * h.toPx() * (1 - k)
@@ -183,7 +200,10 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
         kotlinx.coroutines.delay(400)
         moved.clear()
     }
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 6.dp).padding(bottom = 2.dp)) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().padding(horizontal = 6.dp).padding(bottom = 2.dp),
+        contentAlignment = paneOrigin,
+    ) {
         val w = maxWidth
         val h = maxHeight
         val rects = tab.layout?.let { Layouts.rects(it, live.ratios) }.orEmpty()
@@ -192,13 +212,15 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
                 val on = p.blockId == focused
                 val r = moved[p.layerId] ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
                 val shape = RoundedCornerShape(if (p.floating) 16.dp else 11.dp)
-                val info = st.blocks[p.blockId]
+                val shown = st
+                val info = shown.blocks[p.blockId]
                 val program = Programs.find(info)
                 val rect by rememberUpdatedState(r)
                 val back = Color(LocalTermTheme.current.background)
-                val line by animateColorAsState(if (on && !sliding) edge else rx.strokeSubtle, if (settings.activeEdgeMotion == EdgeMotion.Fade) tween(180) else snap(), label = "edge")
+                val line by animateColorAsState(if (on && !sliding) edge else rx.strokeSubtle, if (settings.activeEdgeMotion == EdgeMotion.Fade) moving(Motion.tint()) else snap(), label = "edge")
+                val paneWidth = w * r.w
                 Column(
-                    Modifier.offset(w * r.x, h * r.y).size(w * r.w, h * r.h).gliding(r, w, h, held = live.ratios.isNotEmpty() || p.layerId in moved, settings.paneMotion).padding(3.dp).then(if (p.floating) Modifier.shadow(18.dp, shape) else Modifier).clip(shape).background(back)
+                    Modifier.paneBounds(r, w, h).gliding(r, w, h, held = live.ratios.isNotEmpty() || p.layerId in moved, settings.paneMotion).padding(3.dp).then(if (p.floating) Modifier.shadow(18.dp, shape) else Modifier).clip(shape).background(back)
                         .border(if (on && settings.activeEdge) 1.5.dp else 1.dp, line, shape).padding(1.5.dp),
                 ) {
                     val place = Controller.Place(hub, s, tab, p)
@@ -211,48 +233,66 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
                     val source = remember { MutableInteractionSource() }
                     val tapped = remember { LongArray(1) }
                     val feel = LocalFeel.current
-                    Row(
-                        Modifier.fillMaxWidth().height(36.dp).combinedClickable(source, null, onClickLabel = "Focus", onLongClickLabel = "Pane options", onLongClick = { feel(Feel.Lift); menu = true }) {
+                    // A short split above the keyboard needs room for its program. Pane options remain in the dock.
+                    if (h * r.h >= 96.dp || p.floating) Row(
+                        Modifier.fillMaxWidth().height(44.dp).combinedClickable(source, null, onClickLabel = "Focus", onLongClickLabel = "Pane options", onLongClick = { feel(Feel.Lift); menu = true }) {
                             // The first of two taps counts at once, because focus shouldn't wait to see if there's a second.
                             val t = System.currentTimeMillis()
                             if (t - tapped[0] < 300) c.toggleZoom(place) else show()
                             tapped[0] = t
                         }.then(
-                            if (!p.floating) Modifier else Modifier.pointerInput(p.layerId) {
-                                detectDragGestures(onDragStart = { feel(Feel.Lift) }, onDragEnd = { feel(Feel.Drop); hub.resizeLayer(s.id, p.layerId, rect) }) { change, d ->
+                            if (!p.floating) Modifier else Modifier.pointerInput(p.layerId, w, h) {
+                                detectDragGestures(onDragStart = { feel(Feel.Lift) }, onDragCancel = { moved.remove(p.layerId) }, onDragEnd = { feel(Feel.Drop); hub.resizeLayer(s.id, p.layerId, moved[p.layerId] ?: rect) }) { change, d ->
                                     change.consume()
-                                    moved[p.layerId] = rect.copy(x = (rect.x + d.x / w.toPx()).coerceIn(0f, 1 - rect.w), y = (rect.y + d.y / h.toPx()).coerceIn(0f, 1 - rect.h))
+                                    val from = moved[p.layerId] ?: rect
+                                    moved[p.layerId] = from.copy(
+                                        x = (from.x + d.x / w.toPx()).coerceIn(0f, maxOf(0f, 1 - from.w)),
+                                        y = (from.y + d.y / h.toPx()).coerceIn(0f, maxOf(0f, 1 - from.h)),
+                                    )
                                 }
                             },
                         ).padding(start = 10.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
                         // The pane with the keyboard has its header in full ink, and the others step back.
                         val ink by animateColorAsState(if (on) rx.content else rx.secondary, moving(Motion.tint()), label = "pane name")
-                        ProgramTile(program, 18.dp, modifier = Modifier.springy(source, 0.86f), behind = back)
-                        Text(program.name.ifEmpty { p.label }, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), color = ink, maxLines = 1)
                         val state = info?.status?.state ?: ActivityState.Idle
-                        if (state != ActivityState.Idle) StatusMark(state, Modifier.padding(start = 7.dp), info?.status?.progress, 15.dp)
-                        Text(info?.cwd.orEmpty(), Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelMedium, color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val name = remember(tab, info, settings.generatedTitles) {
+                            TabRow(tab, st, settings.generatedTitles, p.blockId).heading ?: program.name.ifEmpty { p.label.ifEmpty { "Terminal" } }
+                        }
+                        val tint = if (on) rx.secondary else rx.tertiary
+                        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                            ProgramTile(program, 20.dp, modifier = Modifier.springy(source, 0.86f), behind = back)
+                            if (state != ActivityState.Idle) StatusMark(state, Modifier.padding(start = 6.dp), info?.status?.progress, 15.dp)
+                            if (paneWidth >= 152.dp) Text(name, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (paneWidth >= 320.dp) Text(info?.cwd.orEmpty(), Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.labelMedium, color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         // What stops an agent is on the pane that it's in.
                         val stop = info?.takeIf { state == ActivityState.Working && program.agent }?.let { stopOf(it, LocalServerOs.current) }
-                        if (stop != null) IconTap(Glyphs.CircleStop, "Stop ${program.name}", { feel(Feel.Confirm); Answers.send(hub, s.id, p.blockId, stop.steps) }, Modifier.popIn(), tint = rx.danger, size = 16.dp, reach = 36.dp)
+                        if (stop != null && paneWidth >= 130.dp && st.link == LinkState.Online) IconTap(Glyphs.CircleStop, "Stop $name", {
+                            feel(Feel.Confirm)
+                            Answers.stop(c, hub, s.id, p.blockId, shown, stop.steps)
+                        }, Modifier.popIn(), tint = rx.danger, size = 18.dp)
                         Box {
-                            IconTap(Glyphs.More, "Options for ${program.name}", { menu = true }, tint = if (on) rx.secondary else rx.tertiary, size = 16.dp, reach = 36.dp)
+                            IconTap(Glyphs.More, "Options for $name", { menu = true }, tint = tint, size = 18.dp)
                             Menu(menu, { menu = false }) { paneItems(c, place, ::show) }
                         }
-                        IconTap(Glyphs.Zoom, "Zoom ${program.name}", { c.toggleZoom(place) }, tint = if (on) rx.secondary else rx.tertiary, size = 14.dp, reach = 36.dp)
-                        IconTap(Glyphs.Close, "Close ${program.name}", { c.closePane(hub, s.id, p.blockId) }, tint = if (on) rx.secondary else rx.tertiary, size = 15.dp, reach = 36.dp)
+                        if (paneWidth >= 220.dp) IconTap(Glyphs.Zoom, "Zoom $name", { c.toggleZoom(place) }, tint = tint, size = 16.dp)
+                        if (paneWidth >= 336.dp) IconTap(Glyphs.Close, "Close $name", { c.closePane(hub, s.id, p.blockId) }, tint = tint, size = 17.dp)
                     }
                     PaneView(c, hub, s.id, p.blockId, on, Modifier.weight(1f), small = true, hooks = hooks, onFocus = ::show)
                 }
                 if (p.floating) Box(
-                    Modifier.offset(w * (r.x + r.w) - 34.dp, h * (r.y + r.h) - 34.dp).size(38.dp).semantics { contentDescription = "Resize window" }.drawBehind {
+                    Modifier.absoluteOffset(w * (r.x + r.w) - 40.dp, h * (r.y + r.h) - 40.dp).size(44.dp).semantics { contentDescription = "Resize window" }.drawBehind {
                         // Two strokes across the corner that can be held.
                         for (d in listOf(11, 17)) drawLine(grip, Offset(size.width - 8.dp.toPx(), size.height - (8 + d).dp.toPx() + 3.dp.toPx()), Offset(size.width - (8 + d).dp.toPx() + 3.dp.toPx(), size.height - 8.dp.toPx()), 1.75.dp.toPx(), StrokeCap.Round)
-                    }.pointerInput(p.layerId) {
-                        detectDragGestures(onDragEnd = { hub.resizeLayer(s.id, p.layerId, rect) }) { change, d ->
+                    }.pointerInput(p.layerId, w, h) {
+                        detectDragGestures(onDragCancel = { moved.remove(p.layerId) }, onDragEnd = { hub.resizeLayer(s.id, p.layerId, moved[p.layerId] ?: rect) }) { change, d ->
                             change.consume()
-                            moved[p.layerId] = rect.copy(w = (rect.w + d.x / w.toPx()).coerceIn(0.2f, 1 - rect.x), h = (rect.h + d.y / h.toPx()).coerceIn(0.2f, 1 - rect.y))
+                            val from = moved[p.layerId] ?: rect
+                            moved[p.layerId] = from.copy(
+                                w = (from.w + d.x / w.toPx()).coerceAtLeast(0.2f).coerceAtMost(1 - from.x),
+                                h = (from.h + d.y / h.toPx()).coerceAtLeast(0.2f).coerceAtMost(1 - from.y),
+                            )
                         }
                     },
                 )
@@ -260,12 +300,21 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
         }
         if (sliding) tab.panes.firstOrNull { it.blockId == focused && !it.minimized }?.let { p ->
             val r = moved[p.layerId] ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
-            val spec = spring<Float>(0.9f, Spring.StiffnessMedium)
+            val spec = if (live.ratios.isNotEmpty() || p.layerId in moved) snap<Float>() else moving(spring(0.9f, Spring.StiffnessMedium))
             val x by animateFloatAsState(r.x, spec, label = "edge x")
             val y by animateFloatAsState(r.y, spec, label = "edge y")
             val wide by animateFloatAsState(r.w, spec, label = "edge w")
             val tall by animateFloatAsState(r.h, spec, label = "edge h")
-            Box(Modifier.offset(w * x, h * y).size(w * wide, h * tall).padding(3.dp).border(1.5.dp, edge, RoundedCornerShape(if (p.floating) 16.dp else 11.dp)))
+            // Only the stroke moves. Measuring the terminal on every animation frame would reflow its text.
+            Canvas(Modifier.matchParentSize()) {
+                val stroke = 1.5.dp.toPx()
+                val inset = 3.dp.toPx() + stroke / 2
+                val area = Size(size.width * wide - 2 * inset, size.height * tall - 2 * inset)
+                if (area.width > 0f && area.height > 0f) {
+                    val corner = (if (p.floating) 16.dp else 11.dp).toPx() - stroke / 2
+                    drawRoundRect(edge, Offset(size.width * x + inset, size.height * y + inset), area, CornerRadius(corner), style = Stroke(stroke))
+                }
+            }
         }
         tab.layout?.let { if (tab.panes.none { p -> p.floating && !p.minimized }) Dividers(hub, s.id, it, live, w, h) }
     }

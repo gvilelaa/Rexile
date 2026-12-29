@@ -34,7 +34,7 @@ import kotlin.math.roundToInt
 internal const val SLOT = 48
 
 /** How wide a pane's place in the dock is, in dp. */
-private const val PLACE = 40
+private const val PLACE = 44
 
 /**
  * Every pane of the session, one tap away, with a line between tabs. The one on screen has its name next to it when
@@ -42,7 +42,7 @@ private const val PLACE = 40
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, current: String, ink: Ink, low: Boolean = false, modifier: Modifier = Modifier) {
+internal fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, current: String, ink: Ink, generatedTitles: Boolean, low: Boolean = false, modifier: Modifier = Modifier) {
     val panes = remember(s) { c.panesOf(s) }
     val i = panes.indexOfFirst { it.blockId == current }
     // A line between two tabs takes 7 dp, and there's one for each time the tab changes on the way.
@@ -55,12 +55,13 @@ internal fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, cu
         val rest = panes.size * PLACE + (if (panes.isEmpty()) 0 else lines(panes.lastIndex)) * 7 + 6
         val beside = 90 + 8 + if (stop != null) 52 else 0
         // What the name can have. A sliver of a word says nothing.
-        val room = (maxWidth.value.toInt() - beside - rest).coerceAtMost(150).takeIf { it >= 44 && i >= 0 && !low } ?: 0
+        val minimum = with(LocalDensity.current) { 45.sp.toDp().value + 15 }
+        val room = (maxWidth.value.toInt() - beside - rest).coerceAtMost(150).takeIf { it >= minimum && i >= 0 && !low } ?: 0
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (panes.size > 1 || room > 0) Panes(c, hub, st, s, panes, i, tabOf, if (i > 0) lines(i) else 0, room, ink, Modifier.weight(1f, fill = false))
+            if (panes.size > 1 || room > 0) Panes(c, hub, st, s, panes, i, tabOf, if (i > 0) lines(i) else 0, room, ink, generatedTitles, Modifier.weight(1f, fill = false))
             val moving = animated()
             AnimatedVisibility(stop != null && online, enter = if (moving) scaleIn(spring(0.6f, 520f), 0.4f) + fadeIn(tween(120)) else EnterTransition.None, exit = if (moving) scaleOut(tween(150), 0.5f) + fadeOut(tween(120)) else ExitTransition.None) {
-                StopButton(Programs.find(info).name, current, ink) { stop?.let { Answers.send(hub, s.id, current, it.steps) } }
+                StopButton(Programs.find(info).name, current, ink) { stop?.let { Answers.stop(c, hub, s.id, current, st, it.steps) } }
             }
             Row(Modifier.clip(CircleShape).background(ink.chip).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box {
@@ -96,7 +97,7 @@ private fun DockButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Panes(c: Controller, hub: HostHub, st: HostState, s: SessionView, panes: List<Pane>, i: Int, tabOf: Map<String, Tab>, lines: Int, room: Int, ink: Ink, modifier: Modifier) {
+private fun Panes(c: Controller, hub: HostHub, st: HostState, s: SessionView, panes: List<Pane>, i: Int, tabOf: Map<String, Tab>, lines: Int, room: Int, ink: Ink, generatedTitles: Boolean, modifier: Modifier) {
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val slide = rememberSlide((i.coerceAtLeast(0) * PLACE + lines * 7).toFloat())
@@ -104,13 +105,21 @@ private fun Panes(c: Controller, hub: HostHub, st: HostState, s: SessionView, pa
     // The name's width at rest. It's found by the name itself, and the mark behind it follows.
     val named = remember { mutableIntStateOf(0) }
     val wide = animateFloatAsState(if (i >= 0 && room > 0) named.intValue.toFloat() else 0f, moving(spring(0.9f, 520f)), label = "name")
-    LaunchedEffect(i, panes.size) { if (i >= 0) scroll.animateScrollTo(with(density) { (i * PLACE + lines * 7 - 110).coerceAtLeast(0).dp.roundToPx() }) }
+    val motion = animated()
+    // A narrow window may only have room for one tile. Keep it in view when panes move or the window changes.
+    LaunchedEffect(i, lines, panes.size, scroll.viewportSize, density) {
+        if (i < 0 || scroll.viewportSize <= 0) return@LaunchedEffect
+        val center = with(density) { (3 + i * PLACE + lines * 7 + PLACE / 2).dp.roundToPx() }
+        val to = (center - scroll.viewportSize / 2).coerceIn(0, scroll.maxValue)
+        if (motion) scroll.animateScrollTo(to, Motion.size()) else scroll.scrollTo(to)
+    }
     Row(
-        modifier.clip(CircleShape).background(ink.chip).height(44.dp).fadeOverflow(scroll).horizontalScroll(scroll).padding(horizontal = 3.dp, vertical = 3.dp).drawBehind {
+        modifier.clip(CircleShape).background(ink.chip).height(44.dp).fadeOverflow(scroll).horizontalScroll(scroll).padding(horizontal = 3.dp).drawBehind {
             // One mark that goes from pane to pane, under the tiles.
             if (i < 0) return@drawBehind
             val from = slide.start.dp.toPx()
-            drawRoundRect(ink.pressed, Offset(from, 0f), Size(slide.end.dp.toPx() - from + PLACE.dp.toPx() + wide.value, size.height), CornerRadius(size.height / 2))
+            val pad = 3.dp.toPx()
+            drawRoundRect(ink.pressed, Offset(from, pad), Size(slide.end.dp.toPx() - from + PLACE.dp.toPx() + wide.value, size.height - 2 * pad), CornerRadius(size.height / 2))
         }, verticalAlignment = Alignment.CenterVertically,
     ) {
         panes.forEachIndexed { n, p ->
@@ -129,14 +138,16 @@ private fun Panes(c: Controller, hub: HostHub, st: HostState, s: SessionView, pa
                 }
                 val source = remember { MutableInteractionSource() }
                 val state = info?.status?.state?.takeIf { it != ActivityState.Idle }
-                val name = program.name.ifEmpty { p.label.ifEmpty { "Terminal" } }
+                val name = remember(tab, info, generatedTitles) {
+                    tab?.let { TabRow(it, st, generatedTitles, p.blockId).heading } ?: program.name.ifEmpty { p.label.ifEmpty { "Terminal" } }
+                }
                 // Its first word is better than half of the second.
-                val short = if (room == 0 || name.length * 7.4f + 15 <= room) name else name.substringBefore(' ')
+                val short = if (room == 0 || name.length * with(density) { 7.4.sp.toDp().value } + 15 <= room) name else name.substringBefore(' ')
                 Box {
                     Row(
                         Modifier.clip(CircleShape).combinedClickable(source, LocalIndication.current, onClickLabel = "Show $name", onLongClickLabel = "Pane options", onLongClick = { feel(Feel.Lift); menu = true }, onClick = ::go)
                             .semantics(mergeDescendants = true) {
-                                contentDescription = listOfNotNull(name, state?.let { activityLabel(it, info.status.kind) }).joinToString(", ")
+                                contentDescription = listOfNotNull(name, "Pane ${n + 1} of ${panes.size}", state?.let { activityLabel(it, info.status.kind) }).joinToString(", ")
                                 selected = on
                             }.fillMaxHeight(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -181,7 +192,11 @@ private fun StateDot(state: ActivityState?, unread: Boolean, on: Boolean, ink: I
 }
 
 /** The key that interrupts an agent, as that agent documents it. */
-internal fun stopOf(info: BlockInfo, os: ServerOs): Suggestion? = AgentKeys.of(Programs.find(info).logo, ActivityState.Working, os).firstOrNull()?.takeIf { it.note == "stop" }
+internal fun stopOf(info: BlockInfo, os: ServerOs): Suggestion? {
+    val status = info.status ?: return null
+    if (info.exited || status.state != ActivityState.Working || status.inferred || status.kind == "auth") return null
+    return AgentKeys.of(Programs.find(info).logo, ActivityState.Working, os).firstOrNull()?.takeIf { it.note == "stop" }
+}
 
 @Composable
 private fun StopButton(name: String, blockId: String, ink: Ink, onStop: () -> Unit) {
@@ -193,7 +208,7 @@ private fun StopButton(name: String, blockId: String, ink: Ink, onStop: () -> Un
     LaunchedEffect(sent) { if (sent > 0) { waiting = true; delay(3_000); waiting = false } }
     val tone = ink.tone(rx.danger)
     Box(
-        Modifier.springy(source, 0.86f).size(44.dp).clip(CircleShape).background(tone.copy(alpha = if (ink.dark) 0.2f else 0.13f)).clickable(source, null, role = Role.Button) { feel(Feel.Confirm); sent++; onStop() }
+        Modifier.springy(source, 0.86f).size(44.dp).clip(CircleShape).background(tone.copy(alpha = if (ink.dark) 0.2f else 0.13f)).clickable(source, null, enabled = !waiting, role = Role.Button) { feel(Feel.Confirm); sent++; onStop() }
             .semantics { contentDescription = "Stop ${name.ifEmpty { "the agent" }}" },
         contentAlignment = Alignment.Center,
     ) {

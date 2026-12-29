@@ -210,10 +210,21 @@ data class Settings(
     /** The list grouped by what agents are doing, instead of by session. */
     val activityView: Boolean = false,
     val collapsed: Set<String> = emptySet(),
+    /** Newest first, scoped to the host. No terminal titles, paths or output are persisted. */
+    val pinnedTabs: List<String> = emptyList(),
     val sidebar: Boolean = true,
     /** Actions run from the palette, newest first. */
     val recentActions: List<String> = emptyList(),
 ) {
+    fun isPinned(hostId: String, tabId: String) = pinnedTabs.isNotEmpty() && "$hostId/$tabId" in pinnedTabs
+
+    /** Keep pins through reconnects and undo. Bound old IDs left behind by tabs closed on other clients. */
+    fun pin(hostId: String, tabId: String, on: Boolean): Settings {
+        val id = "$hostId/$tabId"
+        val rest = pinnedTabs.filterNot { it == id }
+        return copy(pinnedTabs = if (on) (listOf(id) + rest).take(100) else rest)
+    }
+
     fun notifies(state: ActivityState) = notifyActivity && when (state) {
         ActivityState.Blocked -> notifyBlocked
         ActivityState.Error -> notifyError

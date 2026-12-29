@@ -13,6 +13,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -31,13 +32,11 @@ import kotlinx.coroutines.withContext
 internal fun DeveloperPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
     Group {
-        SettingRow("Diagnostics", "Connections, and a report to copy", { IconTile(Glyphs.Activity) }, onClick = { c.push(Screen.Settings("diagnostics")) })
+        SettingRow("Diagnostics", "Check connections, reconnect or copy a report", { IconTile(Glyphs.Activity) }, onClick = { c.push(Screen.Settings("diagnostics")) })
         RowDivider(64.dp)
-        ToggleRow("Developer Mode", s.developerMode, "Shows what’s below, for whoever works on Rexile") { v -> set { it.copy(developerMode = v) } }
+        ToggleRow("Developer Mode", s.developerMode, "Show experimental features and the network overlay") { v -> set { it.copy(developerMode = v) } }
     }
-    // Search leads here too, and what it found is only there with the mode on.
-    val sought = LocalSpot.current?.name
-    if (!s.developerMode && (sought == "Suggest Recent Screenshots" || sought == "Show Over the Screen")) Note(Glyphs.Info, "Turn on Developer Mode for “$sought”.", Modifier.padding(bottom = 12.dp))
+    SearchHint(s.developerMode, "Developer Mode", "Suggest Recent Screenshots", "Show Over the Screen")
     Reveal(s.developerMode) {
         Group("Experimental") {
             ToggleRow("Suggest Recent Screenshots", s.suggestScreenshots, "Offers a screenshot you just took while the composer is open") { v -> set { it.copy(suggestScreenshots = v) } }
@@ -62,14 +61,14 @@ internal fun DiagnosticsPage(c: Controller) {
     Group(footer = "The report has versions, addresses and connection errors. It has no passwords, keys or terminal text.") {
         CopyRow("Copy debug info") { c.copy(c.debugInfo()) }
     }
-    Group("This phone") {
+    Group("This device") {
         SettingRow("Network", icon = { Icon(if (network) Glyphs.CircleCheck else Glyphs.WifiOff, null, Modifier.size(20.dp), tint = if (network) rx.success else rx.danger) }, value = if (network) "Available" else "None")
         RowDivider()
         SettingRow("Built-in Tailscale", ts.error, { Icon(Glyphs.Network, null, Modifier.size(20.dp), tint = if (ts.error != null) rx.danger else if (ts.connected) rx.success else rx.tertiary) }, value = if (ts.running) ts.backend else "Off")
     }
     hubs.forEach { h -> key(h.host.id) { HubFacts(c, h) } }
     if (forwards.isNotEmpty()) Group("Port forwards", "Tap one to close it.") {
-        c.graph.forwards().forEachIndexed { i, f -> if (i > 0) RowDivider(); SettingRow("${f.remote} on ${f.host}", "localhost:${f.local} on this phone", chevron = false, onClick = { c.graph.closeForward(f.key) }) { Icon(Glyphs.Close, null, Modifier.size(17.dp), tint = rx.secondary) } }
+        c.graph.forwards().forEachIndexed { i, f -> if (i > 0) RowDivider(); SettingRow("${f.remote} on ${f.host}", "localhost:${f.local} on this device", chevron = false, onClick = { c.graph.closeForward(f.key) }) { Icon(Glyphs.Close, null, Modifier.size(17.dp), tint = rx.secondary) } }
     }
     if (ts.log.isNotEmpty()) Group("Tailscale log") {
         Text(ts.log.takeLast(60).joinToString("\n"), Modifier.padding(14.dp), style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalMono.current, lineHeight = 16.sp), color = rx.secondary)
@@ -88,12 +87,14 @@ private fun HubFacts(c: Controller, h: HostHub) {
             value = if (h.host.enabled && st.link == LinkState.Online && h.rttMs > 0) "${h.rttMs} ms" else null,
         )
         RowDivider()
-        // The four numbers that a report starts with, side by side.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp)) {
-            Fact(st.serverVersion ?: "–", "Rex", Modifier.weight(1.3f))
-            Fact("${st.order.size}", if (st.order.size == 1) "session" else "sessions", Modifier.weight(1f))
-            Fact("${st.blocks.size}", if (st.blocks.size == 1) "terminal" else "terminals", Modifier.weight(1f))
-            Fact("${st.drops}", if (st.drops == 1) "drop" else "drops", Modifier.weight(1f))
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp)) {
+            val columns = if (maxWidth < 352.dp * LocalDensity.current.fontScale) 2 else 4
+            FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = columns, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Fact(st.serverVersion ?: "–", "Rex", Modifier.weight(1f))
+                Fact("${st.order.size}", if (st.order.size == 1) "session" else "sessions", Modifier.weight(1f))
+                Fact("${st.blocks.size}", if (st.blocks.size == 1) "terminal" else "terminals", Modifier.weight(1f))
+                Fact("${st.drops}", if (st.drops == 1) "drop" else "drops", Modifier.weight(1f))
+            }
         }
         RowDivider()
         st.apiRevision?.let { SettingRow("API revision", value = "$it"); RowDivider() }
@@ -107,8 +108,8 @@ private fun HubFacts(c: Controller, h: HostHub) {
 
 @Composable
 private fun Fact(value: String, name: String, modifier: Modifier) = Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
-    Text(value, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-    Text(name, Modifier.padding(top = 1.dp), style = MaterialTheme.typography.labelMedium, color = rx.secondary, maxLines = 1)
+    Text(value, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+    Text(name, Modifier.padding(top = 1.dp), style = MaterialTheme.typography.labelMedium, color = rx.secondary, textAlign = TextAlign.Center)
 }
 
 // ---- About ----
@@ -143,7 +144,7 @@ internal fun AboutPage(c: Controller) {
         }
     }
     Text(
-        "Rexile is an independent client for Rex servers. Superlogical didn’t make it and doesn’t endorse it. It has no account, no analytics and no crash reporting, and connects only to the servers you add.",
+        "Rexile is an independent Android client for Rex by Superlogical. Superlogical didn’t make or endorse Rexile. Rexile connects only to the servers you add and has no accounts, analytics or crash reporting.",
         Modifier.cascade().padding(horizontal = 16.dp).padding(bottom = 22.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, textAlign = TextAlign.Start,
     )
     Group {

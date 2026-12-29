@@ -17,6 +17,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -46,7 +50,6 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -58,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -65,11 +69,15 @@ import java.io.IOException
 import kotlin.math.abs
 
 /** Closing the card or changing tabs keeps unfinished input in its original window and pane. */
+@OptIn(ExperimentalFoundationApi::class)
 internal class ComposerDraft {
-    var text by mutableStateOf("")
+    // This is deliberately kept in memory only. The cursor and undo history belong to the same pane as its words.
+    val field = TextFieldState()
+    val text get() = field.text.toString()
     val files = mutableStateListOf<Uri>()
     var progress by mutableStateOf<Float?>(null)
-    var error by mutableStateOf<String?>(null)
+    data class Failure(val message: String, val canRetry: Boolean)
+    var error by mutableStateOf<Failure?>(null)
 
     /** Whether the message that failed was to end with Return, for trying it again. */
     var enter = true
@@ -77,6 +85,22 @@ internal class ComposerDraft {
 
     /** What was sent to this pane, the last one first. It's only here, in memory, and gone with the pane or the app. */
     val sent = mutableStateListOf<String>()
+
+    /** Text arriving from a selection or another app leaves an existing draft intact. */
+    fun addText(words: String) {
+        if (words.isEmpty()) return
+        field.edit {
+            if (length > 0 && asCharSequence().last() != '\n' && !words.startsWith('\n')) append('\n')
+            append(words)
+            selection = TextRange(length)
+        }
+    }
+
+    fun finishSend(words: String) {
+        // A long upload may have given the person time to start editing again.
+        if (text == words) field.clearText()
+        field.undoState.clearHistory()
+    }
 }
 
 /**
@@ -99,7 +123,10 @@ private fun Uri.stagedImage(context: Context) =
     scheme == "content" && authority == "${context.packageName}.files" && pathSegments.firstOrNull() == "camera"
 
 /** Sends files to a terminal's host. The server types their paths once all of them are there. */
-internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, progress: (Float) -> Unit) {
+internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, progress: (Float) -> Unit) =
+    uploadAll(context, hub, sessionId, blockId, uris, target = null, progress = progress)
+
+private suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, target: TerminalRecipient?, progress: (Float) -> Unit) {
     // The server wants each size exact, and providers may report none or a wrong one. A copy on disk
     // gives the size without holding a whole video in memory.
     val copies = mutableListOf<File>()
@@ -119,7 +146,7 @@ internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String
                 UploadItem(name, copy.length()) { copy.inputStream() }
             }
         }
-        hub.upload(sessionId, blockId, items, progress)
+        hub.upload(sessionId, blockId, items, progress, target)
     } finally {
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { copies.forEach { it.delete() } }
     }
@@ -138,21 +165,17 @@ private fun uploadName(name: String, type: String?): String {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, initial: String, onSent: () -> Unit, onClose: () -> Unit) {
+internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, draft: ComposerDraft, editing: Boolean, onEditing: (Boolean) -> Unit, onSent: () -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val key = hub.host.id to blockId
-    val draft = remember(c, key) { c.drafts.getOrPut(key) { ComposerDraft() } }
     val text = draft.text
     val files = draft.files
     val progress = draft.progress
     val error = draft.error
-    // The draft is plain text. Where the cursor is matters here only, and a text from elsewhere puts it at the end.
-    var typed by remember(key) { mutableStateOf(TextFieldValue(draft.text, TextRange(draft.text.length))) }
-    val field = if (typed.text == text) typed else TextFieldValue(text, TextRange(text.length))
+    val field = draft.field
     var attaching by rememberSaveable(key) { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
-    // Open and about to take the keyboard, before the focus has arrived.
-    var opening by remember { mutableStateOf(true) }
+    val window = LocalWindowInfo.current
     var tall by remember { mutableStateOf(false) }
     var lines by remember { mutableIntStateOf(1) }
     val focus = remember { FocusRequester() }
@@ -161,18 +184,17 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
 
     fun add(list: List<Uri>) = list.forEach { u -> if (u !in files) files += u }
 
-    LaunchedEffect(initial) { if (initial.isNotEmpty()) draft.text = initial }
     LaunchedEffect(c.shares) {
         if (c.shares.isNotEmpty()) {
             add(c.shares)
             c.shares = emptyList()
         }
     }
-    LaunchedEffect(Unit) {
-        delay(120)
-        runCatching { focus.requestFocus() }
-        delay(400)
-        opening = false
+    LaunchedEffect(editing) {
+        if (!editing || focused) return@LaunchedEffect
+        // A picker might still have the keyboard. A selection can also reopen a folded composer.
+        snapshotFlow { window.isWindowFocused }.first { it }
+        if (!focus.requestFocus()) onEditing(false)
     }
     BackHandler { if (tall) tall = false else closing() }
     val settings by c.graph.settings.collectAsStateWithLifecycle()
@@ -191,31 +213,25 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
         val sending = files.toList()
         val pane = blockId
         if (draft.progress != null || words.isBlank() && sending.isEmpty()) return
-        val remembers = !settings.incognito
+        val target = TerminalRecipient(hub, sessionId, pane)
+        val remembers = !settings.incognito && target.expected?.status?.kind != "auth"
         draft.error = null
         draft.enter = enter
         draft.progress = 0f
         tall = false
         draft.sending = c.scope.launch {
+            var attempted = false
             try {
+                target.checkedLink()
                 if (sending.isNotEmpty()) {
-                    uploadAll(context, hub, sessionId, pane, sending) { draft.progress = it }
+                    uploadAll(context, hub, sessionId, pane, sending, target) { draft.progress = it }
                 }
-                if (hub.renderer(pane) != dev.rexile.core.TERMINAL) throw IOException("Choose a shell to send this message.")
-                // Asked before anything goes out, because the answer is about what the program reads right now.
+                // A long upload may have given the program time to change how it reads the message.
                 val hides = words.isNotBlank() && remembers && secret(hub, sessionId, pane)
-                val term = c.graph.terminal(hub, sessionId, pane)
                 val message = (if (sending.isNotEmpty() && words.isNotEmpty()) " " else "") + words
-                if ((hub.state.value.apiRevision ?: 0) >= 69 && message.isNotEmpty()) {
-                    // The server brackets the paste and submits it in a single ordered write.
-                    term.submit(message, enter)
-                } else {
-                    if (message.isNotEmpty()) term.paste(message)
-                    if (enter) {
-                        delay(if (words.length > 400 || sending.isNotEmpty()) 350 else 120)
-                        term.key(KeyInput("enter"))
-                    }
-                }
+                target.checkedLink()
+                attempted = true
+                Answers.say(target, message, enter, sending.isNotEmpty())
                 if (words.isNotBlank() && remembers && !hides) {
                     draft.sent.remove(words)
                     draft.sent.add(0, words)
@@ -226,12 +242,18 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                 if (own.isNotEmpty()) c.graph.scope.launch(Dispatchers.IO) {
                     own.forEach { runCatching { context.contentResolver.delete(it, null, null) }.getOrNull() }
                 }
-                if (draft.text == words) draft.text = ""
+                draft.finishSend(words)
                 files.removeAll(sending)
                 if (c.current == Screen.Terminal(hub.host.id, sessionId, pane) && draft.text.isEmpty() && files.isEmpty()) onSent()
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
-                draft.error = if (hub.state.value.link != LinkState.Online) "${hub.host.name} is out of reach. Your message is still here." else e.message ?: "Couldn’t send that. Try again."
+                val why = when {
+                    target.pathsMayBePresent -> "File paths may already be in the terminal. Check before retrying."
+                    attempted -> "The message may have arrived. Check the terminal before retrying."
+                    hub.state.value.link != LinkState.Online -> "${hub.host.name} is out of reach. Your message is still here."
+                    else -> e.message ?: "Couldn’t send that. Check the terminal before trying again."
+                }
+                draft.error = ComposerDraft.Failure(why, canRetry = !attempted && !target.pathsMayBePresent)
                 feel(Feel.Reject)
             } finally {
                 draft.progress = null
@@ -241,7 +263,7 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
     }
 
     // Folded and open are one layout with other margins, so that the field keeps its focus between them.
-    val open = focused || opening || files.isNotEmpty() || progress != null || error != null
+    val open = focused || editing || files.isNotEmpty() || progress != null || error != null
     val free = with(LocalDensity.current) {
         (LocalWindowInfo.current.containerSize.height - maxOf(WindowInsets.imeAnimationTarget.getBottom(this), WindowInsets.navigationBars.getBottom(this)) - WindowInsets.statusBars.getTop(this)).toDp()
     }
@@ -249,8 +271,8 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
     val short = free < 300.dp
     val spread = open && !short
     if (!spread && tall) tall = false
-    val side by animateDpAsState(if (spread) 14.dp else 46.dp, moving(Motion.size()), label = "side")
-    val under by animateDpAsState(if (spread) 46.dp else 0.dp, moving(Motion.size()), label = "under")
+    val side = if (spread) 14.dp else 52.dp
+    val under = if (spread) 52.dp else 0.dp
     val corner by animateDpAsState(if (spread) 26.dp else 24.dp, moving(Motion.size()), label = "corner")
     // The card follows the finger that closes it, or springs back.
     var sag by remember { mutableFloatStateOf(0f) }
@@ -261,6 +283,7 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
     val most = (free - 290.dp).coerceAtLeast(160.dp)
     val info by hub.watch(blockId) { it.blocks[blockId] }
     val program = Programs.find(info)
+    val privateInput = settings.incognito || info?.status?.kind == "auth"
     val os = LocalServerOs.current
     val commands = remember(program, os, settings.ownKeys, settings.shortcutGroups) { slashes(info, os, settings) }
     Floating(
@@ -303,30 +326,32 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
             if (files.isNotEmpty() && !short) LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(files.toList(), key = { it.toString() }) { f -> AttachmentTile(f, progress != null, Modifier.animateItem()) { feel(Feel.Off); files.remove(f) } }
             }
-            else if (spread && progress == null && error == null && !tall && (text.isEmpty() || text.startsWith("/") && ' ' !in text && '\n' !in text)) {
-                Again(commands.filter { it.startsWith(text) && it != text }, if (text.isEmpty()) draft.sent else emptyList()) { feel(Feel.Key); typed = TextFieldValue(it, TextRange(it.length)); draft.text = it }
+            else if (spread && progress == null && error == null && !tall && Suggestions.allowed(info?.status) && (text.isEmpty() || text.startsWith("/") && ' ' !in text && '\n' !in text)) {
+                Again(commands.filter { it.startsWith(text) && it != text }, if (text.isEmpty() && !privateInput) draft.sent else emptyList()) { feel(Feel.Key); field.setTextAndPlaceCursorAtEnd(it) }
             }
             Box(Modifier.fillMaxWidth()) {
                 BasicTextField(
-                    field, { typed = it; draft.text = it.text },
-                    Modifier.fillMaxWidth().padding(start = side, end = side, bottom = under).then(if (tall) Modifier.height(most) else Modifier.heightIn(min = 40.dp, max = if (short) 62.dp else minOf(most, 184.dp))).focusRequester(focus)
+                    field,
+                    Modifier.fillMaxWidth().padding(start = side, end = side, bottom = under).then(if (tall) Modifier.height(most) else Modifier.heightIn(min = 48.dp, max = if (short) 62.dp else minOf(most, 184.dp))).focusRequester(focus)
+                        .semantics { contentDescription = "Message draft" }
                         .onFocusChanged {
+                            if (focused != it.isFocused) onEditing(it.isFocused)
                             focused = it.isFocused
-                            if (it.isFocused) opening = false
                         }.onPreviewKeyEvent {
                             when {
                                 it.type != KeyEventType.KeyDown -> false
                                 it.key == Key.Enter && (it.isCtrlPressed || it.isMetaPressed) -> { sent++; send(true); true }
                                 it.key == Key.Escape -> { if (tall) tall = false else closing(); true }
                                 // As in a shell, the last one comes back with the arrow.
-                                it.key == Key.DirectionUp && text.isEmpty() && draft.sent.isNotEmpty() -> { draft.text = draft.sent[0]; true }
+                                it.key == Key.DirectionUp && text.isEmpty() && draft.sent.isNotEmpty() && !privateInput -> { field.setTextAndPlaceCursorAtEnd(draft.sent[0]); true }
                                 else -> false
                             }
                         },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content), cursorBrush = SolidColor(rx.accent),
-                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None),
-                    maxLines = if (open) Int.MAX_VALUE else 1, onTextLayout = { lines = it.lineCount },
-                    decorationBox = { inner ->
+                    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = settings.autocorrect && !privateInput),
+                    lineLimits = if (open) TextFieldLineLimits.MultiLine() else TextFieldLineLimits.SingleLine,
+                    onTextLayout = { result -> lines = result()?.lineCount ?: 1 },
+                    decorator = { inner ->
                         Box(Modifier.padding(vertical = 9.dp), contentAlignment = Alignment.TopStart) {
                             if (text.isEmpty()) Text(if (program.agent) "Message ${program.name}" else "Type a message", color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             inner()
@@ -336,9 +361,9 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                 val turn = animateFloatAsState(if (attaching) 45f else 0f, moving(spring(0.6f, 420f)), label = "attach")
                 val ready = progress == null && (text.isNotBlank() || files.isNotEmpty())
                 Row(Modifier.align(Alignment.BottomStart).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    RoundButton(Glyphs.Plus, "Add to message", { attaching = true }, size = 40.dp, container = rx.control, badge = short && files.isNotEmpty(), iconModifier = Modifier.graphicsLayer { rotationZ = turn.value })
+                    RoundButton(Glyphs.Plus, "Add to message", { attaching = true }, size = 48.dp, container = rx.control, badge = short && files.isNotEmpty(), iconModifier = Modifier.graphicsLayer { rotationZ = turn.value })
                     if (spread) {
-                        if (lines > 3 || tall) IconTap(if (tall) Glyphs.Unzoom else Glyphs.Zoom, if (tall) "Make the composer smaller" else "Make the composer taller", { feel(Feel.Tick); tall = !tall }, Modifier.popIn().padding(start = 2.dp), size = 17.dp, reach = 40.dp)
+                        if (lines > 3 || tall) IconTap(if (tall) Glyphs.Unzoom else Glyphs.Zoom, if (tall) "Make the composer smaller" else "Make the composer taller", { feel(Feel.Tick); tall = !tall }, Modifier.popIn().padding(start = 2.dp), size = 17.dp)
                         Said(text, lines, progress.takeIf { files.isNotEmpty() }, files.size, ready, Modifier.weight(1f).padding(horizontal = 10.dp))
                     } else Spacer(Modifier.weight(1f))
                     SendButton(ready, progress.takeIf { files.isNotEmpty() }, sent, { draft.sending?.cancel() }) { enter -> feel(if (enter) Feel.Key else Feel.Lift); sends += if (enter) 1 else 3; sent++; send(enter) }
@@ -403,7 +428,7 @@ private fun SendButton(ready: Boolean, progress: Float?, sent: Int, onStop: () -
     val far = animateFloatAsState(progress ?: 0f, if (going) moving(tween(260, easing = LinearOutSlowInEasing)) else snap(), label = "sending")
     val ring = rx.accent
     Box(
-        Modifier.springy(source, 0.88f).pop(ready, ready).size(40.dp).clip(CircleShape).background(back)
+        Modifier.springy(source, 0.88f).pop(ready, ready).size(48.dp).clip(CircleShape).background(back)
             .combinedClickable(source, LocalIndication.current, enabled = ready || going, role = Role.Button, onLongClickLabel = if (going) null else "Insert without Return", onLongClick = if (going) null else ({ onSend(false) })) { if (going) onStop() else onSend(true) }
             .semantics { contentDescription = if (going) "Stop sending" else "Send" }
             .drawWithContent {
@@ -425,12 +450,13 @@ private fun SendButton(ready: Boolean, progress: Float?, sent: Int, onStop: () -
 
 /** Why a message didn't go out. It's all still there, so trying again is one tap. */
 @Composable
-private fun Failed(why: String, onRetry: () -> Unit, onClose: () -> Unit) = Row(
+private fun Failed(why: ComposerDraft.Failure, onRetry: () -> Unit, onClose: () -> Unit) = Row(
     Modifier.play(why, tween(380, easing = LinearEasing), first = true) { k -> translationX = 7.dp.toPx() * kotlin.math.sin(k * 6 * Math.PI.toFloat()) * (1f - k) }.fillMaxWidth().padding(start = 6.dp, end = 6.dp, bottom = 6.dp).clip(RoundedCornerShape(18.dp)).background(rx.dangerSoft)
         .padding(start = 13.dp, end = 4.dp, top = 4.dp, bottom = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically,
 ) {
     Icon(Glyphs.TriangleAlert, null, Modifier.size(17.dp), tint = rx.danger)
-    Text(why, Modifier.weight(1f).padding(horizontal = 11.dp), style = MaterialTheme.typography.bodySmall, color = rx.content, maxLines = 3, overflow = TextOverflow.Ellipsis)
-    BigButton("Try again", onRetry, height = 40.dp)
-    IconTap(Glyphs.Close, "Dismiss", onClose, size = 14.dp, reach = 40.dp)
+    Text(why.message, Modifier.weight(1f).padding(horizontal = 11.dp), style = MaterialTheme.typography.bodySmall, color = rx.content, maxLines = 4, overflow = TextOverflow.Ellipsis)
+    // If the receipt was lost, a quick retry could run the same command twice.
+    if (why.canRetry) BigButton("Try again", onRetry, height = 44.dp)
+    IconTap(Glyphs.Close, "Dismiss", onClose, size = 14.dp)
 }

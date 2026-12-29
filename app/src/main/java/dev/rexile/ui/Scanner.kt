@@ -139,7 +139,26 @@ private suspend fun readPicture(context: Context, uri: Uri): String? = withConte
 }
 
 /** Any web address can be in a code. Only Rex's own links, and computers on a tailnet, connect without a second look. */
-private fun fromRex(text: String, link: RexLink) = text.trim().startsWith("rex://") || link is RexLink.Server && runCatching { Address.candidates(link.address) }.getOrDefault(emptyList()).any { it is Address.Web && Address.isTailnet(it.host) }
+internal fun fromRex(text: String, link: RexLink) = text.trim().startsWith("rex://") || link is RexLink.Server && runCatching { Address.candidates(link.address) }.getOrDefault(emptyList()).any { it is Address.Web && Address.isTailnet(it.host) }
+
+/** The same local reader from either side of the camera permission prompt. */
+@Composable
+internal fun rememberCodePicker(reading: (Boolean) -> Unit, onError: (String) -> Unit, onCode: (String) -> Boolean): () -> Unit {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val feel = LocalFeel.current
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) scope.launch {
+            reading(true)
+            val text = try { readPicture(context, uri) } finally { reading(false) }
+            when {
+                text == null -> { feel(Feel.Reject); onError("No QR code found. Choose a clear picture of the whole code.") }
+                !onCode(text) -> { feel(Feel.Reject); onError("That code isn’t from a Rex server.") }
+            }
+        }
+    }
+    return { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+}
 
 // ---- The camera ----
 
@@ -203,7 +222,7 @@ private fun Scanning(c: Controller) {
     fun allowed() = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     val any = remember { context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) }
     var granted by remember { mutableStateOf(allowed()) }
-    var refused by remember { mutableStateOf(false) }
+    var refused by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var broken by remember { mutableStateOf(false) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var lit by remember { mutableStateOf(false) }
@@ -211,28 +230,29 @@ private fun Scanning(c: Controller) {
     var seen by remember { mutableStateOf<Sighted?>(null) }
     var sightings by remember { mutableIntStateOf(0) }
     var done by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf(false) }
     var late by remember { mutableStateOf(false) }
     val eye = if (!any) Eye.Missing else if (!granted) (if (refused) Eye.Refused else Eye.Asking) else if (broken) Eye.Broken else Eye.Open
 
     fun take(text: String): Boolean {
+        if (done || c.current !is Screen.Scanner) return true
         val link = RexLink.parse(text) ?: return false
+        wrong = null
         done = true
         feel(Feel.Confirm)
         scope.launch {
             // Long enough to see that it caught the code.
             if (moving) delay(560)
-            c.handle(link, scanned = fromRex(text, link))
+            if (c.current is Screen.Scanner) {
+                if (link is RexLink.Session) c.back()
+                c.handle(link, scanned = fromRex(text, link))
+            }
         }
         return true
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted = it; refused = !it }
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch {
-            val text = readPicture(context, uri)
-            if (text == null) { feel(Feel.Reject); wrong = "There’s no code in that picture" } else if (!take(text)) { feel(Feel.Reject); wrong = "That code isn’t from a Rex server" }
-        }
-    }
-    LaunchedEffect(Unit) { if (any && !granted) ask.launch(Manifest.permission.CAMERA) }
+    val pick = rememberCodePicker({ reading = it; if (it) wrong = null }, { wrong = it }, ::take)
+    LaunchedEffect(Unit) { if (any && !granted && !refused) ask.launch(Manifest.permission.CAMERA) }
     LifecycleResumeEffect(Unit) {
         // It may have been allowed in Android's settings meanwhile. The light goes out with the camera.
         granted = allowed()
@@ -248,26 +268,35 @@ private fun Scanning(c: Controller) {
     StatusBarStyle(c, dark = true)
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-        val beside = maxWidth > maxHeight && maxHeight < 560.dp
-        if (eye == Eye.Open || eye == Eye.Broken) {
-            val lens = remember {
+        val beside = maxWidth > maxHeight && maxWidth >= 540.dp
+        val lens = if (eye == Eye.Open || eye == Eye.Broken) {
+            remember {
                 Lens(context, owner, { s ->
-                    if (done) return@Lens
+                    if (done || reading || c.current !is Screen.Scanner) return@Lens
                     seen = s
                     sightings++
                     if (!take(s.text) && wrong == null) { feel(Feel.Reject); wrong = "That code isn’t from a Rex server" }
                 }) { camera = it; broken = it == null }
             }
+        } else null
+        if (lens != null) {
             DisposableEffect(lens) { onDispose { lens.close() } }
             if (eye == Eye.Open) {
                 AndroidView({ lens.view }, Modifier.fillMaxSize())
                 Finder(seen?.corners, wrong != null, done, beside)
-            } else Blind(eye, beside, { broken = false; lens.start() }) { false }
-        } else Blind(eye, beside, {
-            // Android asks a second time, and after that only its settings can change it.
-            if ((context as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == true) ask.launch(Manifest.permission.CAMERA)
-            else context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-        }) { (context as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == true }
+            }
+        }
+
+        val canAsk = (context as? Activity)?.shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) == true
+        val blind = @Composable {
+            Blind(eye, canAsk) {
+                when {
+                    eye == Eye.Broken -> { broken = false; lens?.start() }
+                    canAsk -> ask.launch(Manifest.permission.CAMERA)
+                    else -> context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                }
+            }
+        }
 
         val glass = Color.Black.copy(alpha = 0.5f)
         Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().safeDrawingPadding().padding(12.dp), Arrangement.SpaceBetween) {
@@ -277,23 +306,36 @@ private fun Scanning(c: Controller) {
                 { lit = !lit; feel(if (lit) Feel.On else Feel.Off); camera?.cameraControl?.enableTorch(lit) }, size = 46.dp, container = if (lit) Color.White else glass, tint = if (lit) Color.Black else Color.White,
             )
         }
+        val large = LocalDensity.current.fontScale > 1.35f
+        val stack = large || beside || maxWidth < 370.dp
+        val inset = if (beside || maxWidth < 360.dp) 12.dp else 20.dp
+        if (beside && eye != Eye.Open) Box(
+            Modifier.align(Alignment.CenterStart).fillMaxWidth(0.58f).safeDrawingPadding().padding(top = 66.dp).verticalScroll(rememberScrollState()),
+            contentAlignment = Alignment.Center,
+        ) { blind() }
+        val controls = when {
+            beside -> Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.42f).safeDrawingPadding().padding(top = 66.dp)
+            eye == Eye.Open -> Modifier.align(Alignment.BottomCenter).safeDrawingPadding().heightIn(max = maxHeight * 0.45f)
+            else -> Modifier.align(Alignment.Center).safeDrawingPadding().padding(top = 66.dp)
+        }
         Column(
-            (if (beside) Modifier.align(Alignment.CenterEnd).fillMaxWidth(0.42f) else Modifier.align(Alignment.BottomCenter)).safeDrawingPadding().padding(horizontal = 20.dp).padding(bottom = 10.dp).widthIn(max = 420.dp),
+            controls.widthIn(max = 420.dp).verticalScroll(rememberScrollState()).padding(horizontal = inset).padding(bottom = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (eye == Eye.Open || wrong != null) Column(
+            if (!beside && eye != Eye.Open) blind()
+            if (eye == Eye.Open || wrong != null || reading || done) Column(
                 Modifier.shake(wrong).clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 20.dp, vertical = 14.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Swap(if (done) "Got it" else wrong ?: if (late) "Nothing yet. Fill the window with the code." else "Scan the code on your computer", from = 0.96f) { Text(it, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall) }
-                if (eye == Eye.Open) Text("rex server tailscale pair", Modifier.padding(top = 4.dp), color = Color.White.copy(alpha = 0.72f), style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMono.current))
+                Swap(if (done) "Got it" else if (reading) "Reading the picture…" else wrong ?: if (late) "Move closer and keep all four corners in view." else "Scan the code on your computer", from = 0.96f) { Text(it, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall) }
+                if (eye == Eye.Open && !done && !large && !reading) Text("rex server tailscale pair", Modifier.padding(top = 4.dp), color = Color.White.copy(alpha = 0.82f), style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMono.current))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Other(Glyphs.Image, "From a picture", Modifier.weight(1f)) { pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            FlowRow(Modifier.fillMaxWidth(), maxItemsInEachRow = if (stack) 1 else 2, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Other(Glyphs.Image, "From a picture", Modifier.weight(1f)) { if (!done && !reading) pick() }
                 Other(Glyphs.Keyboard, "Enter an address", Modifier.weight(1f)) {
                     val open = c.setup
                     c.back()
-                    if (open != null) open.way = ConnectWay.Address else c.push(Screen.HostEditor(null))
+                    if (open != null) { open.way = ConnectWay.Address; open.problem = null } else c.push(Screen.HostEditor(null))
                 }
             }
         }
@@ -316,14 +358,15 @@ private fun Other(icon: ImageVector, text: String, modifier: Modifier, onClick: 
 
 /** What there is instead of a picture, and what to do about it. */
 @Composable
-private fun BoxScope.Blind(eye: Eye, beside: Boolean, onFix: () -> Unit, asks: () -> Boolean) {
+private fun Blind(eye: Eye, canAsk: Boolean, onFix: () -> Unit) {
     Column(
-        (if (beside) Modifier.align(Alignment.CenterStart).fillMaxWidth(0.58f) else Modifier.align(Alignment.Center).padding(bottom = 90.dp)).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp).widthIn(max = 380.dp),
+        Modifier.padding(horizontal = 18.dp).padding(bottom = 14.dp).widthIn(max = 380.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
-        Mascot(120.dp, lively = true, mood = if (eye == Eye.Asking) Mood.Curious else Mood.Worried)
+        if (roomHeight() >= 480.dp) Mascot(if (roomHeight() < 720.dp) 76.dp else 104.dp, lively = true, mood = if (eye == Eye.Asking) Mood.Curious else Mood.Worried)
         Text(
-            when (eye) { Eye.Missing -> "There’s no camera here"; Eye.Broken -> "The camera isn’t available"; else -> "Point the camera at the code" },
+            when (eye) { Eye.Missing -> "There’s no camera here"; Eye.Broken -> "The camera isn’t available"; Eye.Refused -> "Camera access is off"; else -> "Point the camera at the code" },
             Modifier.padding(top = 22.dp).semantics { heading() }, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmall,
         )
         Text(
@@ -334,7 +377,7 @@ private fun BoxScope.Blind(eye: Eye, beside: Boolean, onFix: () -> Unit, asks: (
             }, Modifier.padding(top = 8.dp), color = Color.White.copy(alpha = 0.72f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
         )
         if (eye == Eye.Broken) BigButton("Try again", onFix, Modifier.padding(top = 22.dp))
-        if (eye == Eye.Refused) BigButton(if (asks()) "Allow the camera" else "Open Android’s settings", onFix, Modifier.padding(top = 22.dp))
+        if (eye == Eye.Refused) BigButton(if (canAsk) "Allow the camera" else "Open Android’s settings", onFix, Modifier.padding(top = 22.dp))
     }
 }
 

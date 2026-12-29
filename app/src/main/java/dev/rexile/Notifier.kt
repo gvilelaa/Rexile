@@ -125,8 +125,9 @@ class Notifier(private val app: Context) {
         // Agents rarely say what they finished, but their tab's title does.
         val tab = tabName(st.findBlock(s.blockId)?.second?.label)
         val told = listOfNotNull(s.status.title, s.status.message).joinToString(": ").ifEmpty { said ?: withoutIcons(tab ?: block?.title.orEmpty()) }
-        val asked = Asked(hub.host.id, s.sessionId, s.blockId, s.status.id, s.status.updatedAt, name, question, s.status.kind)
-        val ask = question?.let { AlertQuestion(it, s.status.kind, width()) }
+        val prompt = question?.takeIf { !s.status.inferred && s.status.kind != "auth" && s.status.state == ActivityState.Blocked }
+        val asked = Asked(hub.host.id, s.sessionId, s.blockId, s.status.id, s.status.updatedAt, name, prompt, s.status.kind)
+        val ask = prompt?.let { AlertQuestion(it, s.status.kind, width()) }
         val at = s.status.updatedAt.takeIf { it > 0 }?.coerceAtMost(System.currentTimeMillis()) ?: System.currentTimeMillis()
         val body = SpannableStringBuilder(ask?.let { body(it, told) } ?: told)
         val where = SpannableStringBuilder(body).apply {
@@ -141,7 +142,7 @@ class Notifier(private val app: Context) {
             when {
                 ask != null -> answers(ask, asked)
                 s.status.state == ActivityState.Blocked -> listOf(opens(asked))
-                s.status.state == ActivityState.Done && program.agent && asked.at > 0 -> listOf(reply(asked))
+                s.status.state == ActivityState.Done && program.agent && asked.at > 0 && !s.status.inferred && asked.kind != "auth" -> listOf(reply(asked))
                 else -> emptyList()
             },
             quiet,

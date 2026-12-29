@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -22,7 +23,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -44,7 +46,19 @@ import kotlinx.coroutines.launch
 
 /** What the settings remember while someone goes from page to page, since a page is made anew each time. */
 internal class SettingsDesk {
+    var showing: Screen? = null
     var query by mutableStateOf("")
+    var home = ScrollState(0)
+    var results = LazyListState()
+    var revisit by mutableIntStateOf(0)
+
+    fun resetHome() {
+        showing = null
+        query = ""
+        home = ScrollState(0)
+        results = LazyListState()
+    }
+
     private val scrolls = HashMap<String, ScrollState>()
 
     /** A page that someone goes to starts at its top. One that they come back to is where they left it. */
@@ -61,34 +75,89 @@ internal class SettingsDesk {
 
 // ---- A setting that someone looked for ----
 
-internal class Spot(val name: String)
+internal class Spot(val name: String, val entering: Boolean = false)
 
 internal val LocalSpot = compositionLocalOf<Spot?> { null }
 
 /** Scrolls to the setting called [name] if it's the one that someone looked for, and lights it up for a moment. */
 @Composable
 internal fun Modifier.spotted(name: String): Modifier {
-    if (LocalSpot.current?.name != name) return this
+    val spot = LocalSpot.current?.takeIf { it.name == name } ?: return this
     val bring = remember { BringIntoViewRequester() }
     val light = remember { Animatable(0f) }
     val still = !animated()
     val color = rx.accent
-    val room = with(LocalDensity.current) { 150.dp.toPx() }
+    val room = with(LocalDensity.current) { 32.dp.toPx() }
+    val below = with(LocalDensity.current) { 124.dp.toPx() }
     var tall by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    LaunchedEffect(spot) {
         // The page comes in first.
-        delay(if (still) 60 else 260)
-        bring.bringIntoView(Rect(0f, -room, 1f, tall + room))
+        if (spot.entering) delay(if (still) 60 else 260) else withFrameNanos { }
+        // A heading should bring its first control along with it.
+        bring.bringIntoView(Rect(0f, -room, 1f, maxOf(tall + room, below)))
         if (still) light.snapTo(1f) else light.animateTo(1f, tween(220))
         delay(if (still) 2_200 else 900)
         if (still) light.snapTo(0f) else light.animateTo(0f, tween(900))
     }
-    return onSizeChanged { tall = it.height.toFloat() }.bringIntoViewRequester(bring).drawBehind {
+    return onSizeChanged { tall = it.height.toFloat() }.bringIntoViewRequester(bring).drawWithContent {
+        drawContent()
         val k = light.value
-        if (k <= 0f) return@drawBehind
-        drawRect(color, alpha = 0.16f * k)
+        if (k <= 0f) return@drawWithContent
+        drawRect(color, alpha = 0.12f * k)
         drawRect(color, size = size.copy(width = 3.dp.toPx()), alpha = k)
     }
+}
+
+/** Long pages keep a contents menu within reach, even when the heading has scrolled away. */
+@Composable
+internal fun SectionMenu(page: String, jump: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    Box {
+        RoundButton(Glyphs.ListTree, "Jump to section", { open = true }, size = 44.dp)
+        Menu(open, { open = false }) {
+            label("Jump to section")
+            fun choose(name: String) { focus.clearFocus(); jump(name) }
+            @Composable fun link(name: String, icon: ImageVector, target: String = name) =
+                item(name, icon) { choose(target) }
+            when (page) {
+                "terminal" -> {
+                    link("Text size and spacing", Glyphs.Type)
+                    link("Font", Glyphs.SlidersHorizontal)
+                    link("Cursor", Glyphs.TextCursor)
+                    link("Colors", Glyphs.Palette)
+                    link("Scrolling and size", Glyphs.Zoom)
+                    link("Titles", Glyphs.Terminal)
+                }
+                "keyboard" -> {
+                    link("Key bar", Glyphs.Grid)
+                    link("Characters", Glyphs.Type)
+                    link("Joystick", Glyphs.Pad)
+                    link("On-screen keyboard", Glyphs.Smartphone)
+                    link("Hardware keyboard", Glyphs.Keyboard)
+                }
+                "notifications" -> {
+                    link("Test alert", Glyphs.Bell, "Alerts on this device")
+                    link("Agents and programs", Glyphs.Code)
+                    link("Terminals", Glyphs.Terminal)
+                    link("While you’re away", Glyphs.BatteryLow)
+                    link("Sounds and pop-ups", Glyphs.BellRing)
+                }
+                "interface" -> {
+                    link("Color Scheme", Glyphs.Contrast)
+                    link("Panes on wide screens", Glyphs.Panels)
+                    link("Closing Last Tab", Glyphs.Close)
+                }
+            }
+        }
+    }
+}
+
+/** A search must never silently enable a prerequisite or leave the user looking at an unrelated row. */
+@Composable
+internal fun SearchHint(enabled: Boolean, prerequisite: String, vararg rows: String) {
+    val name = LocalSpot.current?.name ?: return
+    if (!enabled && name in rows) Note(Glyphs.Info, "Turn on $prerequisite to change “$name”.", Modifier.spotted(name).padding(vertical = 6.dp))
 }
 
 // ---- Pictures to choose from ----
@@ -100,13 +169,24 @@ internal fun <T> PictureRow(title: String?, options: List<Pair<T, String>>, sele
         if (title != null) Text(title, Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodyLarge)
         if (subtitle != null) Text(subtitle, Modifier.padding(horizontal = 16.dp).padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
         if (title != null) Spacer(Modifier.height(11.dp))
-        val scroll = rememberScrollState()
-        if (wide != null) {
-            val step = with(LocalDensity.current) { (wide + 10.dp).roundToPx() }
-            LaunchedEffect(Unit) { scroll.scrollTo((options.indexOfFirst { it.first == selected } - 1).coerceAtLeast(0) * step) }
-        }
-        Row(Modifier.fillMaxWidth().then(if (wide != null) Modifier.horizontalScroll(scroll) else Modifier).padding(horizontal = 16.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            options.forEach { (v, label) -> Picture(label, v == selected, if (wide != null) Modifier.width(wide) else Modifier.weight(1f), height, { onSelect(v) }) { picture(v, v == selected) } }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val density = LocalDensity.current
+            val preferred = (wide ?: 72.dp) * density.fontScale.coerceAtLeast(1f)
+            val fixed = wide != null || maxWidth < 22.dp + (preferred + 10.dp) * options.size
+            val scroll = rememberScrollState()
+            if (fixed) {
+                val step = with(density) { (preferred + 10.dp).roundToPx() }
+                val space = with(density) { maxWidth.roundToPx() }
+                LaunchedEffect(step, space) {
+                    val center = options.indexOfFirst { it.first == selected } * step + step / 2
+                    scroll.scrollTo((center - space / 2).coerceAtLeast(0))
+                }
+            }
+            Row(Modifier.fillMaxWidth().then(if (fixed) Modifier.horizontalScroll(scroll) else Modifier).padding(horizontal = 16.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                options.forEach { (v, label) ->
+                    Picture(label, v == selected, if (fixed) Modifier.width(preferred) else Modifier.weight(1f), height, { onSelect(v) }) { picture(v, v == selected) }
+                }
+            }
         }
     }
 

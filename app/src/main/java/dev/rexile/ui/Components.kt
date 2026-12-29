@@ -4,8 +4,12 @@ import android.os.PowerManager
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.drawBehind
@@ -50,6 +54,13 @@ import androidx.compose.ui.unit.sp
 import dev.rexile.core.KeySpec
 import dev.rexile.core.Program
 
+/** The window follows split-screen and freeform resizing even when the device configuration is unchanged. */
+@Composable
+internal fun roomHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+
+@Composable
+internal fun roomWidth(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+
 internal val LocalMotion = compositionLocalOf { true }
 internal val LocalConstrained = compositionLocalOf { false }
 
@@ -77,9 +88,16 @@ internal fun displayPolicy(): DisplayPolicy {
         }
         val listener = PowerManager.OnThermalStatusChangedListener { display = policy(it) }
         context.registerReceiver(receiver, android.content.IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        val animations = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) { display = policy(power.currentThermalStatus) }
+        }
+        context.contentResolver.registerContentObserver(
+            android.provider.Settings.Global.getUriFor(android.provider.Settings.Global.ANIMATOR_DURATION_SCALE), false, animations,
+        )
         power.addThermalStatusListener(listener)
         display = policy(power.currentThermalStatus)
         onStopOrDispose {
+            context.contentResolver.unregisterContentObserver(animations)
             power.removeThermalStatusListener(listener)
             context.unregisterReceiver(receiver)
         }
@@ -244,13 +262,17 @@ fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
     val fill by animateColorAsState(back.copy(alpha = if (enabled) back.alpha else 0.4f), moving(Motion.tint()), label = "button")
     val words by animateColorAsState(ink, moving(Motion.tint()), label = "button ink")
     Row(
-        modifier.springy(source, 0.96f).heightIn(min = height).clip(CircleShape).background(fill)
-            .clickable(source, null, enabled && !busy, role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
+        modifier.springy(source, 0.965f).heightIn(min = height.coerceAtLeast(44.dp)).clip(RoundedCornerShape(height / 2)).background(fill)
+            .clickable(source, LocalIndication.current, enabled && !busy, role = Role.Button, onClick = onClick)
+            .semantics { if (busy) stateDescription = "In progress" }
+            .padding(horizontal = if (height < 48.dp) 15.dp else 19.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
         if (busy) Spinner(Modifier.padding(end = 10.dp).size(17.dp), words, 2.dp)
         else if (icon != null) Icon(icon, null, Modifier.padding(end = 9.dp).size(19.dp), tint = words)
-        Swap(text, from = 0.96f) { Text(it, color = words, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
+        Swap(text, from = 0.97f) {
+            Text(it, color = words, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -262,7 +284,7 @@ fun Chip(text: String, on: Boolean, onClick: () -> Unit, icon: ImageVector? = nu
     val back by animateColorAsState(if (on) rx.content else rx.control, moving(Motion.tint()), label = "chip")
     val ink by animateColorAsState(if (on) rx.page else rx.content, moving(Motion.tint()), label = "chip ink")
     Row(
-        Modifier.springy(source, 0.94f).clip(CircleShape).background(back).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(false); onClick() }.padding(horizontal = 13.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.springy(source, 0.94f).heightIn(min = 40.dp).clip(CircleShape).background(back).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(false); onClick() }.padding(horizontal = 13.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, Modifier.padding(end = 6.dp).size(15.dp), tint = ink)
         Text(text, color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1)
@@ -277,7 +299,7 @@ fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> U
     val thumb = if (rx.isDark) rx.pressed else Color.White
     val tap = LocalTap.current
     Row(
-        modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(rx.strokeSubtle).padding(3.dp).drawBehind {
+        modifier.fillMaxWidth().height(IntrinsicSize.Min).selectableGroup().clip(RoundedCornerShape(13.dp)).background(rx.strokeSubtle).padding(3.dp).drawBehind {
             if (i < 0) return@drawBehind
             val w = size.width / options.size
             val left = if (layoutDirection == LayoutDirection.Rtl) options.size - 1 - slide.end else slide.start
@@ -292,8 +314,8 @@ fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> U
 private fun Segment(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val ink by animateColorAsState(if (on) rx.content else rx.secondary, moving(Motion.tint()), label = "segment")
-    Box(modifier.clip(RoundedCornerShape(10.dp)).selectable(on, source, null, role = Role.RadioButton, onClick = onClick).padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Text(label, Modifier.springy(source, 0.92f), color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1, softWrap = false, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(9.sp, 14.sp, 0.5.sp))
+    Box(modifier.fillMaxHeight().heightIn(min = 38.dp).clip(RoundedCornerShape(10.dp)).selectable(on, source, null, role = Role.RadioButton, onClick = onClick).padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Text(label, Modifier.springy(source, 0.92f), color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(11.sp, 14.sp, 0.5.sp))
     }
 }
 
@@ -316,11 +338,11 @@ class MenuScope(private val close: () -> Unit) {
             if (leading != null || icon != null) Box(Modifier.springy(source, 0.82f).padding(end = 13.dp).size(20.dp), contentAlignment = Alignment.Center) {
                 if (leading != null) leading() else icon?.let { Icon(it, null, Modifier.size(18.dp), tint = if (danger) rx.danger else rx.secondary) }
             }
-            Column(Modifier.weight(1f, fill = more)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (!more && keys != null && hasKeyboard()) Spacer(Modifier.weight(1f).widthIn(min = 14.dp))
+            if (!more && keys != null && hasKeyboard()) Spacer(Modifier.width(10.dp))
             if (more) Icon(Glyphs.ChevronRight, null, Modifier.size(16.dp), tint = rx.tertiary) else if (keys != null && hasKeyboard()) Keycaps(keys)
         }
     }
@@ -356,7 +378,7 @@ fun ActionTile(title: String, icon: ImageVector, modifier: Modifier = Modifier, 
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         SwapIcon(icon, ink, Modifier.size(20.dp))
-        Swap(title, Modifier.padding(top = 6.dp), 0.96f) { Text(it, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(9.sp, 12.sp, 0.5.sp)) }
+        Swap(title, Modifier.padding(top = 6.dp), 0.96f) { Text(it, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(11.sp, 12.sp, 0.5.sp)) }
     }
 }
 
@@ -374,7 +396,7 @@ fun Group(title: String? = null, footer: String? = null, modifier: Modifier = Mo
     Column(modifier.cascade().fillMaxWidth().padding(bottom = 24.dp)) {
         if (title != null) Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp), color = rx.secondary, modifier = Modifier.fillMaxWidth().spotted(title).padding(start = 16.dp, bottom = 8.dp).semantics { heading() })
         Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(rx.card).then(if (fluid && animated()) Modifier.animateContentSize(Motion.size()) else Modifier), content = content)
-        if (footer != null) Text(footer, style = MaterialTheme.typography.bodySmall, color = rx.tertiary, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 9.dp))
+        if (footer != null) Text(footer, style = MaterialTheme.typography.bodySmall, color = rx.secondary, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 9.dp))
     }
 }
 
@@ -395,11 +417,14 @@ private fun RowBody(title: String, subtitle: String?, icon: @Composable (() -> U
         Box(Modifier.springy(source, 0.9f)) { icon() }
         Spacer(Modifier.width(14.dp))
     }
+    val stacked = value != null && (LocalDensity.current.fontScale > 1.2f || value.length > 18 ||
+        roomWidth() < 360.dp)
     Column(Modifier.weight(1f)) {
         Text(title, style = MaterialTheme.typography.bodyLarge, color = if (danger) rx.danger else rx.content)
         if (subtitle != null) Text(subtitle, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
+        if (stacked && value != null) Text(value, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
     }
-    if (value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 170.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (!stacked && value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 150.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
     if (trailing != null) trailing()
     if (chevron) Icon(Glyphs.ChevronRight, null, Modifier.leaning(source).padding(start = 6.dp).size(17.dp), tint = rx.tertiary)
 }
@@ -563,7 +588,7 @@ fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> 
 
 /** A phone on its side has no height to spare for large titles, so the bar has them from the start. */
 @Composable
-private fun lowWindow() = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+private fun lowWindow() = roomHeight() < 480.dp
 
 /** The large title of a page, for pages that scroll by themselves and put it first in their list. */
 @Composable

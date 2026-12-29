@@ -1,5 +1,7 @@
 package dev.rexile.ui
 
+import dev.rexile.core.ActivityState
+import dev.rexile.core.BlockInfo
 import dev.rexile.core.KeyInput
 import dev.rexile.data.ShortcutItem
 import dev.rexile.term.TerminalView
@@ -17,10 +19,30 @@ data class Suggestion(val label: String, val steps: List<Step>, val note: String
         )
     }
 
-    fun send(v: TerminalView) = steps.forEach { s ->
-        when (s) {
-            is Press -> KeyInput.parse(s.key)?.let(v::send)
-            is Type -> { v.commitTyping(); v.session()?.type(s.text) }
+    internal fun send(c: Controller, v: TerminalView, expected: BlockInfo?, connectedAt: Long) {
+        val session = v.session() ?: return
+        val hub = session.hub
+        val current = hub.state.value
+        if (!Suggestions.current(expected, current.blocks[session.blockId])) return
+        if (expected?.status?.state == ActivityState.Blocked) {
+            // Never queue an answer alongside typing. It belongs to this prompt and this connection only.
+            val link = hub.currentLink()
+            c.attempt {
+                val now = hub.state.value
+                if (v.session() !== session || !Suggestions.canAnswer(expected, session.blockId, connectedAt, now, session.state.value)) {
+                    c.toast("The terminal changed. Nothing was sent.")
+                    return@attempt
+                }
+                val keys = Answers.keys(session.sessionId, session.blockId, steps)
+                if (!hub.callNow(keys.map { "client.key" to it }, link = link)) c.toast("Connection lost. Nothing was sent.")
+            }
+            return
+        }
+        steps.forEach { s ->
+            when (s) {
+                is Press -> KeyInput.parse(s.key)?.let(v::send)
+                is Type -> { v.commitTyping(); session.type(s.text) }
+            }
         }
     }
 }

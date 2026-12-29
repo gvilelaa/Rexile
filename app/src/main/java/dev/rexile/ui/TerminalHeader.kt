@@ -71,15 +71,19 @@ private fun rememberLinkNews(c: Controller, hub: HostHub, link: LinkState): Link
 @Composable
 internal fun TerminalHeader(c: Controller, hub: HostHub, st: HostState, at: Screen.Terminal, s: SessionView?, tab: Tab?, pane: Pane?, ink: Ink, embedded: Boolean, dock: (@Composable () -> Unit)? = null) {
     var tabMenu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (!embedded) RoundButton(Glyphs.ChevronLeft, "Back to sessions", { c.back() }, size = 44.dp, container = ink.chip, tint = ink.text)
-        else IconTap(Glyphs.PanelLeft, "Toggle sidebar", { c.run("client.sidebar.toggle") }, tint = ink.soft)
-        Box(Modifier.weight(1f)) {
-            Heading(c, hub, st, at, s, ink) { tabMenu = true }
-            if (s != null && tab != null) TabMenu(c, hub, s, tab, pane, tabMenu) { tabMenu = false }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 5.dp)) {
+        // Leave the title and overflow button usable in narrow split-screen windows.
+        val dockSpace = (maxWidth - 250.dp).coerceIn(0.dp, 320.dp)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (!embedded) RoundButton(Glyphs.ChevronLeft, "Back to sessions", { c.back() }, size = 44.dp, container = ink.chip, tint = ink.text)
+            else IconTap(Glyphs.PanelLeft, "Toggle sidebar", { c.run("client.sidebar.toggle") }, tint = ink.soft)
+            Box(Modifier.weight(1f)) {
+                Heading(c, hub, st, at, s, ink) { tabMenu = true }
+                if (s != null && tab != null) TabMenu(c, hub, s, tab, pane, tabMenu) { tabMenu = false }
+            }
+            if (dock != null && dockSpace >= 160.dp) Box(Modifier.widthIn(max = dockSpace)) { dock() }
+            MoreActions(c, hub, st, at, s, pane, ink)
         }
-        dock?.invoke()
-        MoreActions(c, hub, st, at, s, pane, ink)
     }
 }
 
@@ -198,7 +202,10 @@ private fun Title(c: Controller, hub: HostHub, st: HostState, blockId: String, s
         modifier = Modifier.springy(source, 0.88f).landing(Flight.HEADER.takeIf { current }).pop(program.name), behind = ink.back,
     )
     Column(Modifier.padding(start = 12.dp)) {
-        Text(heading ?: program.name.ifEmpty { pane?.label ?: "Terminal" }, color = ink.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(heading ?: program.name.ifEmpty { pane?.label ?: "Terminal" }, Modifier.weight(1f, fill = false), color = ink.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (tab != null && settings.isPinned(hub.host.id, tab.id)) Icon(Glyphs.Pin, "Pinned tab", Modifier.padding(start = 6.dp).popIn().size(13.dp), tint = ink.soft)
+        }
         val under = when {
             news is LinkNews.Away -> Under(news.text, news, false)
             news is LinkNews.Back -> Under("Back online", news, false)

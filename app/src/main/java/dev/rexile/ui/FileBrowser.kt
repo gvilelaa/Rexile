@@ -6,10 +6,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -17,45 +18,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.rexile.core.*
-import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
-
-internal fun quote(path: String) = if (path.all { it.isLetterOrDigit() || it in "/._-~+@%:=," }) path else "'" + path.replace("'", "'\\''") + "'"
-
-/** A Windows server also accepts forward slashes, but a backslash on Unix is a legal filename. */
-internal fun browserPath(path: String): String =
-    if (path.getOrNull(1) == ':' || path.startsWith("\\\\")) path.replace('\\', '/') else path
-
-internal fun parentPath(path: String): String? {
-    val clean = path.trimEnd('/')
-    if (clean.isEmpty() || clean.endsWith(':') && clean.length == 2) return null
-    if (clean.startsWith("//") && clean.count { it == '/' } <= 3) return null
-    return clean.substringBeforeLast('/', "") + "/"
-}
-
-// Never type a filename containing a terminal command separator, escape or invisible override.
-internal fun insertable(path: String) = path.isNotEmpty() && plainText(path) == path && path.none { it.isISOControl() }
-
-/** The folders that lead to [path], each with its name and where it is. What's above the home folder is left to "~". */
-internal fun crumbs(path: String, home: String): List<Pair<String, String>> {
-    val out = ArrayDeque<Pair<String, String>>()
-    val base = home.trimEnd('/')
-    var at: String? = path.trimEnd('/') + "/"
-    while (at != null) {
-        val clean = at.trimEnd('/')
-        if (base.isNotEmpty() && clean == base) { out.addFirst("~" to "$clean/"); break }
-        val up = parentPath(at)
-        out.addFirst((if (up == null) clean.ifEmpty { "/" } else clean.substringAfterLast('/')) to at)
-        at = up
-    }
-    return out
-}
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private val kinds: Map<String, ImageVector> by lazy {
     buildMap {
@@ -92,159 +67,300 @@ internal fun fileIcon(name: String): ImageVector {
     }
 }
 
-/**
- * The folder that [query] leads to, with what's in it. The search is a path whose last part is still being typed, so
- * [onEnter] goes to another folder by writing it there.
- */
+/** Keep results scoped to the request. Old rows must never respond to Enter while the next folder loads. */
 @Composable
-internal fun folderShown(c: Controller, p: Controller.Place, page: PalettePage.Folder, query: String, onEnter: (String) -> Unit): PaletteShown {
-    val input = browserPath(query)
-    val folder = if (input == "~") "~/" else input.substringBeforeLast('/', "").let { if ('/' in input) "$it/" else "" }
-    val filter = if (input == "~") "" else input.substringAfterLast('/')
-    var refresh by remember { mutableIntStateOf(0) }
-    var hidden by remember { mutableStateOf(false) }
-    var base by remember(p, page, folder, refresh) { mutableStateOf<HostHub.Listing?>(null) }
-    var failed by remember(p, page, folder, refresh) { mutableStateOf(false) }
-    // The folder before this one stays in view for a moment, because the next is usually there right away.
-    var last by remember(p, page) { mutableStateOf<HostHub.Listing?>(null) }
-    var slow by remember(p, page, folder, refresh) { mutableStateOf(false) }
-    LaunchedEffect(p, page, folder, refresh) { delay(220); slow = true }
-    LaunchedEffect(p, page, folder, refresh) {
-        try {
-            base = p.hub.listDir(p.session.id, p.pane.blockId, folder, page.insert)
-            if (base?.status == "ok") last = base
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
-            failed = true
-        }
-    }
-    val dir = base
-    val prefix = if (dir?.truncated == true) filter else ""
-    var narrower by remember(dir, prefix) { mutableStateOf<HostHub.Listing?>(null) }
-    var prefixFailed by remember(dir, prefix) { mutableStateOf(false) }
-    LaunchedEffect(dir, prefix) {
-        if (dir != null && prefix.isNotEmpty()) {
-            delay(140)
-            try {
-                narrower = p.hub.listDir(p.session.id, p.pane.blockId, dir.path, page.insert, prefix)
+private fun listing(p: Controller.Place, files: Boolean, folder: String, refresh: Int, prefix: String = ""): Result<HostHub.Listing>? =
+    key(folder, refresh, prefix) {
+        var result by remember { mutableStateOf<Result<HostHub.Listing>?>(null) }
+        LaunchedEffect(Unit) {
+            if (prefix.isNotEmpty()) delay(140)
+            result = try {
+                Result.success(p.hub.listDir(p.session.id, p.pane.blockId, folder, files, prefix))
             } catch (e: Exception) {
-                if (e is CancellationException) throw e
-                prefixFailed = true
+                // A timeout inside listDir is a retryable error. Leaving this folder cancels the effect itself.
+                currentCoroutineContext().ensureActive()
+                Result.failure(e)
             }
         }
+        result
     }
-    val ready = if (prefix.isEmpty()) dir else narrower
+
+@Composable
+internal fun folderShown(c: Controller, p: Controller.Place, page: PalettePage.Folder, query: String, onEnter: (String) -> Unit): PaletteShown =
+    key(p.hub, p.session.id, p.pane.blockId, page) {
+        folderContents(c, p, page, query, onEnter)
+    }
+
+@Composable
+private fun folderContents(c: Controller, p: Controller.Place, page: PalettePage.Folder, query: String, onEnter: (String) -> Unit): PaletteShown {
+    val (folder, filter) = browserQuery(query)
+    var refresh by remember { mutableIntStateOf(0) }
+    var hidden by remember { mutableStateOf(false) }
+    val history = remember { mutableStateListOf<String>() }
+    val feel = LocalFeel.current
+    val enter by rememberUpdatedState(onEnter)
+    fun go(path: String) {
+        if (path == query) return
+        if (history.lastOrNull() == query) history.removeAt(history.lastIndex)
+        if (history.lastOrNull() == path) history.removeAt(history.lastIndex) else history.add(query)
+        feel(Feel.Tick)
+        enter(path)
+    }
+    val host = p.hub.state.collectAsStateWithLifecycle()
+    // Output from an unrelated terminal need not rebuild a large directory.
+    val access by remember(host, p.pane) {
+        derivedStateOf(structuralEqualityPolicy()) {
+            val st = host.value
+            Triple(st.link == LinkState.Online, st.canOpenItems(p.pane), p.pane.hostId == st.serverHostId)
+        }
+    }
+    val (online, split, local) = access
+    val base = if (online) listing(p, page.insert, folder, refresh) else null
+    val dir = base?.getOrNull()
     val problem = when {
-        failed || prefixFailed -> "Couldn’t read this folder" to "${p.hub.host.name} didn’t answer. Check the connection and try again."
-        ready == null -> null
-        ready.status == "missing" -> "This folder no longer exists" to "It may have been moved or renamed."
-        ready.status == "denied" -> "You can’t open this folder" to "The user that Rex runs as has no access to it."
-        ready.status == "not_dir" -> "This isn’t a folder" to "Go up one, and you’ll find it as a file."
-        ready.status != "ok" || ready.path.isEmpty() -> "This folder isn’t available" to "Try again, or start from another one."
+        !online -> "Waiting for ${p.hub.host.name}" to "This folder will reload when the host reconnects."
+        base?.isFailure == true -> "Couldn’t read this folder" to "Check the connection and try again."
+        dir == null -> null
+        dir.status == "missing" -> "Folder not found" to "Check the path. The folder may have moved."
+        dir.status == "denied" -> "You can’t open this folder" to "The user that Rex runs as has no access to it."
+        dir.status == "not_dir" -> "This isn’t a folder" to "Go up one level to see it as a file."
+        dir.status != "ok" || dir.path.isEmpty() -> "This folder isn’t available" to "Try again, or start from another folder."
         else -> null
     }
-    val waiting = ready == null && problem == null
-    val l = ready?.takeIf { problem == null } ?: last.takeIf { waiting && !slow }
-    val spot = l ?: last
-    val here = spot?.let { browserPath(it.path) }.orEmpty()
-    val home = spot?.let { browserPath(it.home) }.orEmpty()
-    fun insert(path: String) {
-        if (c.terminal?.target?.blockId != p.pane.blockId || c.place()?.hub !== p.hub) return c.toast("The active pane changed. Try again.")
+    val here = if (problem == null && dir != null) browserFolder(dir.path) else folder
+    val home = dir?.home?.takeIf { it.isNotEmpty() }?.let(::browserFolder).orEmpty()
+    val up = parentPath(here)
+    val narrow = problem == null && dir?.truncated == true && filter.isNotEmpty()
+    val extra = if (narrow) listing(p, page.insert, here, refresh, filter) else null
+    val more = extra?.getOrNull()?.takeIf { it.status == "ok" && it.path.isNotEmpty() && browserFolder(it.path) == here }
+    val searching = narrow && extra == null
+    val partial = narrow && !searching && more == null
+    val hits = remember(dir, more, filter, hidden) {
+        browserHits(dir?.entries.orEmpty(), more?.entries.orEmpty(), filter, hidden)
+    }
+    val hasHidden = !hidden && !filter.startsWith('.') && hits.isEmpty() &&
+        (dir?.entries?.any { it.name.startsWith('.') } == true || more?.entries?.any { it.name.startsWith('.') } == true)
+    val inserts = page.insert && !page.browse
+    var selection by remember { mutableStateOf<Set<String>?>(null) }
+    var reviewing by remember { mutableStateOf(false) }
+    val selected = selection.orEmpty()
+    val selecting = selection != null
+    fun cancelSelection() {
+        feel(Feel.Off)
+        reviewing = false
+        selection = null
+    }
+    fun toggle(path: String) {
         if (!insertable(path)) return c.toast("This name contains characters that can’t be typed safely.")
-        c.terminal?.send(quote(path))
+        val current = selection.orEmpty()
+        feel(if (path in current) Feel.Off else Feel.On)
+        selection = if (path in current) (current - path).ifEmpty { null } else current + path
+    }
+    fun insert(paths: Collection<String>) {
+        val terminal = c.terminal
+        val target = Screen.Terminal(p.hub.host.id, p.session.id, p.pane.blockId)
+        if (terminal?.target != target || c.current != target || c.place()?.hub !== p.hub) return c.toast("The active pane changed. Try again.")
+        if (p.hub.state.value.link != LinkState.Online) return c.toast("Wait for the host to reconnect.")
+        val text = shellPaths(paths) ?: return c.toast("This name contains characters that can’t be typed safely.")
+        terminal.send(text)
+        c.palette = null
     }
     fun leaving(f: () -> Unit): () -> Unit = { c.palette = null; f() }
     fun extras(path: String, file: Boolean): List<PaletteExtra> = buildList {
-        if (p.hub.state.value.canOpenItems(p.pane)) add(PaletteExtra(if (file) "View in split" else "Browse in split", Glyphs.SplitRight, run = leaving { c.openItem(p, path, file) }))
+        val safe = insertable(path)
+        if (page.insert) {
+            val action = if (path in selected) "Deselect" else if (file) "Select file" else "Select folder"
+            add(PaletteExtra(action, Glyphs.CircleCheck, enabled = safe) { toggle(path) })
+        }
+        // The keyboard can leave too little room for the strip. Keep the batch actions within reach.
+        if (selecting) {
+            if (selected.isNotEmpty()) add(PaletteExtra("Review (${selected.size})", Glyphs.ListTree) { reviewing = true })
+            add(PaletteExtra("Copy path", Glyphs.Copy) { c.copy(path) })
+            add(PaletteExtra("Cancel selection", Glyphs.Close, run = ::cancelSelection))
+            return@buildList
+        }
+        if (split) add(PaletteExtra(if (file) "View in split" else "Browse in split", Glyphs.SplitRight, run = leaving { c.openItem(p, path, file) }))
         if (file) {
             add(PaletteExtra("Download and open…", Glyphs.External, run = leaving { c.downloadFile(p.hub, p.session.id, p.pane.blockId, path) }))
             add(PaletteExtra("Save to Downloads", Glyphs.ArrowDown, run = leaving { c.downloadFile(p.hub, p.session.id, p.pane.blockId, path, save = true) }))
         } else add(PaletteExtra("Open in new tab", Glyphs.NewTab, run = leaving { c.newTab(p.hub, p.session.id, path) }))
-        add(PaletteExtra("Insert path", Glyphs.TextCursor, enabled = insertable(path), run = leaving { insert(path) }))
+        add(PaletteExtra("Insert path", Glyphs.TextCursor, enabled = safe) { insert(listOf(path)) })
         add(PaletteExtra("Copy path", Glyphs.Copy) { c.copy(path) })
-        if (!file && p.pane.hostId == p.hub.state.value.serverHostId && canArchive(path)) add(PaletteExtra("Download as .tar…", Glyphs.Archive, run = leaving {
+        if (!file && local && parentPath(path) != null && canArchive(path)) add(PaletteExtra("Download as .tar…", Glyphs.Archive, run = leaving {
             c.confirm = Confirm("Download this folder?", "${plainText(path)} and all its contents, including hidden files, will be saved in one archive in Downloads.", "Download", danger = false) {
                 c.downloadFile(p.hub, p.session.id, p.pane.blockId, path, archive = true)
             }
         }))
     }
-    val hits = remember(l, filter, hidden) {
-        l?.entries.orEmpty().filter { hidden || filter.startsWith('.') || !it.name.startsWith('.') }
-            .mapNotNull { e -> match(filter, e.name)?.let { e to it } }
-            .sortedWith(compareByDescending<Pair<HostHub.DirEntry, Match>> { if (filter.isEmpty()) 0 else it.second.score }.thenBy { it.first.file }.thenBy { it.first.name.lowercase() })
-    }
-    val dotted = l?.entries.orEmpty().count { it.name.startsWith('.') }
-    val inserts = page.insert && !page.browse
-    val lines = buildList<PaletteLine> {
-        if (l == null) return@buildList
-        if (filter.isEmpty()) {
-            val name = plainText(here.trimEnd('/').substringAfterLast('/')).ifEmpty { "/" }
-            add(PaletteLine.One(PaletteEntry("here", if (inserts) "Insert this folder" else "Open this folder in a new tab", note = plainText(shortenHome(here, home)), icon = PaletteSign(if (inserts) Glyphs.TextCursor else Glyphs.NewTab), extras = extras(here, false), section = name) {
-                if (inserts) insert(here) else c.newTab(p.hub, p.session.id, here)
-            }))
-        }
-        for ((e, m) in hits) {
+    fun retry() { if (online) refresh++ else p.hub.nudge() }
+    // Opening a sheet or moving the keyboard should not rebuild every row and its action menu.
+    val accent = rx.accent
+    val rows = remember(hits, query, here, selection, split, local, accent, feel, c) {
+        val noMatch = IntArray(0)
+        hits.map { (e, m) ->
             val path = here.trimEnd('/') + "/" + e.name
             val name = plainText(e.name).ifEmpty { "Unnamed" }
-            // The letters that were found are only where the search says if nothing had to be left out of the name.
-            val entry = PaletteEntry("file:${e.name}", name, detail = if (e.symlink) "link" else "", icon = PaletteSign(if (e.file) fileIcon(e.name) else Glyphs.Folder), tint = if (e.file) null else rx.accent, leads = false, stay = !e.file, extras = extras(path, e.file)) {
-                if (!e.file) onEnter("$path/") else if (page.browse) c.downloadFile(p.hub, p.session.id, p.pane.blockId, path) else insert(path)
+            val entry = PaletteEntry(
+                "file:$path", name, detail = if (e.symlink) "link" else "", icon = PaletteSign(if (e.file) fileIcon(e.name) else Glyphs.Folder),
+                tint = if (e.file) null else accent, leads = !e.file, chosen = path in selected,
+                stay = !e.file || selecting || inserts, extras = extras(path, e.file),
+            ) {
+                when {
+                    !e.file -> go("$path/")
+                    selecting -> toggle(path)
+                    page.browse -> c.downloadFile(p.hub, p.session.id, p.pane.blockId, path)
+                    else -> insert(listOf(path))
+                }
             }
-            add(PaletteLine.One(entry, PaletteHit(entry, m.score, if (name == e.name) m.at else IntArray(0), IntArray(0))))
+            // Highlight only when sanitizing the display name hasn't moved the letters.
+            PaletteLine.One(entry, PaletteHit(entry, m.score, if (name == e.name) m.at else noMatch, noMatch))
         }
-        if (l.truncated) add(PaletteLine.Free("more") { PaletteNote("There’s more in this folder. Type the start of a name to find it.") })
     }
-    val empty: (@Composable () -> Unit)? = when {
-        problem != null -> ({
-            EmptyState(problem.first, problem.second, mood = Mood.Asleep, size = 72.dp) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BigButton("Try again", { refresh++ }, height = 44.dp, icon = Glyphs.Refresh)
-                    parentPath(folder)?.let { up -> BigButton("Go up", { onEnter(up) }, height = 44.dp, main = false) } ?: BigButton("Home folder", { onEnter("~/") }, height = 44.dp, main = false)
+    val lines = buildList<PaletteLine> {
+        if (problem != null) {
+            add(PaletteLine.Free("problem") {
+                EmptyState(problem.first, problem.second, mood = Mood.Asleep, size = 60.dp) {
+                    BigButton("Try again", ::retry, height = 44.dp, icon = Glyphs.Refresh)
+                    if (online) BigButton(if (up == null) "Home folder" else "Go up", { go(up ?: "~/") }, Modifier.padding(top = 8.dp), height = 44.dp, main = false)
                 }
+            })
+            return@buildList
+        }
+        if (dir == null) return@buildList
+        if (filter.isEmpty()) {
+            val title = when {
+                selecting -> if (here in selected) "Deselect this folder" else "Select this folder"
+                inserts -> "Insert this folder"
+                else -> "Open this folder in a new tab"
             }
-        })
-        l == null -> ({ WaitingRows() })
-        hits.isEmpty() -> ({
-            if (filter.isNotEmpty()) EmptyState("Nothing here is called “$filter”", if (!hidden && dotted > 0 && !filter.startsWith('.')) "Hidden files weren’t searched." else null, size = 72.dp) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    BigButton("Show the whole folder", { onEnter(folder) }, height = 44.dp, main = false)
-                    if (!hidden && dotted > 0) BigButton("Search hidden", { hidden = true }, height = 44.dp, main = false)
+            val icon = when {
+                selecting -> Glyphs.CircleCheck
+                inserts -> Glyphs.TextCursor
+                else -> Glyphs.NewTab
+            }
+            add(PaletteLine.One(PaletteEntry("here", title, note = plainText(shortenHome(here, home)), icon = PaletteSign(icon),
+                chosen = here in selected, stay = selecting || inserts, extras = extras(here, false)) {
+                when {
+                    selecting -> toggle(here)
+                    inserts -> insert(listOf(here))
+                    else -> c.newTab(p.hub, p.session.id, here)
                 }
-            } else EmptyState(if (dotted > 0) "Only hidden files here" else "This folder is empty", size = 72.dp) {
-                if (dotted > 0) BigButton("Show hidden files", { hidden = true }, height = 44.dp, main = false, icon = Glyphs.Eye)
-                else BigButton("Look again", { refresh++ }, height = 44.dp, main = false, icon = Glyphs.Refresh)
-            }
-        })
-        else -> null
+            }))
+        }
+        addAll(rows)
+        when {
+            searching -> add(PaletteLine.Free("search") { PaletteNote("Searching the rest of this folder…") })
+            partial -> add(PaletteLine.Free("partial") {
+                Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    PaletteNote("Couldn’t search the rest of this folder.")
+                    BigButton("Try again", ::retry, height = 44.dp, main = false)
+                }
+            })
+            hits.isEmpty() -> add(PaletteLine.Free("empty") {
+                val title = when {
+                    filter.isNotEmpty() -> "No matching names"
+                    hasHidden -> "Only hidden items here"
+                    !page.insert -> "No subfolders here"
+                    else -> "This folder is empty"
+                }
+                val hint = when {
+                    narrow -> "In large folders, try the start of a name."
+                    hasHidden && filter.isNotEmpty() -> "Hidden items weren’t searched."
+                    else -> null
+                }
+                EmptyState(title, hint, size = 56.dp) {
+                    if (hasHidden) BigButton("Show hidden", { hidden = true }, height = 44.dp, main = false, icon = Glyphs.Eye)
+                    if (filter.isNotEmpty()) BigButton("Clear filter", { go(folder) }, Modifier.padding(top = if (hasHidden) 8.dp else 0.dp), height = 44.dp, main = false)
+                    else if (!hasHidden) BigButton("Refresh", ::retry, height = 44.dp, main = false, icon = Glyphs.Refresh)
+                }
+            })
+            (more ?: dir).truncated -> add(PaletteLine.Free("more") { PaletteNote("There’s more in this folder. Type the start of a name to find it.") })
+        }
     }
+    fun copySelection() { shellPaths(selected)?.let { c.copy(it) } }
+    if (reviewing && selected.isNotEmpty()) SelectedPaths(selected, { reviewing = false }, ::copySelection, { path ->
+        toggle(path)
+        if (selected.size == 1) reviewing = false
+    }) { insert(selected) }
     return PaletteShown(
-        listOf(PaletteSection(null, lines)), empty = empty, own = true,
+        listOf(PaletteSection(null, lines)), empty = if (dir == null && problem == null) ({ WaitingRows() }) else null, own = true,
+        // Enter must not open the first child of a pasted folder or a partial match while results arrive.
+        autoSelect = browserAutoSelect(filter, hits.firstOrNull()?.first?.name, searching || partial),
         strip = {
-            Crumbs(if (here.isEmpty()) emptyList() else crumbs(here, home)) { onEnter(it) }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallChip("Working directory", Glyphs.Terminal) { onEnter("") }
-                SmallChip("Home", Glyphs.FolderOpen) { onEnter("~/") }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                history.lastOrNull { it != query }?.let { back -> IconTap(Glyphs.ArrowLeft, "Back to previous search", { go(back) }) }
+                IconTap(Glyphs.ArrowUp, "Go to parent folder", { up?.let(::go) }, enabled = up != null)
+                val path = remember(here, home) { if (here.isEmpty()) emptyList() else crumbs(here, home) }
+                Crumbs(path, Modifier.weight(1f), if (filter.isEmpty()) null else folder, ::go)
+                IconTap(Glyphs.Copy, "Copy folder path", { c.copy(here) }, enabled = dir != null && problem == null)
+            }
+            val scroll = key(selecting, selected.isEmpty()) { rememberScrollState() }
+            Row(Modifier.fillMaxWidth().horizontalScroll(scroll).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (selecting) {
+                    IconTap(Glyphs.Close, "Cancel selection", ::cancelSelection)
+                    if (selected.isEmpty()) Text("Select paths", Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.labelLarge, color = rx.secondary)
+                    else {
+                        SmallChip("Review (${selected.size})", Glyphs.ListTree) { reviewing = true }
+                        SmallChip("Insert", Glyphs.TextCursor) { insert(selected) }
+                        SmallChip("Copy for shell", Glyphs.Copy, onClick = ::copySelection)
+                    }
+                } else if (page.insert) SmallChip("Select", Glyphs.CheckCheck) { feel(Feel.On); selection = emptySet() }
+                SmallChip("Home", Glyphs.FolderOpen) { go("~/") }
                 SmallChip("Hidden files", if (hidden) Glyphs.Eye else Glyphs.EyeOff, hidden) { hidden = !hidden }
-                SmallChip("Refresh", Glyphs.Refresh) { refresh++ }
+                SmallChip("Working directory", Glyphs.Terminal) { go("") }
+                SmallChip("Refresh", Glyphs.Refresh) { retry() }
             }
         },
     )
 }
 
+@Composable
+private fun SelectedPaths(paths: Set<String>, close: () -> Unit, copy: () -> Unit, remove: (String) -> Unit, insert: () -> Unit) {
+    RexSheet(close, "Selected paths", "Paths are inserted in the order you chose them.", scroll = false,
+        actions = { IconTap(Glyphs.Copy, "Copy for shell", copy) },
+    ) {
+        LazyColumn(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+            items(paths.toList(), key = { it }) { path ->
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(path, Modifier.weight(1f).padding(vertical = 8.dp), style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMono.current))
+                    IconTap(Glyphs.Close, "Remove $path", { remove(path) }, reach = 48.dp)
+                }
+            }
+        }
+        BigButton("Insert ${count(paths.size, "path")}", insert, Modifier.fillMaxWidth().padding(top = 12.dp), Glyphs.TextCursor)
+    }
+}
+
 /** Where the folder is, as steps that lead back up. The end of it is what matters, so that's what shows. */
 @Composable
-private fun Crumbs(path: List<Pair<String, String>>, onGo: (String) -> Unit) {
+private fun Crumbs(path: List<Pair<String, String>>, modifier: Modifier, clearTo: String?, onGo: (String) -> Unit) {
     val scroll = rememberScrollState()
-    LaunchedEffect(path, scroll.maxValue) { scroll.animateScrollTo(scroll.maxValue) }
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).horizontalScroll(scroll).padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        path.forEachIndexed { i, (name, at) ->
+    LaunchedEffect(path, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+    Row(modifier.heightIn(min = 44.dp).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+        path.forEachIndexed { i, (raw, at) ->
+            val name = plainText(raw).ifEmpty { "Unnamed" }
             val last = i == path.lastIndex
             val source = remember { MutableInteractionSource() }
-            if (i > 0 && path[i - 1].first != "/") Text("/", style = MaterialTheme.typography.bodyMedium.copy(fontFamily = LocalMono.current), color = rx.tertiary)
+            if (i > 0 && path[i - 1].first != "/") Text("/", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = LocalMono.current), color = rx.tertiary)
+            val spoken = when {
+                at == "/" -> "root folder"
+                i == 0 && name == "~" -> "home folder"
+                else -> name
+            }
+            // Keep the user's relative prefix when clearing a filter, and reuse that directory listing.
+            val target = if (last) clearTo else at
             Box(
-                Modifier.springy(source, 0.94f).clip(CircleShape).clickable(source, LocalIndication.current, !last, role = Role.Button) { onGo(at) }.heightIn(min = 40.dp).padding(horizontal = 7.dp)
-                    .semantics { contentDescription = if (last) "In $name" else "Go to $name" }, contentAlignment = Alignment.Center,
-            ) { Text(plainText(name), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = LocalMono.current, fontSize = 13.sp), color = if (last) rx.content else rx.secondary, maxLines = 1) }
+                Modifier.springy(source, 0.94f).clip(CircleShape)
+                    .then(if (target != null) Modifier.clickable(source, LocalIndication.current, role = Role.Button) { onGo(target) } else Modifier)
+                    .sizeIn(minWidth = 44.dp, minHeight = 44.dp).padding(horizontal = 7.dp)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = when {
+                            !last -> "Go to $spoken"
+                            clearTo != null -> "Clear filter in $spoken"
+                            else -> "In $spoken"
+                        }
+                    }, contentAlignment = Alignment.Center,
+            ) { Text(name, Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.bodyMedium.copy(fontFamily = LocalMono.current, fontSize = 13.sp), color = if (last) rx.content else rx.secondary, maxLines = 1) }
         }
     }
 }
@@ -259,7 +375,7 @@ internal fun SmallChip(text: String, icon: ImageVector, on: Boolean? = null, onC
     Row(
         Modifier.springy(source, 0.94f).clip(CircleShape).background(back)
             .then(if (on != null) Modifier.toggleable(on, source, LocalIndication.current, role = Role.Switch) { feel(if (it) Feel.On else Feel.Off); onClick() } else Modifier.clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick))
-            .heightIn(min = 36.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            .heightIn(min = 44.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         SwapIcon(icon, ink, Modifier.padding(end = 7.dp).size(14.dp))
         Text(text, style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), color = ink, maxLines = 1)

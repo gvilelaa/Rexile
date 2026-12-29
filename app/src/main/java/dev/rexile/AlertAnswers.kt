@@ -16,7 +16,7 @@ internal class AlertQuestion(val question: Question, kind: String?, width: Int =
     val free = kind == "question"
 
     /** What it's about, without a heading that says no more than the font does, or that only names a step. */
-    val about: List<String> = question.about.let { if (it.size > 1 && it[0].endsWith("command", ignoreCase = true) || free && it.size == 1 && it[0].startsWith("☐")) it.drop(1) else it }
+    val about: List<String> = question.about.let { if (question.hasCommandHeading || free && it.size == 1 && it[0].startsWith("☐")) it.drop(1) else it }
 
     /** Whether all of what it's about is in the alert. */
     val whole = about.sumOf { (it.length + width - 1) / width } <= LINES && question.ask.length <= width * 4
@@ -33,7 +33,7 @@ internal class AlertQuestion(val question: Question, kind: String?, width: Int =
     val more: Boolean
 
     init {
-        val answers = question.choices.filter { !it.writes || it.declines }
+        val answers = question.choices.filter { kind != "auth" && (!it.writes || it.declines) }
         val offered = if (whole && !blind) answers else answers.filter { it.declines }
         val no = offered.lastOrNull { it.declines }
         // The one that the program proposes comes first in line for a button, and "No" always gets one.
@@ -85,7 +85,9 @@ internal data class Asked(
     val id get() = "$hostId/$blockId"
 
     /** Whether [now], the statuses that the server has for the pane, still has this one, with the program in [state]. */
-    fun stands(now: List<ProgramStatus>, state: ActivityState) = at > 0 && now.any { it.id == status && it.state == state && it.updatedAt == at }
+    fun stands(now: List<ProgramStatus>, state: ActivityState) = at > 0 && kind != "auth" && now.any {
+        !it.inferred && it.kind != "auth" && it.id == status && it.state == state && it.updatedAt == at
+    }
 
     fun toJson(): String = buildJsonObject {
         put("host", hostId); put("session", sessionId); put("block", blockId); put("status", status); put("at", at); put("program", program); put("kind", kind)

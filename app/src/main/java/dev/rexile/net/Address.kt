@@ -16,13 +16,25 @@ sealed interface Address {
 
         private fun hostPart(h: String) = if (':' in h) "[$h]" else h
 
+        private fun checkedUri(text: String): URI {
+            // URI syntax exceptions contain the input, which can include a pasted password.
+            val uri = try { URI(text) } catch (_: java.net.URISyntaxException) {
+                throw IllegalArgumentException("That doesn’t look like an address.")
+            }
+            require(uri.rawAuthority?.endsWith(':') != true && (uri.port == -1 || uri.port in 1..65535)) { "Choose a port from 1 to 65535." }
+            require(uri.userInfo == null || uri.scheme == "ssh" && ':' !in uri.userInfo) {
+                "Keep passwords out of the address. For SSH, use the password field."
+            }
+            return uri
+        }
+
         /** A bare host name tries HTTPS on 443, HTTPS on 7297, then HTTP on 7297, as the rex CLI does. */
         fun candidates(text: String): List<Address> {
             val t = text.trim().trimEnd('/')
             require(t.isNotEmpty() && !t.endsWith(":")) { "Enter an address." }
             if (t.startsWith("ssh://")) return listOf(parseSsh(t))
             if ("://" in t) {
-                val u = URI(t)
+                val u = checkedUri(t)
                 val host = u.host?.trim('[', ']') ?: throw IllegalArgumentException("That address has no host name.")
                 return when (u.scheme.lowercase()) {
                     "https", "wss" -> listOf(Web(true, host, if (u.port > 0) u.port else 443))
@@ -31,17 +43,17 @@ sealed interface Address {
                     else -> throw IllegalArgumentException("Rexile can’t use ${u.scheme}:// addresses.")
                 }
             }
-            val u = runCatching { URI("x://$t") }.getOrNull()
-            val host = u?.host?.trim('[', ']') ?: throw IllegalArgumentException("That doesn’t look like an address.")
+            val u = checkedUri("x://$t")
+            val host = u.host?.trim('[', ']') ?: throw IllegalArgumentException("That doesn’t look like an address.")
             if (u.port > 0) return listOf(Web(false, host, u.port), Web(true, host, u.port))
             return listOf(Web(true, host, 443), Web(true, host, REX_PORT), Web(false, host, REX_PORT))
         }
 
         fun parseSsh(t: String): Ssh {
-            val u = URI(t)
+            val u = checkedUri(t)
             val host = u.host?.trim('[', ']') ?: throw IllegalArgumentException("That SSH address has no host name.")
             return Ssh(
-                user = u.userInfo?.substringBefore(':'),
+                user = u.userInfo,
                 host = host,
                 port = if (u.port > 0) u.port else 22,
                 socket = u.path?.takeIf { it.length > 1 },
@@ -57,9 +69,9 @@ sealed interface Address {
             val flag = words.indexOf("-p")
             val port = if (flag >= 0) words.getOrNull(flag + 1)?.toIntOrNull() ?: throw IllegalArgumentException("The port after -p isn’t a number.") else null
             val login = words.filterIndexed { i, _ -> flag < 0 || i != flag && i != flag + 1 }.singleOrNull() ?: throw IllegalArgumentException("Enter a login, such as you@studio.")
-            require('@' in login && !login.startsWith("@")) { "Add your user name there, as in you@${login.trimStart('@')}." }
+            require('@' in login && !login.startsWith("@")) { "Include a user name, as in you@studio." }
             val address = "ssh://" + login.trimEnd('/') + if (port != null) ":$port" else ""
-            runCatching { parseSsh(address) }.getOrElse { throw IllegalArgumentException("That doesn’t look like a login. It goes like you@studio.") }
+            require(!parseSsh(address).user.isNullOrBlank()) { "Enter a login, such as you@studio." }
             return address
         }
 
@@ -88,7 +100,8 @@ sealed interface RexLink {
                 return when (u.host) {
                     "pair" -> {
                         val url = q["url"] ?: q["address"] ?: q["endpoint"]
-                        if (url != null) Server(url, q["n"] ?: q["name"] ?: nameOf(url)) else RelayPairing(q["n"] ?: "that server")
+                        if (url == null) RelayPairing(q["n"] ?: "that server")
+                        else runCatching { Address.candidates(url) }.getOrNull()?.let { Server(url, q["n"] ?: q["name"] ?: nameOf(url)) }
                     }
                     "session" -> {
                         val id = q["session"] ?: q["id"] ?: u.path.trim('/').substringBefore('/').ifEmpty { return null }

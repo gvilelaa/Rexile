@@ -18,12 +18,12 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import dev.rexile.core.*
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
@@ -85,7 +85,8 @@ internal class AskDesk(private val scope: CoroutineScope) {
 @Composable
 internal fun AskCard(c: Controller, a: Ask, open: Boolean, time: String, desk: AskDesk, modifier: Modifier = Modifier, large: Boolean = false) {
     if (a.failed) return FailedCard(c, a, time, { desk.dismiss(a) }, modifier)
-    val shape = RoundedCornerShape(26.dp)
+    val compact = roomHeight() < 665.dp
+    val shape = RoundedCornerShape(if (compact) 21.dp else 26.dp)
     val source = remember { MutableInteractionSource() }
     val enter = { c.open(a.hub, a.s.id, a.blockId) }
     // One that was there when the screen opened doesn't call out.
@@ -95,46 +96,59 @@ internal fun AskCard(c: Controller, a: Ask, open: Boolean, time: String, desk: A
         modifier.fillMaxWidth().glow(a.status.takeIf { fresh }, rx.warning, 26.dp).play(a.status, spring(0.7f, 420f), fresh, first = true) { k -> scaleX = 0.95f + 0.05f * k; scaleY = scaleX }
             .clip(shape).background(rx.raised).border(1.dp, rx.warning.copy(alpha = if (open) 0.42f else 0.2f), shape),
     ) {
-        Row(
-            Modifier.fillMaxWidth().clickable(source, LocalIndication.current, onClickLabel = if (open) "Open the terminal" else "Show the question") { if (open) enter() else desk.open = a.key }
-                .heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = if (open) 6.dp else 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ProgramTile(a.row.program, if (large) 40.dp else 36.dp, modifier = Modifier.springy(source, 0.88f).landing("card:${a.blockId}"), behind = rx.raised)
-            Column(Modifier.padding(start = 13.dp).weight(1f)) {
-                Text(a.row.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (open) a.where else a.message, style = MaterialTheme.typography.bodySmall, color = if (open) rx.secondary else rx.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val header = @Composable {
+            Row(
+                Modifier.fillMaxWidth().clickable(source, LocalIndication.current, onClickLabel = if (open) "Open the terminal" else "Show the question") { if (open) enter() else desk.open = a.key }
+                    .heightIn(min = if (compact) 52.dp else 64.dp).padding(start = if (compact) 12.dp else 16.dp, end = 8.dp,
+                        top = if (compact) 6.dp else 10.dp, bottom = if (compact) 4.dp else if (open) 6.dp else 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ProgramTile(a.row.program, if (large) 40.dp else 36.dp, modifier = Modifier.springy(source, 0.88f).landing("card:${a.blockId}"), behind = rx.raised)
+                Column(Modifier.padding(start = 13.dp).weight(1f)) {
+                    Text(a.row.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (open) a.where else a.message, style = MaterialTheme.typography.bodySmall, color = if (open) rx.secondary else rx.warning, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (time.isNotEmpty() && (!compact || roomWidth() >= 400.dp)) Text(time, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium, color = rx.tertiary)
+                StatusMark(ActivityState.Blocked, Modifier.padding(horizontal = 8.dp), size = 26.dp)
             }
-            if (time.isNotEmpty()) Text(time, Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelMedium, color = rx.tertiary)
-            StatusMark(ActivityState.Blocked, Modifier.padding(horizontal = 8.dp), size = 26.dp)
         }
-        if (open) OpenAsk(c, a, enter, desk, large)
+        if (open) OpenAsk(c, a, enter, desk, large, header) else header()
     }
 }
 
 @Composable
-private fun OpenAsk(c: Controller, a: Ask, enter: () -> Unit, desk: AskDesk, large: Boolean) {
+private fun OpenAsk(c: Controller, a: Ask, enter: () -> Unit, desk: AskDesk, large: Boolean, header: @Composable () -> Unit) {
     val feel = LocalFeel.current
     val q = rememberQuestion(a.hub, a.s.id, a.blockId, a.status)
     val answering = rememberAnswering(c, a.hub, a.s.id, a.blockId, a.status)
     val link by a.hub.watch { it.link }
     // Reading its screen takes a moment. Until then there's no telling whether it can be answered here.
-    var read by remember(a.status) { mutableStateOf(false) }
-    LaunchedEffect(a.status) { delay(1_500); read = true }
+    var read by remember(a.status) { mutableStateOf(a.status.inferred || a.status.kind == "auth") }
+    LaunchedEffect(a.status) { if (!read) { delay(1_500); read = true } }
     // A question can slide in under a finger that was after the one before it.
     val since = remember(q) { SystemClock.uptimeMillis() }
-    Column(Modifier.play(Unit, androidx.compose.animation.core.tween(220, easing = swift), first = true) { k -> alpha = k }.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp)) {
+    val compact = roomHeight() < 665.dp
+    val low = roomHeight() < 480.dp
+    val inset = if (compact) 12.dp else 16.dp
+    val reading = q?.let { rememberReading(it) }
+    val blind = q?.blind(a.status.kind) == true
+    val question = @Composable { side: Boolean ->
         Text(
-            q?.ask ?: a.message, Modifier.padding(top = 2.dp, bottom = 12.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite },
-            style = if (large) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.titleLarge, maxLines = 6, overflow = TextOverflow.Ellipsis,
+            q?.ask ?: a.message, Modifier.padding(top = 2.dp, bottom = if (side) 4.dp else if (compact) 8.dp else 12.dp).semantics { heading(); liveRegion = LiveRegionMode.Polite },
+            style = when {
+                large -> MaterialTheme.typography.headlineSmall
+                compact -> MaterialTheme.typography.titleMedium
+                else -> MaterialTheme.typography.titleLarge
+            }, maxLines = 6, overflow = TextOverflow.Ellipsis,
         )
+        if (q != null) {
+            if (blind && a.message != q.ask) Text(a.message, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
+            QuestionAbout(q, Modifier.padding(bottom = if (side) 0.dp else if (compact) 8.dp else 14.dp), if (large) 12 else 6, reading)
+        }
+    }
+    val actions = @Composable {
         when {
             q != null -> {
-                val reading = rememberReading(q)
-                // It wants approval for something that its screen doesn't show in full, so that's for the terminal.
-                val blind = q.blind(a.status.kind)
-                if (blind && a.message != q.ask) Text(a.message, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
-                QuestionAbout(q, Modifier.padding(bottom = 14.dp), if (large) 12 else 6, reading)
                 if (blind && answering.given == null) BigButton("Read it in the terminal", enter, Modifier.fillMaxWidth().padding(bottom = 6.dp), Glyphs.Terminal, height = 46.dp)
                 val shown = if (blind) q.refusals() else q
                 if (link == LinkState.Online || answering.given != null) AnswerButtons(shown, answering.given, reading = reading) { choice ->
@@ -144,8 +158,29 @@ private fun OpenAsk(c: Controller, a: Ask, enter: () -> Unit, desk: AskDesk, lar
                 } else OutOfReach(a.hub.host.name)
             }
             link != LinkState.Online -> OutOfReach(a.hub.host.name)
+            a.status.inferred -> {
+                Text("Detected on screen. Check the prompt in the terminal before answering.",
+                    Modifier.padding(bottom = 14.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
+                BigButton("Review in terminal", enter, Modifier.fillMaxWidth(), Glyphs.Terminal, height = 48.dp)
+            }
             read -> BigButton("Open the terminal", enter, Modifier.fillMaxWidth(), Glyphs.Terminal, height = 48.dp)
             else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { repeat(2) { Skeleton(Modifier.weight(1f).height(46.dp), 23.dp) } }
+        }
+    }
+    val appear = Modifier.play(Unit, androidx.compose.animation.core.tween(190, easing = swift), first = true) { k -> alpha = k }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // Keep both choices next to the command on a phone held sideways.
+        if (low && maxWidth >= 526.dp) {
+            Row(Modifier.fillMaxWidth().padding(end = inset, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    header()
+                    Column(appear.padding(horizontal = inset)) { question(true) }
+                }
+                Column(Modifier.weight(1f).then(appear).padding(top = 8.dp)) { actions() }
+            }
+        } else Column {
+            header()
+            Column(appear.padding(start = inset, end = inset, bottom = inset)) { question(false); actions() }
         }
     }
 }
@@ -173,7 +208,7 @@ private fun FailedCard(c: Controller, a: Ask, time: String, onDismiss: () -> Uni
                 Modifier.padding(top = 1.dp), style = MaterialTheme.typography.bodySmall, color = rx.danger, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
-        Text("Open", Modifier.springy(source, 0.95f).clip(CircleShape).background(rx.control).padding(horizontal = 15.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp))
+        Icon(Glyphs.ArrowUpRight, "Open terminal", Modifier.springy(source).padding(horizontal = 8.dp).size(18.dp), tint = rx.secondary)
         IconTap(Glyphs.Close, "Dismiss", onDismiss, size = 16.dp, tint = rx.tertiary)
     }
 }
@@ -199,17 +234,24 @@ internal data class Tally(val needs: Int, val failed: Int, val working: Int, val
 
 /** The [Tally] in words, each with its mark. A [short] one has only the numbers. */
 @Composable
-internal fun TallyLine(t: Tally, modifier: Modifier = Modifier, short: Boolean = false) = FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(if (short) 10.dp else 14.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+internal fun TallyLine(t: Tally, modifier: Modifier = Modifier, short: Boolean = false, selected: Show = Show.All, onFilter: ((Show) -> Unit)? = null) = FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(if (short) 10.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp), itemVerticalAlignment = Alignment.CenterVertically) {
     @Composable
-    fun part(state: ActivityState, n: Int, words: String) {
-        if (n > 0) Row(Modifier.popIn(), verticalAlignment = Alignment.CenterVertically) {
+    fun part(state: ActivityState, n: Int, words: String, show: Show) {
+        if (n == 0) return
+        val active = selected == show
+        val action = if (onFilter == null) Modifier else Modifier.clip(CircleShape)
+            .background(if (active) rx.accentSoft else rx.card)
+            .clickable(onClickLabel = if (active) "Clear filter" else "Filter by ${show.label}") { onFilter(show) }
+            .semantics { this.selected = active }
+            .heightIn(min = 40.dp).padding(horizontal = 10.dp, vertical = 6.dp)
+        Row(Modifier.popIn().then(action), verticalAlignment = Alignment.CenterVertically) {
             StatusMark(state, size = if (short) 17.dp else 19.dp)
-            Rolling(if (short) "$n" else "$n $words", n, Modifier.padding(start = 6.dp)) { Text(it, style = MaterialTheme.typography.labelLarge, color = if (state == ActivityState.Blocked) rx.warning else rx.secondary, maxLines = 1) }
+            Rolling(if (short) "$n" else "$n $words", n, Modifier.padding(start = 6.dp)) { Text(it, style = MaterialTheme.typography.labelLarge, color = when (state) { ActivityState.Blocked -> rx.warning; ActivityState.Error -> rx.danger; else -> rx.secondary }, maxLines = 1) }
         }
     }
-    part(ActivityState.Blocked, t.needs, if (t.needs == 1) "needs you" else "need you")
-    part(ActivityState.Error, t.failed, "failed")
-    part(ActivityState.Working, t.working, "working")
+    part(ActivityState.Blocked, t.needs, if (t.needs == 1) "needs you" else "need you", Show.Waiting)
+    part(ActivityState.Error, t.failed, "failed", Show.Failed)
+    part(ActivityState.Working, t.working, "working", Show.Working)
     if (!short && t.needs + t.failed + t.working == 0) Text(
         if (t.tabs == 0) "Nothing open" else "${count(t.tabs, "tab")} in ${count(t.sessions, "session")}", style = MaterialTheme.typography.labelLarge, color = rx.secondary, maxLines = 1,
     )

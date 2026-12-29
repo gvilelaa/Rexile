@@ -222,7 +222,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
     var look by remember { mutableStateOf(next) }
     var opened by remember { mutableStateOf(!opening) }
     val (motion, constrained) = displayPolicy()
-    LaunchedEffect(next) { if (next != look) curtain.change(motion && opened) { look = next } }
+    LaunchedEffect(next, motion) { if (next != look) curtain.change(motion && opened) { look = next } }
     val (theme, dark) = look
 
     LaunchedEffect(theme, settings.boldBright, settings.forcePalette, settings.improveContrast) { graph.restyle() }
@@ -260,23 +260,36 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
             var pulling by remember { mutableStateOf(false) }
             var settling by remember { mutableStateOf<Job?>(null) }
             val scope = rememberCoroutineScope()
-            LaunchedEffect(top, beside) { settling?.cancel(); if (beside || !motion) screens.snapTo(top) else if (screens.currentState != top || screens.targetState != top) screens.animateTo(top) }
+            LaunchedEffect(top, beside, motion) {
+                settling?.cancel()
+                if (beside || !motion) {
+                    pulling = false
+                    screens.snapTo(top)
+                } else if (screens.currentState != top || screens.targetState != top) screens.animateTo(top)
+            }
             // The setup has its own way back, and with a new app there's nothing behind it.
             PredictiveBackHandler(c.stack.size > 1 && c.current !is Screen.Setup) { progress ->
-                val under = c.stack[c.stack.lastIndex - 1]
+                val under = c.stack.getOrNull(c.stack.lastIndex - 1) ?: return@PredictiveBackHandler
                 settling?.cancel()
                 val follows = !beside && motion && screens.currentState == top
                 try {
                     // Only the start of the change, so that letting go still has something to show for it.
                     progress.collect { e -> if (follows) { pulling = true; screens.seekTo(e.progress * 0.26f, under) } }
-                    c.back()
+                    if (c.current == top) c.back()
                     pulling = false
                 } catch (e: CancellationException) {
                     // This coroutine is over by now, so the way back to where it was runs in another.
                     if (pulling) settling = scope.launch {
                         try {
-                            Animatable(screens.fraction).animateTo(0f, spring(1f, 600f)) { scope.launch { if (settling?.isActive == true && value > 0f) screens.seekTo(value.coerceIn(0f, 1f), under) } }
-                            screens.snapTo(top)
+                            // Serialize seeks so a late frame cannot pull the next screen backwards.
+                            val from = screens.fraction
+                            val start = withFrameNanos { it }
+                            while (c.current == top) {
+                                val elapsed = (withFrameNanos { it } - start) / 160_000_000f
+                                if (elapsed >= 1f) break
+                                screens.seekTo(from * (1f - swift.transform(elapsed)), under)
+                            }
+                            if (c.current == top) screens.snapTo(top)
                         } finally {
                             pulling = false
                         }
@@ -286,15 +299,26 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
             }
             FlyTiles(c, flight, top, beside)
             if (beside) {
-                Row(Modifier.fillMaxSize()) {
-                    AnimatedVisibility(settings.sidebar || top !is Screen.Terminal, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
-                        Row(Modifier.width(350.dp)) {
-                            // The questions are in full beside it while nothing else is.
-                            SessionsScreen(c, (top as? Screen.Terminal)?.blockId, Modifier.weight(1f).fillMaxHeight(), asks = top is Screen.Terminal)
-                            VerticalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                        }
+                val visible = settings.sidebar || top !is Screen.Terminal
+                val rail = (maxWidth * 0.34f).coerceIn(350.dp, 416.dp)
+                val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+                // Resize the actual remote PTY once. Animating Row width used to reflow it on every frame.
+                Box(Modifier.fillMaxSize().padding(start = if (visible) rail else 0.dp)
+                    .play(visible, tween(205, easing = swift)) { k ->
+                        translationX = (1f - k) * 22.dp.toPx() * if (visible != rtl) -1f else 1f
+                        alpha = 0.84f + k * 0.16f
+                    }) {
+                    if (top is Screen.Terminal) TerminalScreen(c, top, embedded = true) else Dashboard(c)
+                }
+                AnimatedVisibility(
+                    visible,
+                    enter = if (motion) slideInHorizontally(tween(225, easing = swift)) { if (rtl) it else -it } + fadeIn(tween(130)) else EnterTransition.None,
+                    exit = if (motion) slideOutHorizontally(tween(190, easing = swift)) { if (rtl) it else -it } + fadeOut(tween(160)) else ExitTransition.None,
+                ) {
+                    Row(Modifier.width(rail)) {
+                        SessionsScreen(c, top as? Screen.Terminal, Modifier.weight(1f).fillMaxHeight(), asks = top is Screen.Terminal)
+                        VerticalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     }
-                    Box(Modifier.weight(1f).fillMaxHeight()) { if (top is Screen.Terminal) TerminalScreen(c, top, embedded = true) else Dashboard(c) }
                 }
             } else {
                 val change = rememberTransition(screens, "screen")
@@ -303,17 +327,19 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
                     // Switching panes animates inside the terminal screen, not here.
                     contentKey = { if (it is Screen.Terminal) "terminal" else if (roomy && c.inSettings(it)) "settings" else it },
                     transitionSpec = {
-                        val move = if (targetState is Screen.Overview) {
+                        val move = if (!motion) {
+                            EnterTransition.None togetherWith ExitTransition.None
+                        } else if (targetState is Screen.Overview) {
                             // The view draws back from the terminal until its neighbors are in sight, and goes in again.
-                            (fadeIn(tween(200)) + scaleIn(tween(260, easing = swift), 1.16f)) togetherWith (fadeOut(tween(180)) + scaleOut(tween(260, easing = swift), 0.6f))
+                            (fadeIn(tween(200)) + scaleIn(tween(260, easing = swift), 1.08f)) togetherWith (fadeOut(tween(160)) + scaleOut(tween(250, easing = swift), 0.83f))
                         } else if (initialState is Screen.Overview) {
-                            (fadeIn(tween(200, 40)) + scaleIn(tween(260, easing = swift), 0.6f)) togetherWith (fadeOut(tween(180)) + scaleOut(tween(260, easing = swift), 1.16f))
+                            (fadeIn(tween(200, 40)) + scaleIn(tween(250, easing = swift), 0.83f)) togetherWith (fadeOut(tween(160)) + scaleOut(tween(250, easing = swift), 1.08f))
                         } else if ((if (pulling) -1 else c.direction) > 0) {
                             // A screen comes over the last one, which gives way a little. Only the upper one is see-through, because
                             // each window full of that is a lot to draw.
-                            (slideInHorizontally(tween(280, easing = swift)) { it / 5 } + fadeIn(tween(130))) togetherWith slideOutHorizontally(tween(280, easing = swift)) { -it / 14 }
+                            (slideInHorizontally(tween(245, easing = swift)) { it / 5 } + fadeIn(tween(130))) togetherWith slideOutHorizontally(tween(245, easing = swift)) { -it / 14 }
                         } else {
-                            slideInHorizontally(tween(280, easing = swift)) { -it / 14 } togetherWith (slideOutHorizontally(tween(280, easing = swift)) { it / 5 } + fadeOut(tween(150)))
+                            slideInHorizontally(tween(245, easing = swift)) { -it / 14 } togetherWith (slideOutHorizontally(tween(245, easing = swift)) { it / 5 } + fadeOut(tween(150)))
                         }
                         // Both fill the window, so there's no size to animate. The one that's further in lies on top.
                         ContentTransform(move.targetContentEnter, move.initialContentExit, c.stack.size - (if (pulling) 1f else 0f), null)
@@ -358,7 +384,7 @@ private fun Shelf(c: Controller, change: Transition<Screen>) {
     // After a start in a terminal it's made once that has settled, ahead of the way back.
     if (!needed && Screen.Setup !in c.stack) LaunchedEffect(Unit) { delay(1_500); needed = true }
     if (!needed) return
-    val away = change.animateFloat({ tween(280, easing = swift) }, "list") { if (it == Screen.Sessions) 0f else 1f }
+    val away = change.animateFloat({ tween(245, easing = swift) }, "list") { if (it == Screen.Sessions) 0f else 1f }
     CompositionLocalProvider(LocalLifecycleOwner provides rememberLifecycleOwner(if (near) Lifecycle.State.RESUMED else Lifecycle.State.CREATED)) {
         SessionsScreen(c, modifier = Modifier.layout { m, limits ->
             val s = m.measure(limits)
@@ -372,7 +398,7 @@ private fun Shelf(c: Controller, change: Transition<Screen>) {
 private fun FlyTiles(c: Controller, flight: Flight, top: Screen, beside: Boolean) {
     var last by remember { mutableStateOf(top) }
     val allowed = animated() && !beside
-    LaunchedEffect(top) {
+    LaunchedEffect(top, allowed) {
         val from = last
         last = top
         val t = (if (from is Screen.Sessions) top else if (top is Screen.Sessions) from else null) as? Screen.Terminal ?: return@LaunchedEffect

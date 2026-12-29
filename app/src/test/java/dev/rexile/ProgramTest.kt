@@ -51,5 +51,16 @@ class ProgramTest {
         assertEquals("codex", logo("node", "/opt/bin/codex.js"))
         assertEquals("claude", logo("", path = "C:\\bin\\claude.exe"))
         assertEquals("claude", logo("claude", "/bin/node.js"))
+        assertEquals("opencode", logo("node", "/opt/node_modules/opencode-ai/bin/cli.js"))
+        assertEquals("gemini", logo("node", "/opt/node_modules/@google/gemini-cli/dist/index.js"))
+        assertEquals("copilot", logo("node", "/opt/node_modules/@github/copilot-linux-x64/bin/cli.js"))
+        assertEquals("codex", logo("codex-x86_64-unknown-linux-musl"))
+        assertEquals("kiro", logo("kiro-cli-chat"))
+        assertEquals("qwen", logo("node", "/opt/node_modules/@qwen-code/qwen-code/cli.js"))
+        assertEquals("claude", logo("claude-code-linux-arm64"))
+        assertEquals("cursor", logo("cursor-agent-win32-x64.exe"))
+        assertEquals("hermes", logo("hermes-agent"))
+        assertEquals("aider", logo("aider-chat"))
+        assertEquals("goose", logo("goose-cli"))
     }
 }

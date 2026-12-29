@@ -36,6 +36,12 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -88,9 +94,13 @@ private val BAR = 60.dp
  * the list goes down it draws in to the last two, and any move back up brings it all again.
  */
 @Composable
-internal fun HomeBar(c: Controller, activity: Boolean, find: Finder, drag: NewDrag, hubs: List<HostHub>, states: List<SessionRows>, tally: Tally, condensed: Boolean, onFirst: () -> Unit, modifier: Modifier) {
-    BackHandler(find.searching) { find.stop() }
-    Column(modifier.widthIn(max = 520.dp).fillMaxWidth().imePadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+internal fun HomeBar(c: Controller, activity: Boolean, find: Finder, drag: NewDrag, hubs: List<HostHub>, states: List<SessionRows>, tally: Tally, condensed: Boolean, onMove: (Int) -> Unit, onOpen: () -> Unit, modifier: Modifier) {
+    BackHandler(find.searching || find.filtered) {
+        if (find.searching) find.stop() else find.clear()
+    }
+    Column(modifier.widthIn(max = 520.dp).fillMaxWidth()
+        .then(if (find.searching) Modifier.imePadding() else Modifier)
+        .navigationBarsPadding().windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)), horizontalAlignment = Alignment.CenterHorizontally) {
         val still = !animated()
         AnimatedVisibility(
             find.filtered && !find.searching && drag.at == null, enter = if (still) EnterTransition.None else scaleIn(spring(0.7f, 480f), 0.8f, TransformOrigin(0.5f, 1f)) + fadeIn(tween(120)),
@@ -106,8 +116,10 @@ internal fun HomeBar(c: Controller, activity: Boolean, find: Finder, drag: NewDr
             },
         ) { search ->
             // What fades has its margins inside, so that its shadow has room there and isn't cut off.
-            val room = Modifier.padding(horizontal = 16.dp).padding(top = 10.dp, bottom = 12.dp).fillMaxWidth()
-            if (search) SearchBar(find, hubs, room, onFirst) else Bar(c, activity, find, drag, hubs, states, tally, condensed, room)
+            val low = roomHeight() < (if (find.searching) 665.dp else 480.dp)
+            val room = Modifier.padding(horizontal = if (roomWidth() < 360.dp) 10.dp else 16.dp)
+                .padding(top = if (low) 4.dp else 10.dp, bottom = if (low) 4.dp else 12.dp).fillMaxWidth()
+            if (search) SearchBar(find, hubs, room, onMove, onOpen) else Bar(c, activity, find, drag, hubs, states, tally, condensed, room)
         }
     }
 }
@@ -129,26 +141,82 @@ private fun FilterPill(find: Finder, hubs: List<HostHub>) {
 }
 
 @Composable
-private fun SearchBar(find: Finder, hubs: List<HostHub>, modifier: Modifier, onFirst: () -> Unit) {
+internal fun SearchHeading(count: Int, agents: Boolean, find: Finder, modifier: Modifier) {
+    val low = roomHeight() < (if (find.searching) 665.dp else 480.dp)
+    Row(modifier.fillMaxWidth().padding(start = 8.dp, bottom = if (low) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        val noun = if (agents) "agent" else "tab"
+        Text(dev.rexile.core.count(count, noun), Modifier.weight(1f).semantics { heading(); liveRegion = LiveRegionMode.Polite },
+            style = if (low) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (find.filtered) Text("Reset filters", Modifier.clip(CircleShape).clickable(role = Role.Button) {
+            find.show = Show.All
+            find.host = null
+        }.padding(horizontal = 12.dp, vertical = 12.dp), color = rx.accent, style = MaterialTheme.typography.labelLarge)
+    }
+}
+
+@Composable
+private fun SearchBar(find: Finder, hubs: List<HostHub>, modifier: Modifier, onMove: (Int) -> Unit, onOpen: () -> Unit) {
     val focus = remember { FocusRequester() }
+    val low = roomHeight() < (if (find.searching) 665.dp else 480.dp)
+    var menu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Floating(modifier, RoundedCornerShape(30.dp), elevation = 10.dp) {
+    Floating(modifier, RoundedCornerShape(if (low) 24.dp else 28.dp), elevation = 10.dp) {
         Column {
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) { Show.entries.forEach { Chip(it.label, find.show == it, { find.show = it }) } }
-            if (hubs.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Chip("Every host", find.host == null, { find.host = null })
-                hubs.forEach { h -> Chip(h.host.name, find.host == h.host.id, { find.host = h.host.id }, h.host.icon.vector()) }
+            if (!low) Row(
+                Modifier.horizontalScroll(rememberScrollState()).padding(start = 10.dp, end = 10.dp, top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (hubs.size > 1) Box {
+                    val host = hubs.find { it.host.id == find.host }?.host
+                    Chip(host?.name ?: "Host", host != null, { menu = true }, host?.icon?.vector() ?: Glyphs.Server)
+                    HostFilter(find, hubs, menu) { menu = false }
+                }
+                Show.entries.forEach { Chip(it.label, find.show == it, { find.show = it }, if (it == Show.Pinned) Glyphs.Pin else null) }
             }
-            Row(Modifier.height(58.dp).padding(start = 20.dp, end = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Glyphs.Search, null, Modifier.size(19.dp), tint = rx.secondary)
+            Row(Modifier.heightIn(min = if (low) 48.dp else 56.dp).padding(start = if (low) 4.dp else 18.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (low) Box {
+                    IconTap(Glyphs.Filter, "Filter tabs", { menu = true }, tint = if (find.filtered) rx.accent else rx.secondary)
+                    HostFilter(find, hubs, menu, includeState = true) { menu = false }
+                } else Icon(Glyphs.Search, null, Modifier.size(19.dp), tint = rx.secondary)
                 BasicTextField(
-                    find.query, { find.query = it }, Modifier.weight(1f).padding(horizontal = 13.dp).focusRequester(focus).semantics { contentDescription = "Search tabs and folders" }, singleLine = true,
+                    find.query, { find.query = it }, Modifier.weight(1f).padding(start = if (low) 4.dp else 12.dp, end = 4.dp)
+                        .focusRequester(focus).onPreviewKeyEvent {
+                            if (it.type != KeyEventType.KeyDown || it.isShiftPressed || it.isCtrlPressed || it.isAltPressed) false
+                            else when (it.key) {
+                                Key.Escape -> { find.stop(); true }
+                                Key.DirectionDown -> { onMove(1); true }
+                                Key.DirectionUp -> { onMove(-1); true }
+                                Key.Enter, Key.NumPadEnter -> {
+                                    if (it.nativeKeyEvent.repeatCount == 0) onOpen()
+                                    true
+                                }
+                                else -> false
+                            }
+                        }.semantics { contentDescription = "Search tabs and folders" }, singleLine = true,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content), cursorBrush = SolidColor(rx.accent),
-                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go), keyboardActions = KeyboardActions { onFirst() },
-                    decorationBox = { inner -> if (find.query.isEmpty()) Text("Search tabs and folders", color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis); inner() },
+                    keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Go), keyboardActions = KeyboardActions { onOpen() },
+                    decorationBox = { inner -> Box(contentAlignment = Alignment.CenterStart) {
+                        if (find.query.isEmpty()) Text("Tabs, folders, programs", Modifier.clearAndSetSemantics {}, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        inner()
+                    } },
                 )
-                IconTap(Glyphs.Close, "Stop searching", { find.stop() }, size = 18.dp)
+                if (find.query.isNotEmpty()) IconTap(Glyphs.Close, "Clear search", { find.query = ""; focus.requestFocus() }, Modifier.popIn(), size = 16.dp)
+                IconTap(if (find.query.isEmpty()) Glyphs.Close else Glyphs.Check, "Stop searching", { find.stop() }, size = 19.dp, tint = rx.content)
             }
+        }
+    }
+}
+
+@Composable
+private fun HostFilter(find: Finder, hubs: List<HostHub>, open: Boolean, includeState: Boolean = false, close: () -> Unit) {
+    Menu(open, close) {
+        if (includeState) {
+            Show.entries.forEach { item(it.label, if (it == find.show) Glyphs.Check else null) { find.show = it } }
+            if (hubs.size > 1) line()
+        }
+        if (hubs.size > 1) {
+            item("Every host", if (find.host == null) Glyphs.Check else Glyphs.Server) { find.host = null }
+            hubs.forEach { h -> item(h.host.name, if (h.host.id == find.host) Glyphs.Check else h.host.icon.vector()) { find.host = h.host.id } }
         }
     }
 }
@@ -236,7 +304,8 @@ private fun Views(c: Controller, activity: Boolean, needs: Int, states: List<Ses
     var options by remember { mutableStateOf(false) }
     val tap = LocalTap.current
     fun to(on: Boolean) { if (on != activity) { tap(false); c.graph.store.updateSettings { it.copy(activityView = on) } } }
-    Box(modifier) {
+    BoxWithConstraints(modifier) {
+        val compact = maxWidth < 151.dp || LocalDensity.current.fontScale > 1.3f && maxWidth < 225.dp
         Row(
             Modifier.fillMaxWidth().height(46.dp).clip(CircleShape).background(track).padding(3.dp).drawBehind {
                 val w = size.width / 2
@@ -244,10 +313,10 @@ private fun Views(c: Controller, activity: Boolean, needs: Int, states: List<Ses
                 drawRoundRect(thumb, Offset(left * w, 0f), Size((slide.end - slide.start + 1) * w, size.height), CornerRadius(size.height / 2))
             },
         ) {
-            ViewTab("Sessions", !activity, Modifier.weight(1f), { to(false) }, { options = true })
-            ViewTab("Agents", activity, Modifier.weight(1f).semantics { stateDescription = listOfNotNull(if (needs > 0) "$needs waiting on you" else null, "Unread".takeIf { unread }).joinToString() }, { to(true) }, { options = true }) {
+            ViewTab("Sessions", if (compact) Glyphs.Panels else null, !activity, Modifier.weight(1f), { to(false) }, { options = true })
+            ViewTab("Agents", if (compact) Glyphs.Bot else null, activity, Modifier.weight(1f).semantics { stateDescription = listOfNotNull(if (needs > 0) "$needs waiting on you" else null, "Unread".takeIf { unread }).joinToString() }, { to(true) }, { options = true }) {
                 if (needs > 0) Box(Modifier.padding(start = 5.dp).popIn().height(18.dp).widthIn(min = 18.dp).clip(CircleShape).background(rx.warning).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
-                    Rolling("$needs", needs) { Text(it, style = MaterialTheme.typography.labelSmall, color = rx.page, maxLines = 1) }
+                    Rolling(if (needs > 99) "99+" else "$needs", needs) { Text(it, style = MaterialTheme.typography.labelSmall, color = rx.onWarning, maxLines = 1) }
                 } else if (unread) Box(Modifier.padding(start = 7.dp).popIn().size(7.dp).clip(CircleShape).background(rx.accent))
             }
         }
@@ -259,16 +328,17 @@ private fun Views(c: Controller, activity: Boolean, needs: Int, states: List<Ses
 }
 
 @Composable
-private fun ViewTab(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit, badge: @Composable RowScope.() -> Unit = {}) {
+private fun ViewTab(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, on: Boolean, modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit, badge: @Composable RowScope.() -> Unit = {}) {
     val source = remember { MutableInteractionSource() }
     val ink by animateColorAsState(if (on) rx.content else rx.secondary, moving(Motion.tint()), label = "view")
-    // Two names side by side have one size, and only so much room to grow in.
-    val size = with(androidx.compose.ui.platform.LocalDensity.current) { minOf(13.5.sp.toPx(), 14.5.dp.toPx()).toSp() }
     Row(
         modifier.fillMaxHeight().clip(CircleShape).combinedClickable(source, null, role = Role.Tab, onLongClickLabel = "Options for agents", onLongClick = onHold, onClick = onClick).semantics { selected = on }.padding(horizontal = 4.dp),
         Arrangement.Center, Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f, fill = false).springy(source, 0.93f), color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = size), maxLines = 1, softWrap = false)
+        if (icon != null) Icon(icon, label, Modifier.springy(source, 0.9f).size(20.dp), tint = ink)
+        else Text(label, Modifier.weight(1f, fill = false).springy(source, 0.93f), color = ink,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp), maxLines = 1,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(11.sp, 13.5.sp, 0.5.sp), overflow = TextOverflow.Ellipsis)
         badge()
     }
 }

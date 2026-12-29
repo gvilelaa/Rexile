@@ -46,10 +46,9 @@ import kotlinx.coroutines.delay
 internal fun GeneralPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     var label by rememberSaveable { mutableStateOf(s.deviceLabel) }
     Column(Modifier.cascade().fillMaxWidth().spotted("Label").padding(bottom = 24.dp)) {
-        RexField("Label", label, { label = it.take(40); set { o -> o.copy(deviceLabel = label.trim()) } }, hint = Build.MODEL ?: "Android", icon = Glyphs.Smartphone,
-            // Without one of its own, the phone goes by its model.
-            trailing = if (label.isEmpty()) { { Text(Build.MODEL ?: "Android", Modifier.padding(end = 14.dp).widthIn(max = 180.dp), style = MaterialTheme.typography.bodyMedium, color = rx.tertiary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) } } else null)
-        Text("How this phone appears to Rex servers and in rex\u00a0client\u00a0ls.", Modifier.padding(start = 16.dp, end = 16.dp, top = 9.dp), style = MaterialTheme.typography.bodySmall, color = rx.tertiary)
+        RexField("Label", label, { label = it.take(40); set { o -> o.copy(deviceLabel = label.trim()) } }, hint = Build.MODEL ?: "Android", icon = Glyphs.Smartphone)
+        val fallback = if (label.isBlank()) " Defaults to ${Build.MODEL ?: "Android"}." else ""
+        Text("The name Rex servers show for this device in rex client ls.$fallback", Modifier.padding(start = 16.dp, end = 16.dp, top = 9.dp), style = MaterialTheme.typography.bodySmall, color = rx.tertiary)
     }
     AppIcons(c, s, set)
     Group {
@@ -133,6 +132,7 @@ internal fun InterfacePage(c: Controller, s: Settings, set: ((Settings) -> Setti
         PanesDemo(s)
         RowDivider(0.dp)
         ToggleRow("Highlight Active Pane Edges", s.activeEdge) { v -> set { it.copy(activeEdge = v) } }
+        SearchHint(s.activeEdge, "Highlight Active Pane Edges", "Highlight Color", "Highlight Opacity", "Animate Highlight")
         Reveal(s.activeEdge) {
             EdgeColors(s) { v -> set { it.copy(activeEdgeColor = v) } }
             SliderRow("Highlight Opacity", s.activeEdgeOpacity, 0.1f..1f, 8, { "${(it * 100).roundToInt()}%" }, live = true) { v -> set { it.copy(activeEdgeOpacity = v) } }
@@ -182,13 +182,13 @@ private fun EdgeColors(s: Settings, onPick: (EdgeColor) -> Unit) {
             Text("Highlight Color", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Swap(s.activeEdgeColor.name, from = 0.94f) { Text(it, style = MaterialTheme.typography.bodyMedium, color = rx.secondary) }
         }
-        Row(Modifier.padding(top = 6.dp).fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceBetween) {
+        FlowRow(Modifier.padding(top = 6.dp).fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.SpaceEvenly) {
             EdgeColor.entries.forEach { e ->
                 val on = s.activeEdgeColor == e
                 val source = remember { MutableInteractionSource() }
                 val color = edgeTone(e, t)
                 val ring by animateColorAsState(if (on) color else Color.Transparent, moving(Motion.tint()), label = "edge color")
-                Box(Modifier.weight(1f).height(44.dp).springy(source, 0.85f).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(false); onPick(e) }.semantics { contentDescription = e.name }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(44.dp).springy(source, 0.85f).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(false); onPick(e) }.semantics { contentDescription = e.name }, contentAlignment = Alignment.Center) {
                     Box(Modifier.size(32.dp).border(2.dp, ring, CircleShape).padding(5.dp).clip(CircleShape).background(color))
                 }
             }

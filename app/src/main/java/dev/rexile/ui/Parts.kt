@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.*
@@ -89,23 +90,39 @@ internal fun RexDialog(
     onClose: () -> Unit, title: String, text: String? = null, icon: ImageVector? = null, confirm: String? = null, danger: Boolean = false, enabled: Boolean = true, dismiss: String? = "Cancel",
     onDismiss: () -> Unit = onClose, onConfirm: () -> Unit = {}, content: @Composable (ColumnScope.() -> Unit)? = null,
 ) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-    Box(Modifier.fillMaxSize().clickable(null, null, onClick = onClose).safeDrawingPadding().imePadding().padding(22.dp), contentAlignment = Alignment.Center) {
+    // Keep actions reachable even when the keyboard leaves only a strip of the window.
+    val scroll = rememberScrollState()
+    BoxWithConstraints(
+        Modifier.fillMaxSize().clickable(null, null, onClick = onClose).safeDrawingPadding().imePadding().padding(horizontal = 18.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val tight = maxHeight < 360.dp * LocalDensity.current.fontScale
+        val stack = minOf(maxWidth, 420.dp) < 310.dp * LocalDensity.current.fontScale ||
+            maxOf(confirm.orEmpty().length, dismiss.orEmpty().length) > 15
         Floating(
-            Modifier.play(Unit, spring(0.72f, 520f), first = true) { k -> scaleX = 0.9f + 0.1f * k; scaleY = scaleX; alpha = (k * 1.8f).coerceIn(0f, 1f) }.widthIn(max = 420.dp).fillMaxWidth().clickable(null, null) {},
+            Modifier.play(Unit, spring(0.84f, 600f), first = true) { k -> scaleX = 0.94f + 0.06f * k; scaleY = scaleX; alpha = (k * 1.8f).coerceIn(0f, 1f) }
+                .widthIn(max = 420.dp).fillMaxWidth().clickable(null, null) {},
             RoundedCornerShape(30.dp), elevation = 24.dp,
         ) {
-            Column(Modifier.padding(horizontal = 22.dp).padding(top = 24.dp, bottom = 18.dp)) {
-                if (icon != null) Box(Modifier.padding(bottom = 14.dp).size(46.dp).clip(CircleShape).background(if (danger) rx.dangerSoft else rx.accentSoft), contentAlignment = Alignment.Center) {
+            Column(Modifier.then(if (tight) Modifier.verticalScroll(scroll) else Modifier)
+                .padding(horizontal = 20.dp).padding(top = if (tight) 14.dp else 24.dp, bottom = 18.dp)) {
+                if (icon != null && !tight) Box(Modifier.padding(bottom = 14.dp).size(46.dp).clip(CircleShape).background(if (danger) rx.dangerSoft else rx.accentSoft), contentAlignment = Alignment.Center) {
                     Icon(icon, null, Modifier.popIn().size(21.dp), tint = if (danger) rx.danger else rx.accent)
                 }
                 Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Column(if (tight) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                     if (text != null) Text(text, Modifier.padding(top = 7.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
-                    if (content != null) { Spacer(Modifier.height(16.dp)); content() }
+                    if (content != null) { Spacer(Modifier.height(if (tight) 10.dp else 16.dp)); content() }
                 }
-                if (confirm != null || dismiss != null) Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (dismiss != null) BigButton(dismiss, onDismiss, Modifier.weight(1f), main = false, height = 48.dp)
-                    if (confirm != null) BigButton(confirm, onConfirm, Modifier.weight(1f), danger = danger, enabled = enabled, height = 48.dp)
+                if (confirm != null || dismiss != null) {
+                    val actions = Modifier.fillMaxWidth().padding(top = if (tight) 12.dp else 22.dp)
+                    if (stack) Column(actions, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (confirm != null) BigButton(confirm, onConfirm, Modifier.fillMaxWidth(), danger = danger, enabled = enabled, height = 48.dp)
+                        if (dismiss != null) BigButton(dismiss, onDismiss, Modifier.fillMaxWidth(), main = false, height = 48.dp)
+                    } else Row(actions, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (dismiss != null) BigButton(dismiss, onDismiss, Modifier.weight(1f), main = false, height = 48.dp)
+                        if (confirm != null) BigButton(confirm, onConfirm, Modifier.weight(1f), danger = danger, enabled = enabled, height = 48.dp)
+                    }
                 }
             }
         }
@@ -133,6 +150,9 @@ internal fun RexField(
     val thick by animateFloatAsState(if (focused || error != null) 1.6f else 1f, moving(Motion.tint()), label = "edge width")
     val shape = RoundedCornerShape(18.dp)
     val ink = if (error != null) rx.danger else if (focused) rx.accent else rx.secondary
+    val labelStyle = MaterialTheme.typography.labelMedium
+    val labelHeight = with(LocalDensity.current) { labelStyle.lineHeight.toDp() }
+    val labelScale = if (LocalDensity.current.fontScale > 1.2f) 1.12f else 1.28f
     Column(modifier.fillMaxWidth().shake(error)) {
         BasicTextField(
             shownText, { typed = it; if (it.text != value) onChange(it.text) }, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = label; if (error != null) error(error) },
@@ -144,16 +164,16 @@ internal fun RexField(
             decorationBox = { inner ->
                 Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).clip(shape).background(container).border(thick.dp, edge, shape).padding(start = 16.dp, end = if (secret || trailing != null) 4.dp else 16.dp), verticalAlignment = if (lines == 1) Alignment.CenterVertically else Alignment.Top) {
                     if (icon != null) Icon(icon, null, Modifier.padding(end = 13.dp).then(if (lines > 1) Modifier.padding(top = 19.dp) else Modifier).size(19.dp), tint = ink)
-                    Box(Modifier.weight(1f).padding(top = 25.dp, bottom = 9.dp)) {
+                    Box(Modifier.weight(1f).padding(top = 9.dp + labelHeight, bottom = 9.dp)) {
                         // It has the size of the small label, and is drawn larger while it stands in for the text.
                         Text(
                             label, Modifier.graphicsLayer {
                                 val k = up.value
                                 transformOrigin = TransformOrigin(if (rtl) 1f else 0f, 0.5f)
-                                scaleX = 1.32f - 0.32f * k
+                                scaleX = 1f + (labelScale - 1f) * (1f - k)
                                 scaleY = scaleX
-                                translationY = -6.dp.toPx() - 10.dp.toPx() * k
-                            }, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1,
+                                translationY = -labelHeight.toPx() * (0.36f + 0.64f * k)
+                            }.clearAndSetSemantics {}, style = labelStyle, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
                         if (value.isEmpty() && hint.isNotEmpty()) Text(hint, Modifier.graphicsLayer { alpha = (up.value * 2 - 1).coerceIn(0f, 1f) }.clearAndSetSemantics {}, style = MaterialTheme.typography.bodyLarge, color = rx.tertiary, maxLines = lines, overflow = TextOverflow.Ellipsis)
                         inner()
@@ -173,7 +193,7 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, hint: String
     value, onChange, modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = hint }, singleLine = true, cursorBrush = SolidColor(rx.accent),
     textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content), keyboardOptions = KeyboardOptions(autoCorrectEnabled = false, imeAction = ImeAction.Search), keyboardActions = KeyboardActions { onAction(); defaultKeyboardAction(ImeAction.Done) },
     decorationBox = { inner ->
-        Row(Modifier.fillMaxWidth().height(50.dp).clip(CircleShape).background(container).padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(CircleShape).background(container).padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Glyphs.Search, null, Modifier.size(18.dp), tint = rx.secondary)
             Box(Modifier.weight(1f).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) Text(hint, Modifier.clearAndSetSemantics {}, color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)

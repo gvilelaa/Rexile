@@ -7,7 +7,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -20,10 +19,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -33,6 +34,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -44,12 +47,9 @@ import dev.rexile.term.*
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private class Shelf(val title: String, val themes: List<TermTheme>)
-
-/** Every theme as a small terminal. A tap puts it on, and the app takes its colors from under the finger. */
+/** Browsing never changes the terminal or its connection to Rex. Only an explicit choice does. */
 @Composable
 internal fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     val customs by c.graph.store.themes.flow.collectAsStateWithLifecycle()
@@ -60,111 +60,242 @@ internal fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings
     val now = c.graph.isDark(s)
     val dark = desk.themeDark ?: now
     val query = desk.themeQuery
-    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) importTheme(c, uri) }
-    val folded = remember(grid) { { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 110 } }
+    val edge = with(LocalDensity.current) { 44.dp.toPx() }
+    val folded = remember(grid, edge) { { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > edge } }
+    val showSearch by remember(grid, edge) {
+        derivedStateOf { grid.firstVisibleItemIndex > 1 || grid.firstVisibleItemIndex == 1 && grid.firstVisibleItemScrollOffset > edge }
+    }
+    val search = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    var focusSearch by remember { mutableStateOf(false) }
+    val feel = LocalFeel.current
     var add by remember { mutableStateOf(false) }
+    var order by rememberSaveable { mutableStateOf(ThemeOrder.Recommended) }
+    var pin by rememberSaveable { mutableStateOf<String?>(null) }
+    val catalog by produceState<ThemeCatalog?>(null, customs) {
+        value = withContext(Dispatchers.Default) { ThemeCatalog(c.graph.themes()) }
+    }
+    val chosen = if (dark) s.darkTheme else s.lightTheme
+    // Keep the order stable under the finger after applying a theme.
+    val recent = remember(dark) { listOf(chosen) + s.recentThemes }
+    val results = remember(catalog, dark, query, order) { catalog?.find(query, dark, order, recent) }
+    val current = catalog?.byName?.get(chosen) ?: Themes.builtIn[if (dark) 0 else 1]
+    val pinned = catalog?.byName?.get(pin)
+    var preview by rememberSaveable { mutableStateOf<String?>(null) }
+    fun added(theme: TermTheme?) {
+        requireNotNull(theme) { "That isn’t a theme. It needs at least a background and a foreground color." }
+        val saved = theme.copy(name = freeName(c, theme.name))
+        c.graph.store.themes.update { it + saved }
+        desk.themeDark = saved.isDark
+        desk.themeQuery = ""
+        order = ThemeOrder.Recommended
+        grid.requestScrollToItem(1)
+        preview = saved.name
+        c.toast("Added ${saved.name}")
+    }
+    val import = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) c.attempt { added(withContext(Dispatchers.IO) { importTheme(c, uri) }) }
+    }
+    val board = rememberBoard(c)
+    fun use(t: TermTheme) {
+        focus.clearFocus()
+        feel(Feel.Confirm)
+        set { it.withTheme(t) }
+        if (t.isDark != now) c.toast("Set ${t.name} for ${if (t.isDark) "dark" else "light"} mode")
+    }
+    fun pinForComparison(t: TermTheme) {
+        pin = t.name
+        c.toast("Pinned ${t.name}. Choose another theme to compare.")
+    }
+    fun changeMode(toDark: Boolean) {
+        focus.clearFocus()
+        if (dark != toDark) {
+            desk.themeDark = toDark
+            if (grid.firstVisibleItemIndex > 1) grid.requestScrollToItem(1)
+        }
+    }
     Leaf(c, "themes", "Themes", scroll = false, folded = folded, width = 1_080.dp, actions = {
+        if (showSearch && results != null) RoundButton(Glyphs.Search, "Search themes", {
+            focusSearch = true
+            grid.requestScrollToItem(1)
+        }, Modifier.padding(end = 8.dp), size = 44.dp)
         Box {
             RoundButton(Glyphs.Plus, "Add a theme", { add = true }, size = 44.dp)
             Menu(add, { add = false }) {
-                item("New from current", Glyphs.Copy) { c.push(Screen.ThemeEditor(if (dark) s.darkTheme else s.lightTheme, duplicate = true)) }
+                item("New from current", Glyphs.Copy) { c.push(Screen.ThemeEditor(if (catalog == null) chosen else current.name, duplicate = true)) }
                 item("Import Ghostty or iTerm", Glyphs.File) { import.launch(arrayOf("*/*")) }
                 item("Paste a Ghostty theme", Glyphs.Paste) {
-                    val clip = c.context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
-                    val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(c.context)?.toString().orEmpty()
-                    save(c, Themes.fromGhostty(freeName(c, "Pasted theme"), text))
+                    c.attempt {
+                        val clip = c.context.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+                        val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+                        added(withContext(Dispatchers.IO) {
+                            val text = item?.coerceToText(c.context)?.toString().orEmpty()
+                            Themes.fromGhostty("Pasted theme", text)
+                        })
+                    }
                 }
             }
         }
     }) {
-        val all by produceState<List<TermTheme>?>(null, customs) { value = withContext(Dispatchers.Default) { c.graph.themes() } }
-        val words = remember(query) { query.trim().lowercase().split(' ').filter(String::isNotEmpty) }
-        val chosen = if (dark) s.darkTheme else s.lightTheme
-        // As it was on the way in, so that a tap doesn't move the theme that it's on.
-        val recent = remember(dark) { (listOf(chosen) + (s.recentThemes - chosen)).take(8) }
-        val shelves = remember(all, dark, words) {
-            val list = all.orEmpty().filter { it.isDark == dark && (words.isEmpty() || it.name.lowercase().let { name -> words.all { w -> w in name } }) }
-            val (own, bundled) = list.partition { it.custom }
-            val (known, rest) = bundled.partition { t -> t.name in Themes.popular || Themes.builtIn.any { it.name == t.name } }
-            // One that's by itself has a place of its own only if it would be hard to find among the rest.
-            val used = if (words.isEmpty()) recent.mapNotNull { n -> list.firstOrNull { it.name == n } }.takeIf { l -> l.size > 1 || l.any { it in rest } }.orEmpty() else emptyList()
-            listOf(Shelf("Recently used", used), Shelf("Your themes", own), Shelf("Popular", known), Shelf("All themes", rest)).filter { it.themes.isNotEmpty() }
+        if (results == null) {
+            PageTitle("Themes")
+            Skeleton(Modifier.fillMaxWidth().height(76.dp), 22.dp)
+            Spacer(Modifier.height(24.dp))
+            Skeleton(Modifier.fillMaxWidth().height(50.dp), 25.dp)
+            Spacer(Modifier.height(12.dp))
+            Skeleton(Modifier.fillMaxWidth().height(42.dp), 13.dp)
+            return@Leaf
         }
-        // What each cell of the grid is, for the letter next to the thumb.
-        val cells = remember(shelves) { listOf("") + shelves.flatMap { shelf -> listOf(shelf.title) + shelf.themes.map { if (shelf.title == "All themes") it.name.take(1).uppercase() else shelf.title } } }
-        val board = rememberBoard(c)
-        Box(Modifier.fillMaxSize()) {
+        val minWidth = if (LocalDensity.current.fontScale > 1.3f) 178.dp else if (LocalBeside.current) 158.dp else 134.dp
+        Box(Modifier.fillMaxSize().imePadding()) {
             LazyVerticalGrid(
-                GridCells.Adaptive(if (LocalBeside.current) 164.dp else 150.dp), Modifier.fillMaxSize().imePadding(), grid, contentPadding = PaddingValues(top = 6.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp),
+                GridCells.Adaptive(minWidth), Modifier.fillMaxSize(), grid,
+                contentPadding = PaddingValues(top = 6.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 item("head", { GridItemSpan(maxLineSpan) }) {
                     Column {
                         PageTitle("Themes")
-                        Group(footer = "Uses the theme that Rex has on your Mac or PC, each time Rexile connects. Choosing one below turns this off.") {
-                            ToggleRow("Match Rex on Your Computer", s.followRex, if (s.followRex && s.rexFrom.isNotEmpty()) "Now from ${s.rexFrom}" else null) { on ->
+                        Group {
+                            val source = when {
+                                !s.followRex -> "Use your computer’s theme when Rexile connects."
+                                s.rexScheme.isEmpty() -> "Waiting for a terminal on your computer."
+                                s.rexFrom.isNotEmpty() -> "Now from ${s.rexFrom}"
+                                else -> null
+                            }
+                            ToggleRow("Match Rex on Your Computer", s.followRex, source) { on ->
                                 if (!on) set { it.copy(followRex = false) } else c.attempt {
                                     if (c.graph.followRex()) desk.themeDark = c.graph.isDark()
                                     else c.toast("No theme found yet. Open a terminal in Rex on your computer.")
                                 }
                             }
                         }
-                        SearchField(query, { desk.themeQuery = it }, "Search themes", Modifier.padding(bottom = 12.dp))
-                        Segments(listOf(false to "Light", true to "Dark"), dark, { desk.themeDark = it })
-                        Reveal(dark != now) { OtherMode(dark) { set { it.copy(colorScheme = if (dark) ColorSchemePref.Dark else ColorSchemePref.Light) } } }
                     }
                 }
-                shelves.forEach { shelf ->
+                item("controls", { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Row(Modifier.padding(bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            SearchField(query, {
+                                desk.themeQuery = it
+                                grid.requestScrollToItem(1)
+                            }, "Search themes", Modifier.weight(1f), focus = search, onAction = { focus.clearFocus() })
+                            if (focusSearch) LaunchedEffect(search) {
+                                search.requestFocus()
+                                focusSearch = false
+                            }
+                            ThemeSort(order) { order = it }
+                        }
+                        Segments(listOf(false to "Light · ${results.light}", true to "Dark · ${results.dark}"), dark, ::changeMode)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(if (pinned != null) Glyphs.Pin else Glyphs.SquareSplitHorizontal, null, Modifier.size(16.dp), tint = if (pinned != null) rx.accent else rx.secondary)
+                            Text("Tap to compare with ${(pinned ?: current).name}", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            if (pinned != null) IconTap(Glyphs.Close, "Unpin ${pinned.name}", { pin = null }, size = 16.dp)
+                        }
+                        if (dark != now) OtherMode(dark) { set { it.copy(colorScheme = if (dark) ColorSchemePref.Dark else ColorSchemePref.Light) } }
+                    }
+                }
+                results.shelves.forEach { shelf ->
                     item("title ${shelf.title}", { GridItemSpan(maxLineSpan) }, "title") {
-                        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 18.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(shelf.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-                            Text("${shelf.themes.size}", Modifier.padding(start = 9.dp), style = MaterialTheme.typography.bodyMedium, color = rx.tertiary)
+                        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(shelf.title, Modifier.weight(1f, fill = false).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                            Text("${shelf.themes.size}", Modifier.padding(start = 9.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
                         }
                     }
-                    items(shelf.themes, { "${shelf.title} ${it.name}" }, contentType = { "theme" }) { t -> ThemeCard(c, t, board, t.name == chosen) { set { it.withTheme(t) } } }
+                    items(shelf.themes, { "${shelf.title} ${it.name}" }, contentType = { "theme" }) { t ->
+                        val isPinned = t.name == pinned?.name
+                        ThemeCard(c, t, board, t.name == current.name, isPinned, order == ThemeOrder.Contrast, s.followRex,
+                            onPreview = { focus.clearFocus(); preview = t.name },
+                            onPin = { if (isPinned) pin = null else pinForComparison(t) },
+                            onUse = { use(t) },
+                        )
+                    }
                 }
-                if (all != null && shelves.isEmpty()) item("none", { GridItemSpan(maxLineSpan) }) { EmptyState("No theme matches “${query.trim()}”", if (dark) "Look among the light ones too." else "Look among the dark ones too.") }
+                if (results.shelves.isEmpty()) item("none", { GridItemSpan(maxLineSpan) }) {
+                    val other = if (dark) results.light else results.dark
+                    val mode = if (dark) "light" else "dark"
+                    EmptyState("No matching themes", if (other > 0) "Found $other in $mode mode." else "Try a shorter name or clear the search.", size = 76.dp) {
+                        if (other > 0) BigButton("Show $mode themes", { changeMode(!dark) }, main = false)
+                        else BigButton("Clear search", { desk.themeQuery = ""; focus.clearFocus(); grid.requestScrollToItem(1) }, main = false)
+                    }
+                }
             }
-            if (cells.size > 60) Thumb(grid, cells, Modifier.align(Alignment.TopEnd).offset(x = 16.dp))
+            if (results.labels.size > 60) Thumb(grid, results.labels, Modifier.align(Alignment.TopEnd).offset(x = 16.dp))
+        }
+        val comparison = remember(results, preview, pinned, current) { preview?.let { results.compare(it, pinned ?: current) } }
+        if (comparison != null) {
+            ThemePreviewSheet(comparison, current.name, board, s.followRex, now == dark,
+                onClose = { preview = null }, onPin = ::pinForComparison, onUse = ::use)
         }
     }
 }
 
-/** Says when a theme from the other half shows, because choosing one changes nothing on screen. */
 @Composable
-private fun OtherMode(dark: Boolean, onSwitch: () -> Unit) = Row(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(rx.card).padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-    Icon(if (dark) Glyphs.Moon else Glyphs.Sun, null, Modifier.size(18.dp), tint = rx.secondary)
-    Text(if (dark) "For when the app is dark. It’s light now." else "For when the app is light. It’s dark now.", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
-    BigButton(if (dark) "Go dark" else "Go light", onSwitch, main = false, height = 38.dp)
+private fun ThemeSort(order: ThemeOrder, onSort: (ThemeOrder) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        RoundButton(Glyphs.Filter, "Sort themes. ${order.title}", { open = true }, size = 48.dp, badge = order != ThemeOrder.Recommended)
+        Menu(open, { open = false }) {
+            ThemeOrder.entries.forEach { option ->
+                item(option.title, if (option == order) Glyphs.Check else null) { onSort(option) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OtherMode(dark: Boolean, onSwitch: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(rx.card).padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text(if (dark) "Rexile is in light mode." else "Rexile is in dark mode.", Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
+    BigButton(if (dark) "Go dark" else "Go light", onSwitch, main = false, height = 44.dp)
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ThemeCard(c: Controller, t: TermTheme, board: Board, on: Boolean, onPick: () -> Unit) {
+private fun ThemeCard(
+    c: Controller, t: TermTheme, board: Board, on: Boolean, pinned: Boolean, showContrast: Boolean, follow: Boolean,
+    onPreview: () -> Unit, onPin: () -> Unit, onUse: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     val source = remember { MutableInteractionSource() }
-    val tap = LocalTap.current
     val feel = LocalFeel.current
     val edge by animateColorAsState(if (on) rx.accent else Color.Transparent, moving(Motion.tint()), label = "theme")
-    val line = rx.strokeSubtle
-    Column {
-        Box(
-            Modifier.springy(source, 0.95f).semantics { contentDescription = t.name; selected = on; role = Role.RadioButton }.combinedClickable(source, null, onLongClickLabel = "Options", onLongClick = { feel(Feel.Lift); menu = true }) { tap(false); onPick() }
-                .border(2.5.dp, edge, RoundedCornerShape(20.dp)).padding(4.5.dp),
-        ) {
-            Box(Modifier.fillMaxWidth().height(116.dp).clip(RoundedCornerShape(15.dp)).drawBehind { drawRect(Color(t.background)); board.small(this, t) }.border(0.75.dp, line, RoundedCornerShape(15.dp)))
-            if (on) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).popIn().size(24.dp).clip(CircleShape).background(rx.accent), Alignment.Center) { Icon(Glyphs.Check, null, Modifier.size(14.dp), tint = rx.onAccent) }
+    val ratio = if (showContrast) remember(t) { "%.1f:1".format(contrast(t.foreground, t.background)) } else null
+    Column(
+        Modifier.semantics {
+            contentDescription = listOfNotNull(t.name, if (pinned) "Pinned" else null, ratio?.let { "Text contrast $it" }).joinToString(", ")
+            selected = on
+        }.combinedClickable(source, null, role = Role.Button, onClickLabel = "Preview theme", onLongClickLabel = "Options",
+            hapticFeedbackEnabled = false, onLongClick = { feel(Feel.Lift); menu = true }) { feel(Feel.Key); onPreview() },
+    ) {
+        Box(Modifier.springy(source, 0.95f).border(2.5.dp, edge, RoundedCornerShape(20.dp)).padding(4.5.dp)) {
+            val shape = RoundedCornerShape(15.dp)
+            Box(Modifier.fillMaxWidth().height(116.dp).clip(shape).drawBehind { drawRect(Color(t.background)); board.small(this, t) }.border(0.75.dp, rx.strokeSubtle, shape))
+            if (on || pinned) Box(
+                Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 22.dp).popIn().size(24.dp).clip(CircleShape).background(rx.accent), Alignment.Center,
+            ) { Icon(if (pinned) Glyphs.Pin else Glyphs.Check, null, Modifier.size(14.dp), tint = rx.onAccent) }
         }
         Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(t.name, Modifier.weight(1f).clearAndSetSemantics {}, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 17.sp), color = if (on) rx.content else rx.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).clearAndSetSemantics {}) {
+                Text(t.name, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, lineHeight = 17.sp), color = if (on) rx.content else rx.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                if (ratio != null) Text(ratio, style = MaterialTheme.typography.labelMedium, color = rx.secondary)
+            }
             Box {
-                IconTap(Glyphs.More, "Options for ${t.name}", { menu = true }, size = 17.dp, tint = rx.tertiary)
+                IconTap(Glyphs.More, "Options for ${t.name}", { menu = true }, size = 17.dp, tint = rx.secondary)
                 Menu(menu, { menu = false }) {
+                    item(if (t.isDark) "Use for dark mode" else "Use for light mode", Glyphs.Check,
+                        note = if (follow) "Turns off Match Rex" else null, onClick = onUse)
+                    item(if (pinned) "Unpin" else "Pin for comparison", Glyphs.Pin, onClick = onPin)
                     if (t.custom) item("Edit", Glyphs.Pencil) { c.push(Screen.ThemeEditor(t.name, duplicate = false)) }
                     item("Duplicate and edit", Glyphs.Copy) { c.push(Screen.ThemeEditor(t.name, duplicate = true)) }
                     item("Copy as Ghostty theme", Glyphs.External) { c.copy(Themes.toGhostty(t)) }
                     if (t.custom) item("Delete", Glyphs.Trash, danger = true) {
-                        c.confirm = Confirm("Delete ${t.name}?", "Copy it as a Ghostty theme first if you want to keep it.", "Delete") { c.graph.store.themes.update { l -> l.filterNot { it.name == t.name } } }
+                        c.confirm = Confirm("Delete ${t.name}?", "Copy it as a Ghostty theme first if you want to keep it.", "Delete") {
+                            c.graph.store.updateSettings { it.withoutTheme(t.name) }
+                            c.graph.store.themes.update { l -> l.filterNot { it.name == t.name } }
+                            if (pinned) onPin()
+                        }
                     }
                 }
             }
@@ -175,13 +306,13 @@ private fun ThemeCard(c: Controller, t: TermTheme, board: Board, on: Boolean, on
 /** Takes hold of the whole list at once. It comes when the list moves, and says where in it one is. */
 @Composable
 private fun Thumb(grid: LazyGridState, cells: List<String>, modifier: Modifier) = BoxWithConstraints(modifier.fillMaxHeight().width(120.dp)) {
-    val scope = rememberCoroutineScope()
     val feel = LocalFeel.current
     var held by remember { mutableStateOf(false) }
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(grid.isScrollInProgress, held) { if (grid.isScrollInProgress || held) shown = true else { delay(1_100); shown = false } }
     val k = animateFloatAsState(if (shown) 1f else 0f, moving(tween(200)), label = "thumb")
     val wide = animateFloatAsState(if (held) 1f else 0f, moving(tween(140)), label = "held")
+    if (maxHeight < 180.dp) return@BoxWithConstraints
     val run = constraints.maxHeight.toFloat()
     val list by rememberUpdatedState(cells)
     fun last() = (grid.layoutInfo.totalItemsCount - grid.layoutInfo.visibleItemsInfo.size).coerceAtLeast(1)
@@ -194,7 +325,7 @@ private fun Thumb(grid: LazyGridState, cells: List<String>, modifier: Modifier) 
             val room = run - 56.dp.toPx() - 90.dp.toPx()
             translationY = 20.dp.toPx() + room * (if (held) pull.floatValue else (grid.firstVisibleItemIndex / last().toFloat()).coerceIn(0f, 1f))
             alpha = k.value
-        }.systemGestureExclusion().size(34.dp, 56.dp).clearAndSetSemantics {}.pointerInput(grid) {
+        }.systemGestureExclusion().size(44.dp, 56.dp).clearAndSetSemantics {}.pointerInput(grid, run) {
             val room = run - 56.dp.toPx() - 90.dp.toPx()
             detectVerticalDragGestures({ held = true; pull.floatValue = (grid.firstVisibleItemIndex / last().toFloat()).coerceIn(0f, 1f); feel(Feel.Lift) }, { held = false }, { held = false }) { e, d ->
                 e.consume()
@@ -202,33 +333,20 @@ private fun Thumb(grid: LazyGridState, cells: List<String>, modifier: Modifier) 
                 pull.floatValue = (pull.floatValue + d / room).coerceIn(0f, 1f)
                 val to = (pull.floatValue * last()).roundToInt()
                 if (list.getOrNull(to) != was) feel(Feel.Tick)
-                scope.launch { grid.scrollToItem(to) }
+                grid.requestScrollToItem(to)
             }
         }.drawBehind {
             val w = (4 + 3 * wide.value).dp.toPx()
             drawRoundRect(color, Offset(size.width - w - 5.dp.toPx(), 4.dp.toPx()), Size(w, size.height - 8.dp.toPx()), CornerRadius(w / 2))
         },
     )
-    if (held) Floating(Modifier.align(Alignment.TopEnd).graphicsLayer { translationY = 20.dp.toPx() + (run - 146.dp.toPx()) * pull.floatValue + 6.dp.toPx(); translationX = -34.dp.toPx() }.popIn(), RoundedCornerShape(14.dp), elevation = 10.dp) {
+    if (held) Floating(Modifier.align(Alignment.TopEnd).graphicsLayer { translationY = 20.dp.toPx() + (run - 146.dp.toPx()) * pull.floatValue + 6.dp.toPx(); translationX = -44.dp.toPx() }.popIn(), RoundedCornerShape(14.dp), elevation = 10.dp) {
         val at by remember { derivedStateOf { list.getOrNull((pull.floatValue * last()).roundToInt()).orEmpty().ifEmpty { "Top" } } }
         Text(at, Modifier.widthIn(min = 44.dp).padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false)
     }
 }
 
 // ---- The picture of a theme ----
-
-/** The colors of a theme by the names that the editor has for them. */
-internal val colorNames = listOf("Black", "Red", "Green", "Yellow", "Blue", "Magenta", "Cyan", "White").let { l -> l + l.map { "Bright $it" } }
-
-internal fun TermTheme.named(k: String): Int = when (k) {
-    "Background" -> background
-    "Foreground" -> foreground
-    "Cursor" -> cursor
-    "Cursor text" -> cursorText ?: background
-    "Selection" -> selectionFill
-    "Selected text" -> selectionText ?: foreground
-    else -> ansi[colorNames.indexOf(k)]
-}
 
 /** Text on the picture, and which of the theme's colors it has. */
 internal class Run(val row: Int, val col: Int, val text: String, val ink: String, val back: String? = null)
@@ -242,33 +360,42 @@ private fun ink(text: String, ink: String, back: String? = null) = Triple(text, 
 
 private val smallRuns = runs(
     listOf(ink("~/rexile", "Green"), ink(" ❯ ", "Blue"), ink("git diff", "Foreground")),
-    listOf(ink("- let agents = 1", "Red")),
-    listOf(ink("+ let agents = 9", "Green")),
-    listOf(ink("# note  ", "Bright Black"), ink("cyan ", "Cyan"), ink("pink", "Magenta")),
+    listOf(ink("- val retries = 1", "Red")),
+    listOf(ink("+ val retries = 3", "Green")),
+    listOf(ink(" M ", "Bright Black"), ink("src/", "Cyan"), ink("Client.kt", "Magenta")),
     listOf(ink("2 waiting ", "Yellow"), ink(" ", "Cursor text", "Cursor")),
 )
 
 internal val largeRuns = runs(
     listOf(ink("~/rexile", "Green"), ink(" main", "Magenta"), ink(" ❯ ", "Blue"), ink("git diff", "Foreground")),
-    listOf(ink("- let agents = 1", "Red"), ink("  # one", "Bright Black")),
-    listOf(ink("+ let agents = 9", "Green"), ink("  # more", "Bright Black")),
-    listOf(ink("2 waiting", "Yellow"), ink("  docs/", "Cyan"), ink("  "  , "Foreground"), ink(" selected ", "Selected text", "Selection")),
-    listOf(ink("Red ", "Bright Red"), ink("Grn ", "Bright Green"), ink("Yel ", "Bright Yellow"), ink("Blu ", "Bright Blue"), ink("Mag ", "Bright Magenta"), ink("Cyn ", "Bright Cyan"), ink("Wht", "Bright White")),
-    listOf(ink("~/rexile", "Green"), ink(" ❯ ", "Blue"), ink("cla", "Foreground"), ink("u", "Cursor text", "Cursor"), ink("de", "White")),
+    listOf(ink("- val retries = 1", "Red"), ink("  // old", "Bright Black")),
+    listOf(ink("+ val retries = 3", "Green"), ink("  // new", "Bright Black")),
+    listOf(ink(" M ", "Bright Yellow"), ink("src/", "Cyan"), ink("Client.kt", "Selected text", "Selection"), ink("  +1", "Bright Green"), ink(" -1", "Bright Red")),
+    listOf(ink("12 ", "Bright Cyan"), ink("passed", "Bright White"), ink(" · ", "Bright Blue"), ink("2 ", "Bright Magenta"), ink("waiting", "Yellow")),
+    listOf(ink("~/rexile", "Green"), ink(" ❯ ", "Blue"), ink("git ", "Foreground"), ink("s", "Cursor text", "Cursor"), ink("tatus", "White")),
 )
 
 /** Draws themes as small terminals. All of them share one paint, so that hundreds can fly past. */
-internal class Board(faces: TermTypefaces) {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { typeface = faces.regular; textSize = 100f }
-    private val advance = paint.measureText("M") / 100f
+internal class Board(face: android.graphics.Typeface) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { typeface = face; textSize = 100f }
+    private val advance = (paint.measureText("M") / 100f).takeIf { it > 0f } ?: 0.6f
 
     fun small(d: DrawScope, t: TermTheme) = with(d) {
         val x = 11.dp.toPx()
         val room = size.width - x * 2
+        if (room <= 21.dp.toPx()) return@with
         draw(this, t, smallRuns, Offset(x, 9.dp.toPx()), minOf(10.dp.toPx(), room / (19 * advance)), 1.5f)
+        palette(this, t, x, size.height - 16.dp.toPx())
+    }
+
+    fun palette(d: DrawScope, t: TermTheme, x: Float, y: Float, bright: Boolean = false) = with(d) {
         val gap = 3.dp.toPx()
-        val w = (room - gap * 7) / 8
-        repeat(8) { i -> drawRoundRect(Color(t.ansi[i]), Offset(x + i * (w + gap), size.height - 16.dp.toPx()), Size(w, 6.dp.toPx()), CornerRadius(3.dp.toPx())) }
+        val w = (size.width - x * 2 - gap * 7) / 8
+        if (w <= 0f) return@with
+        repeat(8) { i ->
+            val color = t.ansi[if (bright) i + 8 else i]
+            drawRoundRect(Color(color), Offset(x + i * (w + gap), y), Size(w, gap * 2), CornerRadius(gap))
+        }
     }
 
     fun cell(text: Float, line: Float) = Size(advance * text, text * line)
@@ -289,33 +416,35 @@ internal class Board(faces: TermTypefaces) {
 @Composable
 internal fun rememberBoard(c: Controller): Board {
     val context = LocalContext.current
-    return remember { Board(Fonts.load(context, c.graph.store.fontDir, Fonts.bundled[0])) }
+    val settings by c.graph.settings.collectAsStateWithLifecycle()
+    val font = settings.font
+    val board by produceState(remember { Board(android.graphics.Typeface.MONOSPACE) }, font) {
+        value = withContext(Dispatchers.IO) { Board(Fonts.load(context, c.graph.store.fontDir, font).regular) }
+    }
+    return board
 }
 
 // ---- Adding themes ----
 
 internal fun freeName(c: Controller, base: String): String {
-    val taken = c.graph.themes().map { it.name }.toSet()
-    return if (base !in taken) base else (2..999).map { "$base $it" }.first { it !in taken }
+    val own = c.graph.store.themes.value
+    return generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }
+        .first { name -> own.none { it.name == name } && Themes.find(name) == null }
 }
 
-private fun save(c: Controller, t: TermTheme?) {
-    if (t == null) {
-        c.attempt { throw IllegalArgumentException("That isn’t a theme. It needs at least a background and a foreground color.") }
-        return
-    }
-    c.graph.store.themes.update { it + t }
-    c.graph.store.updateSettings { it.withTheme(t) }
-    c.toast("Added ${t.name}")
-}
-
-private fun importTheme(c: Controller, uri: Uri) {
+/** Reading a document may wait for its provider. Only the final name and the save belong on the UI thread. */
+private fun importTheme(c: Controller, uri: Uri): TermTheme? {
     val r = c.context.contentResolver
-    val name = r.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: "Imported theme"
-    val data = runCatching { r.openInputStream(uri)?.use { it.readNBytesCompat(1 shl 20) } }.getOrNull() ?: return
-    val base = freeName(c, name.removeSuffix(".itermcolors").removeSuffix(".conf"))
+    val name = runCatching {
+        r.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+    }.getOrNull().orEmpty()
+    val data = runCatching { r.openInputStream(uri)?.use { it.readNBytesCompat(1 shl 20) } }.getOrNull()
+        ?: throw IllegalArgumentException("Couldn’t read this file. Try another copy.")
+    val base = name.removeSuffix(".itermcolors").removeSuffix(".conf").trim().ifEmpty { "Imported theme" }
     val head = data.decodeToString(0, minOf(200, data.size))
-    save(c, if (name.endsWith(".itermcolors") || head.contains("<plist") || head.startsWith("<?xml")) Themes.fromIterm(base, data) else Themes.fromGhostty(base, data.decodeToString()))
+    return if (name.endsWith(".itermcolors", ignoreCase = true) || head.contains("<plist") || head.startsWith("<?xml")) {
+        Themes.fromIterm(base, data)
+    } else Themes.fromGhostty(base, data.decodeToString())
 }
 
 private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {

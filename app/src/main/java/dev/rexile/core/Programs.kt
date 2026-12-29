@@ -21,13 +21,13 @@ object Programs {
         }
         tile("Pi", "pi", R.drawable.program_pi, "pi", "pi-coding-agent", "pi-agent", agent = true)
         tile("Claude Code", "claude", R.drawable.program_claude_code, "claude-code", "claude code", "@anthropic-ai/claude-code", agent = true)
-        tile("Codex", "codex", R.drawable.program_codex, "codex", "codex-cli", "openai-codex", "@openai/codex", agent = true)
+        tile("Codex", "codex", R.drawable.program_codex, "codex", "codex-cli", "openai-codex", "openai.codex", "@openai/codex", agent = true)
         tile("Gemini", "gemini", R.drawable.program_gemini, "gemini", "gemini-cli", agent = true)
-        tile("OpenCode", "opencode", R.drawable.program_opencode, "opencode", agent = true)
+        tile("OpenCode", "opencode", R.drawable.program_opencode, "opencode", "opencode-ai", agent = true)
         tile("Cursor Agent", "cursor", R.drawable.program_cursor, "cursor-agent", "agent", "cursor", agent = true)
-        tile("Amp", "amp", R.drawable.program_amp, "amp", agent = true)
-        tile("Copilot", "copilot", R.drawable.program_copilot, "copilot", "github-copilot", "copilot-cli", "gh-copilot", agent = true)
-        add(Program("Aider", "◬", 0xFF3FC389, 0xFF1A7F57, agent = true, logo = "aider"), "aider")
+        tile("Amp", "amp", R.drawable.program_amp, "amp", "amp-cli", agent = true)
+        tile("Copilot", "copilot", R.drawable.program_copilot, "copilot", "github-copilot", "github-copilot-cli", "copilot-cli", "gh-copilot", agent = true)
+        add(Program("Aider", "◬", 0xFF3FC389, 0xFF1A7F57, agent = true, logo = "aider"), "aider", "aider-chat")
         tile("Grok", "grok", R.drawable.program_grok, "grok", agent = true)
         add(shell, "shell", "sh", "pwsh", "dash", "ksh", "elvish", "xonsh", "login", "powershell")
         tile("Neovim", "neovim", R.drawable.program_neovim, "nvim", "neovim")
@@ -172,8 +172,8 @@ object Programs {
         tile("Fx", "fx", R.drawable.program_fx, "fx")
         tile("Git Changes", "gitchanges", R.drawable.program_gitchanges, "gitchanges", "git-changes")
         tile("Gnu", "gnu", R.drawable.program_gnu, "gnu")
-        tile("Goose", "goose", R.drawable.program_goose, "goose", agent = true)
-        tile("Hermes", "hermes", R.drawable.program_hermes, "hermes", agent = true)
+        tile("Goose", "goose", R.drawable.program_goose, "goose", "goose-cli", agent = true)
+        tile("Hermes", "hermes", R.drawable.program_hermes, "hermes", "hermes-agent", agent = true)
         tile("Heroku", "heroku", R.drawable.program_heroku, "heroku")
         tile("Homey", "homey", R.drawable.program_homey, "homey")
         tile("Hunk", "hunk", R.drawable.program_hunk, "hunk")
@@ -183,7 +183,7 @@ object Programs {
         tile("Junie", "junie", R.drawable.program_junie, "junie", agent = true)
         tile("K9s", "k9s", R.drawable.program_k9s, "k9s")
         tile("Kakoune", "kakoune", R.drawable.program_kakoune, "kakoune", "kak")
-        tile("Kiro", "kiro", R.drawable.program_kiro, "kiro", "kiro-cli", agent = true)
+        tile("Kiro", "kiro", R.drawable.program_kiro, "kiro", "kiro-cli", "kiro-cli-chat", agent = true)
         tile("llama.cpp", "llama-cpp", R.drawable.program_llama_cpp, "llama-cpp", "llama-cli", "llama-server", "llama.cpp", "llamacpp")
         tile("Log", "log", R.drawable.program_log, "log")
         tile("Maki", "maki", R.drawable.program_maki, "maki")
@@ -295,7 +295,7 @@ object Programs {
     private val npmTask = Regex("""^npm(?:\.cmd)?\s+(?:run(?:-script)?|start|test)(?:\s|$)""", RegexOption.IGNORE_CASE)
     private val packageTask = Regex("""^(?:npm|pnpm|yarn|bun)(?:\.cmd)?\s+(?:run(?:-script)?\s+)?(dev|start|serve|preview|watch|test)(?=$|[\s:])""", RegexOption.IGNORE_CASE)
     private val scriptExtension = Regex("""\.(exe|cmd|bat|js|cjs|mjs|py)$""")
-    private val nativeAgent = Regex("""^(codex|claude|opencode|pi)-(?:x86_64|aarch64|arm64|x64|darwin|linux|windows)(?:-.*)?$""")
+    private val nativeAgent = Regex("""^(codex|claude|claude-code|opencode|pi|copilot|cursor-agent|amp|gemini|qwen|droid)-(?:x86_64|aarch64|arm64|x64|darwin|linux|windows|win32)(?:-.*)?$""")
     private val packageName = Regex("""(?:^|/)node_modules/(?:@[^/]+/)?([^/]+)""")
 
     private fun lookup(s: String): Program? {
@@ -306,7 +306,11 @@ object Programs {
         nativeAgent.matchEntire(name)?.let { return byName[it.groupValues[1]] }
         // Node often reports a package's cli.js, index.js or bin.js.
         if ("node_modules/" in path) {
-            packageName.findAll(path).lastOrNull()?.let { byName[it.groupValues[1]]?.let { app -> return app } }
+            val pkg = packageName.findAll(path).lastOrNull()?.groupValues?.get(1)
+            if (pkg != null) {
+                byName[pkg]?.let { return it }
+                nativeAgent.matchEntire(pkg)?.let { return byName[it.groupValues[1]] }
+            }
         }
         // Package managers can replace argv[0] with a task title, e.g. "npm run dev".
         return when (val command = name.substringBefore(' ')) {

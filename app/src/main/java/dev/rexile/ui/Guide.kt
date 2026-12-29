@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.IntSize
@@ -81,7 +82,13 @@ internal val LocalGuide = staticCompositionLocalOf<Guide?> { null }
 internal fun Modifier.nest(step: SetupStep): Modifier {
     val g = LocalGuide.current ?: return this
     DisposableEffect(g) { onDispose { g.nest(step, null) } }
-    return onGloballyPositioned { c -> g.room?.takeIf { it.isAttached }?.let { g.nest(step, Rect(it.localPositionOf(c, Offset.Zero), c.size.toSize())) } }
+    return onGloballyPositioned { c ->
+        val room = g.room?.takeIf { it.isAttached } ?: return@onGloballyPositioned
+        // The companion lives above the page. Send it back to the progress line before
+        // its scrolling placeholder can carry it across the title bar or a button.
+        val clipped = step != SetupStep.Welcome && c.boundsInWindow().height < c.size.height * 0.92f
+        g.nest(step, if (clipped) null else Rect(room.localPositionOf(c, Offset.Zero), c.size.toSize()))
+    }
 }
 
 @Composable
@@ -98,8 +105,16 @@ internal fun Companion(g: Guide, intro: Boolean, room: IntSize, modifier: Modifi
     var landed by remember { mutableStateOf(!intro) }
     val glow = remember { Animatable(0f) }
     val splash = with(density) { SPLASH_ICON.dp.toPx() }
-    LaunchedEffect(g.wanted) {
+    LaunchedEffect(g.wanted, moving) {
         val to = g.wanted
+        g.rings.snapTo(1f)
+        if (!moving) {
+            g.home = to
+            g.trip.snapTo(1f)
+            glow.snapTo(0f)
+            landed = true
+            return@LaunchedEffect
+        }
         if (!landed) {
             // Held where the system had it until frames come evenly, and then up to its place in the first step.
             if (to == null) return@LaunchedEffect
@@ -116,7 +131,7 @@ internal fun Companion(g: Guide, intro: Boolean, room: IntSize, modifier: Modifi
             val from = g.now
             if (glow.value > 0f) launch { glow.animateTo(0f) }
             // The seat is known a frame later than the first step.
-            if (!moving || from.width == 0f) { g.home = to; return@LaunchedEffect }
+            if (from.width == 0f) { g.home = to; return@LaunchedEffect }
             g.from = from
             g.trip.snapTo(0f)
             g.home = to
@@ -125,7 +140,7 @@ internal fun Companion(g: Guide, intro: Boolean, room: IntSize, modifier: Modifi
             g.trip.animateTo(1f, spring(0.76f, 210f))
         } else if (g.trip.value != 1f) {
             // Stopped halfway, which happens when the screen is made anew just then.
-            if (moving) g.trip.animateTo(1f, spring(0.76f, 210f)) else g.trip.snapTo(1f)
+            g.trip.animateTo(1f, spring(0.76f, 210f))
         }
     }
     val ring = if (rx.isDark) Color.White else rx.accent

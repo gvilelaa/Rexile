@@ -89,12 +89,37 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         assertNull(Question.read(""))
     }
 
+    @Test fun incompleteOrInvisibleQuestionsHaveNoActions() {
+        for (hidden in listOf("\u200B", "\u200c", "\u200d", "\u202e", "\ufeff", "\u0000", "\u2800", "\ufe0f", " ")) {
+            val text = "$hidden\n› 1. Sim\n  2. Não"
+            assertNull(Question.read(text))
+            assertNull(Question.read("Prosseguir?\n› 1. $hidden\n  2. Não"))
+            assertNull(dev.rexile.core.AgentActivity.screen("codex", text))
+        }
+        assertEquals("👩‍💻", Question.read("Choose a role\n› 1. 👩‍💻\n  2. 🧑‍🎨")!!.choices.first().label)
+        assertNull(Question.read(boxed.replace("npm test -- cart", "npm test\u200B -- cart")))
+        assertNull(Question.read(boxed.replace("npm test -- cart", "… +14 more lines")))
+        assertNull(Question.read("Proceed?\n› 1. Yes (y)\n  2. No (y)"))
+    }
+
     @Test fun knowsWhenItChanged() {
         val q = Question.read(boxed)!!
         // The arrow keys only move the mark.
         assertTrue(q.same(Question.read(boxed.replace("❯ 1.", "  1.").replace("  2.", "❯ 2."))))
         assertFalse(q.same(Question.read(boxed.replace("npm test -- cart", "rm -rf ./cart  "))))
         assertFalse(q.same(null))
+    }
+
+    @Test fun preservesPipesAndRejectsNewerIndentedOutput() {
+        val plain = "Would you like to run the following command?\n\n$ printf x\n\n› 1. Sim\n  2. Não"
+        val q = Question.read(plain)!!
+        for (command in listOf("$ printf x |", "$ printf x\n  | sort", "$ printf x |\n  sort")) {
+            val changed = Question.read(plain.replace("$ printf x", command))!!
+            assertTrue(changed.about.any { '|' in it })
+            assertFalse(q.same(changed))
+        }
+        assertNull(Question.read("Prosseguir?\n› 1. Sim\n  2. Não\n    Working…"))
+        assertNull(Question.read("$plain\n    • Reconnecting…"))
     }
 
     @Test fun leavesOutOtherKeys() = assertEquals(

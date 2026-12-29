@@ -2,14 +2,30 @@ package dev.rexile.ui
 
 import dev.rexile.core.ActivityState
 import dev.rexile.core.BlockInfo
+import dev.rexile.core.HostState
+import dev.rexile.core.LinkState
+import dev.rexile.core.ProgramStatus
 import dev.rexile.core.Programs
 import dev.rexile.core.ServerOs
+import dev.rexile.core.StreamState
 import dev.rexile.data.EVERY_PROGRAM
 import dev.rexile.data.ShortcutItem
 
 /** The row of keys for what's in a pane: its program, and for an agent, what it's doing. */
 object Suggestions {
     private val interpreters = setOf("node", "python", "ruby", "julia")
+
+    /** A title or a screen hint does not tell us which keys would approve a request. */
+    internal fun allowed(status: ProgramStatus?): Boolean =
+        status?.kind != "auth" && !(status?.state == ActivityState.Blocked && status.inferred)
+
+    /** A question can change while a finger is down or a previous row is fading away. */
+    internal fun current(expected: BlockInfo?, now: BlockInfo?): Boolean =
+        now?.exited != true && allowed(now?.status) && now?.process == expected?.process && now?.status == expected?.status
+
+    internal fun canAnswer(expected: BlockInfo, blockId: String, connectedAt: Long, now: HostState, stream: StreamState): Boolean =
+        expected.status?.state == ActivityState.Blocked && stream == StreamState.Live && now.link == LinkState.Online &&
+            now.connectedAt == connectedAt && current(expected, now.blocks[blockId])
 
     /** What a person's own keys for a program are saved under. */
     fun id(info: BlockInfo?): String = Programs.find(info).let { it.logo ?: if (it == Programs.shell) "shell" else it.name }
@@ -19,6 +35,7 @@ object Suggestions {
      * agent and behind the answers to a question.
      */
     fun of(info: BlockInfo?, os: ServerOs, own: Map<String, List<ShortcutItem>>): List<Suggestion> {
+        if (!allowed(info?.status)) return emptyList()
         val row = of(info, os)
         val mine = (own[id(info)].orEmpty() + own[EVERY_PROGRAM].orEmpty()).map(Suggestion::of)
         val agent = Programs.find(info).agent
@@ -31,6 +48,7 @@ object Suggestions {
     }
 
     fun of(info: BlockInfo?, os: ServerOs = ServerOs.Mac): List<Suggestion> {
+        if (!allowed(info?.status)) return emptyList()
         val program = Programs.find(info)
         if (program.agent) return AgentKeys.of(program.logo, info?.status?.state, os)
         val process = info?.process

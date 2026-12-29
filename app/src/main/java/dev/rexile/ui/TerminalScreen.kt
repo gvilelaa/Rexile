@@ -1,5 +1,6 @@
 package dev.rexile.ui
 
+import android.view.inputmethod.EditorInfo
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -10,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
@@ -18,17 +20,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.*
-import dev.rexile.term.TermTheme
 import dev.rexile.term.TerminalView
+import dev.rexile.term.blend
+import dev.rexile.term.contrast
 import dev.rexile.term.legible
 import kotlinx.coroutines.delay
 
@@ -36,20 +40,28 @@ import kotlinx.coroutines.delay
 @Stable
 class Ink(val back: Color) {
     private val under = back.toArgbInt()
-    val dark = TermTheme.luminance(under) < 0.5
-    val text = if (dark) Color(0xFFF0F3F6) else Color(0xFF1B1F24)
-    val soft = text.copy(alpha = if (dark) 0.62f else 0.68f)
-    val faint = text.copy(alpha = if (dark) 0.42f else 0.5f)
-    val chip = text.copy(alpha = if (dark) 0.1f else 0.065f)
+    // Programs can set an arbitrary saturated background, including one right between light and dark.
+    private val white = 0xFFFFFFFF.toInt()
+    private val black = 0xFF000000.toInt()
+    val dark = contrast(under, white) >= contrast(under, black)
+    private val label = legible(if (dark) 0xFFF0F3F6.toInt() else 0xFF1B1F24.toInt(), 4.5, under)
+    val text = Color(label)
+    private val cap = blend(under, label, if (dark) 0.1 else 0.065).takeIf { contrast(it, label) >= 4.5 }
+        ?: blend(under, if (dark) black else white, 0.12)
+    val chip = Color(cap)
+    val soft = Color(legible(blend(under, label, if (dark) 0.62 else 0.68), 4.5, under, cap))
+    val faint = Color(legible(blend(under, label, if (dark) 0.42 else 0.5), 3.0, under, cap))
     val pressed = text.copy(alpha = if (dark) 0.22f else 0.15f)
     val line = text.copy(alpha = if (dark) 0.16f else 0.13f)
     private val tones = HashMap<Color, Color>()
 
     /** One of the app's colors, moved as far as it takes to read here. */
-    fun tone(c: Color): Color = tones.getOrPut(c) { Color(legible(c.toArgbInt(), 3.0, under)) }
+    fun tone(c: Color): Color = tones.getOrPut(c) { Color(legible(c.toArgbInt(), 3.0, under, cap)) }
 }
 
 private fun Color.toArgbInt() = (0xFF shl 24) or ((red * 255).toInt() shl 16) or ((green * 255).toInt() shl 8) or (blue * 255).toInt()
+
+private data class PaneInput(val blockId: String, val text: String, val find: Boolean)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,12 +77,17 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     val theme = LocalTermTheme.current
     val found = st.findBlock(at.blockId)
     var active by remember { mutableStateOf<TerminalView?>(null) }
+    var readingHistory by remember { mutableStateOf(false) }
     val shell = found?.third?.creator == dev.rexile.core.TERMINAL
-    var composer by remember(at) { mutableStateOf<String?>(null) }
+    var composer by remember(at) { mutableStateOf<ComposerDraft?>(null) }
+    var editing by remember(at) { mutableStateOf(false) }
+    val draftKey = at.hostId to at.blockId
     val covered = remember { Covered() }
-    var finding by remember { mutableStateOf(false) }
+    var finding by remember(at) { mutableStateOf(false) }
+    var needle by remember(at) { mutableStateOf("") }
+    var restoreKeyboard by remember(at) { mutableStateOf(false) }
     var background by remember { mutableIntStateOf(theme.background) }
-    var writing by remember { mutableStateOf<String?>(null) }
+    var writing by remember(hub) { mutableStateOf<PaneInput?>(null) }
     var zoom by remember { mutableStateOf<Float?>(null) }
     // Where the keyboard is going, not where it is, so that what changes with it moves along.
     val keyboardUp = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
@@ -95,11 +112,25 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             }
         }
     }
-    LaunchedEffect(at.blockId) {
-        hub.markRead(at.blockId)
-        finding = false
-    }
+    LaunchedEffect(at.blockId) { hub.markRead(at.blockId) }
     val up by rememberUpdatedState(keyboardUp)
+    fun startFind(query: String) {
+        if (!finding) restoreKeyboard = up
+        composer = null
+        needle = query
+        finding = true
+    }
+    fun compose(text: String = "") {
+        finding = false
+        val draft = c.drafts.getOrPut(draftKey) { ComposerDraft() }
+        draft.addText(text)
+        editing = true
+        composer = draft
+    }
+    fun closeComposer() {
+        composer = null
+        if (up) active?.showKeyboard() else active?.requestFocus()
+    }
     val window = LocalView.current
     DisposableEffect(Unit) {
         onDispose {
@@ -113,7 +144,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         c.keyboardWasUp = false
     }
     DisposableEffect(active, at) {
-        val v = active
+        val v = active?.takeIf { it.session()?.blockId == at.blockId }
         val actions = object : TerminalActions {
             override val target get() = v?.session()?.let { Screen.Terminal(it.hub.host.id, it.sessionId, it.blockId) }
             override val focused get() = v?.isFocused == true && v.hasWindowFocus()
@@ -123,10 +154,10 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             override val hasSelection get() = v?.hasSelection == true
             override fun copy() { v?.copySelection() }
             override fun selectAll() { v?.selectAll() }
-            override fun openComposer(text: String) { composer = text }
+            override fun openComposer(text: String) = compose(text)
             override fun send(text: String) { v?.session()?.type(text) }
             override fun key(k: KeyInput, prefix: List<String>) { v?.session()?.key(k, prefix) }
-            override fun find() { composer = null; finding = true }
+            override fun find() = startFind("")
             override fun findStep(older: Boolean) { if (finding) v?.findStep(older) else find() }
             override fun scroll(to: ScrollTo) {
                 when (to) {
@@ -143,7 +174,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     }
     LaunchedEffect(c.shares, c.sharedText, shell) {
         if (c.shares.isNotEmpty() || c.sharedText != null) {
-            if (shell) composer = c.sharedText.orEmpty().also { c.sharedText = null }
+            if (shell) compose(c.sharedText.orEmpty().also { c.sharedText = null })
             else if (found != null) c.say("Choose a shell for the shared message.")
         }
     }
@@ -151,33 +182,40 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
 
     val session = found?.first
     val tab = found?.second
-    val hooks = remember(c) {
+    val hooks = remember(c, hub) {
         PaneHooks(
-            onView = { b, v -> if ((c.current as? Screen.Terminal)?.blockId == b) active = v },
+            onView = { b, v ->
+                if ((c.current as? Screen.Terminal)?.blockId == b) {
+                    active = v
+                    background = v.displayedBackground
+                    readingHistory = !v.atEnd
+                }
+            },
             onBackground = { b, color -> if ((c.current as? Screen.Terminal)?.blockId == b) background = color },
-            onAtEnd = { _, _ -> },
+            onAtEnd = { b, end -> if ((c.current as? Screen.Terminal)?.blockId == b) readingHistory = !end },
             onZoom = { size, done ->
                 zoom = size
                 if (done) c.graph.store.updateSettings { it.copy(fontSize = size) }
             },
-            onWrite = { b -> writing = b },
+            onWrite = { b, text -> writing = PaneInput(b, text, false) },
+            onFind = { b, text -> writing = PaneInput(b, text, true) },
         )
     }
-    // An answer to write may be for another pane of a split, which gets the keyboard first.
+    // A selection or question can belong to another pane of a split. Give that pane the keyboard first.
     LaunchedEffect(writing, at.blockId) {
-        val b = writing ?: return@LaunchedEffect
-        if (b != at.blockId) return@LaunchedEffect c.switchTo(b)
+        val request = writing ?: return@LaunchedEffect
+        if (request.blockId != at.blockId) return@LaunchedEffect c.switchTo(request.blockId)
         writing = null
-        if (shell) composer = ""
+        if (request.find) startFind(request.text) else if (shell) compose(request.text)
     }
     // One padding for the keyboard and the gesture bar, so that nothing jumps where one takes over from the other.
     val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
     // A phone on its side has no height to spare, so the dock joins the header.
-    val low = LocalConfiguration.current.screenHeightDp < 480
+    val low = roomHeight() < 480.dp
     val slot = !low && (!keyboardUp || settings.suggestedKeys)
     covered.counted = with(LocalDensity.current) { (KEY_ROW + if (slot) SLOT else 0).dp.roundToPx() }
     val info = st.blocks[at.blockId]
-    val dock: (@Composable () -> Unit)? = if (session == null) null else { { Dock(c, hub, st, session, at.blockId, ink, low) } }
+    val dock: (@Composable () -> Unit)? = if (session == null) null else { { Dock(c, hub, st, session, at.blockId, ink, settings.generatedTitles, low) } }
     Column(Modifier.fillMaxSize().background(ink.back).statusBarsPadding().windowInsetsPadding(bottom).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
         // With a keyboard as well, there's room for a few lines of text and the keys.
         if (!low || !keyboardUp) TerminalHeader(c, hub, st, at, session, tab, found?.third, ink, embedded, dock.takeIf { low })
@@ -204,48 +242,86 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                 }
             }
             if (!wide) PaneMap(tab, at.blockId, ink, Modifier.align(Alignment.TopEnd).padding(10.dp))
-            Tips(c, settings, active != null && composer == null && !finding && c.keyHint == null && info?.status?.state != ActivityState.Blocked, zoom != null, Modifier.align(Alignment.BottomCenter))
+            Tips(c, settings, active != null && maxHeight >= 180.dp && !readingHistory && composer == null && !finding && c.keyHint == null && info?.status?.state != ActivityState.Blocked, zoom != null, Modifier.align(Alignment.BottomCenter))
             SizeHud(zoom, Modifier.align(Alignment.Center))
             KeyHint(c.keyHint?.first, c.keyHint?.second, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) { c.leaveMode() }
         }
-        // Measured before the terminals above it, which read this in the same pass.
-        Column(Modifier.fillMaxWidth().layout { m, limits -> val p = m.measure(limits); covered.taken = p.height; layout(p.width, p.height) { p.place(0, 0) } }) {
-            composer?.let { text ->
-                Composer(c, hub, at.sessionId, at.blockId, text, onSent = { active?.showKeyboard() }) {
-                    composer = null
-                    if (keyboardUp) active?.showKeyboard()
+        TerminalControls(covered, settings.incognito || info?.status?.kind == "auth") {
+            val draft = composer
+            if (draft != null) key(draft) {
+                Composer(c, hub, at.sessionId, at.blockId, draft, editing, onEditing = { editing = it }, onSent = {
+                    if (up) active?.showKeyboard() else active?.requestFocus()
+                }, onClose = ::closeComposer)
+                if (editing) {
+                    ComposerKeys(draft.field, ink, { c.say(it) }, ::closeComposer)
                 }
             }
             val still = !animated()
-            AnimatedContent(
+            if (draft == null || !editing) AnimatedContent(
                 finding, Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter, label = "find", transitionSpec = {
                     if (still) EnterTransition.None togetherWith ExitTransition.None using SizeTransform(false) { _, _ -> snap() }
                     else (slideInVertically(tween(260, easing = swift)) { it / 4 } + fadeIn(tween(180, 50))) togetherWith (slideOutVertically(tween(220, easing = swift)) { it / 4 } + fadeOut(tween(90))) using SizeTransform(false) { _, _ -> Motion.size() }
                 },
             ) { find ->
-                if (find) FindBar(active, at.blockId, ink) {
+                if (find) FindBar(active?.takeIf { it.session()?.blockId == at.blockId }, at.blockId, ink, needle) {
                     finding = false
                     active?.find("")
                     active?.requestFocus()
+                    if (!restoreKeyboard) active?.hideKeyboard()
                 } else {
                     val os = LocalServerOs.current
-                    val working = info?.takeIf { it.status?.state == ActivityState.Working && Programs.find(it).agent }
-                    // Where the answers are buttons already, their numbers needn't be keys as well.
-                    val answered = Asks.answers(hub, at.blockId)
-                    KeyBar(
-                        active?.takeIf { it.session()?.blockId == at.blockId }, settings, keyboardUp, ink,
-                        Suggestions.of(info, os, settings.ownKeys).let { all -> if (answered) all.filterNot { it.label.length == 1 && it.label[0].isDigit() } else all }, working?.let { stopOf(it, os) }, composing = composer != null,
+                    val view = active?.takeIf { it.session()?.blockId == at.blockId }
+                    val question = info?.status?.takeIf { it.state == ActivityState.Blocked }
+                    val connectedAt = st.connectedAt
+                    // Keep a single set of answers. Parsed choices are rechecked against the live screen when tapped.
+                    val shortcuts = Suggestions.allowed(info?.status) && (question == null ||
+                        st.link == LinkState.Online && view?.session()?.state?.collectAsStateWithLifecycle()?.value == StreamState.Live &&
+                            !Asks.answers(hub, at.blockId))
+                    val working = info?.takeIf { shortcuts && it.status?.state == ActivityState.Working && Programs.find(it).agent }
+                    val suggestions = remember(info, os, settings.ownKeys, shortcuts) {
+                        if (shortcuts) Suggestions.of(info, os, settings.ownKeys) else emptyList()
+                    }
+                    key(question, connectedAt) { KeyBar(
+                        view, settings, keyboardUp, ink,
+                        suggestions, working?.let { stopOf(it, os) }, composing = composer != null,
                         blockActions = !shell,
                         onBlockActions = { c.run("client.block.shortcuts") },
-                        onComposer = { if (composer == null) composer = "" else { composer = null; active?.showKeyboard() } }, onPalette = { c.palette = PalettePage.Commands },
+                        onComposer = { if (composer == null) compose() else closeComposer() }, onPalette = { c.palette = PalettePage.Commands },
                         onOwnKeys = { ownKeys = Suggestions.id(info) to Programs.find(info).name.ifEmpty { "this program" } }, low = low, dock = dock.takeIf { !low },
-                    )
+                        hasDraft = draft == null && c.drafts[draftKey]?.let { it.field.text.isNotEmpty() || it.files.isNotEmpty() } == true,
+                        shortcuts = shortcuts, onSend = { if (view != null && shortcuts) it.send(c, view, info, connectedAt) },
+                    ) }
                 }
             }
         }
     }
     ownKeys?.let { (id, name) -> OwnKeysDialog(settings.ownKeys, id, name, { f -> c.graph.store.updateSettings { it.copy(ownKeys = f(it.ownKeys)) } }) { ownKeys = null } }
     if (c.arranging) c.place()?.let { ArrangeSheet(c, it) { c.arranging = false } }
+}
+
+/** The composer and search field share the terminal's request to keep typing out of the keyboard's dictionary. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun TerminalControls(covered: Covered, incognito: Boolean, content: @Composable ColumnScope.() -> Unit) {
+    val interceptor = remember(incognito) {
+        PlatformTextInputInterceptor { request, next ->
+            if (!incognito) next.startInputMethod(request)
+            next.startInputMethod { editor ->
+                request.createInputConnection(editor).also {
+                    // Compose sets its flags when it creates the connection. Add ours afterwards.
+                    editor.imeOptions = editor.imeOptions or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                }
+            }
+        }
+    }
+    InterceptPlatformTextInput(interceptor) {
+        // Measured before the terminals above it, which read this in the same pass.
+        Column(Modifier.fillMaxWidth().layout { m, limits ->
+            val p = m.measure(limits)
+            covered.taken = p.height
+            layout(p.width, p.height) { p.place(0, 0) }
+        }, content = content)
+    }
 }
 
 /**

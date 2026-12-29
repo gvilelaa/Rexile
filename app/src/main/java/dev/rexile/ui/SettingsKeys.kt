@@ -1,5 +1,6 @@
 package dev.rexile.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateOffsetAsState
@@ -7,7 +8,9 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -27,6 +30,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -34,6 +40,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.rexile.core.Binding
+import dev.rexile.core.KeySpec
+import dev.rexile.core.ServerOs
 import dev.rexile.core.count
 import dev.rexile.data.Settings
 import dev.rexile.data.ShortcutGroup
@@ -43,9 +52,9 @@ import dev.rexile.data.ShortcutItem
 internal fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go: (String) -> Unit) {
     Group("Key bar") {
         BarPreview(s)
-        SettingRow("Key Bar Layout", "Which keys it has, and in which order", value = count(s.barKeys.count { it != BarKey.Palette.id }, "key"), onClick = { go("keybar") })
+        SettingRow("Key Bar Layout", "Add, remove or reorder keys", value = count(s.barKeys.count { it != BarKey.Palette.id }, "key"), onClick = { go("keybar") })
         RowDivider()
-        SettingRow("Shortcut Groups", s.shortcutGroups.joinToString(", ") { it.name }.ifEmpty { "None yet" }, onClick = { go("groups") })
+        SettingRow("Shortcut Groups", s.shortcutGroups.joinToString(", ", limit = 3, truncated = "…") { it.name }.ifEmpty { "Create your first group" }, onClick = { go("groups") })
         RowDivider()
         ToggleRow("Suggested Keys", s.suggestedKeys, "A second row that fits the program on screen") { v -> set { it.copy(suggestedKeys = v) } }
         RowDivider()
@@ -73,9 +82,10 @@ internal fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go
         ToggleRow("Open Keyboard Manually", s.manualKeyboard, "Tapping a terminal leaves the keyboard closed") { v -> set { it.copy(manualKeyboard = v) } }
     }
     Group("Hardware keyboard") {
-        SettingRow("Keyboard Shortcuts", "All of them, with yours from init.lua", onClick = { go("shortcuts") })
+        SettingRow("Keyboard Shortcuts", "Find actions and key combinations from Rex and init.lua", onClick = { go("shortcuts") })
         RowDivider()
         ToggleRow("Key Repeat", s.keyRepeat) { v -> set { it.copy(keyRepeat = v) } }
+        SearchHint(s.keyRepeat, "Key Repeat", "Delay Until Repeat", "Key Repeat Interval", "Repeat Held Letters")
         Reveal(s.keyRepeat) {
             SliderRow("Delay Until Repeat", s.keyRepeatDelay.toFloat(), 150f..1000f, 16, { "${it.toInt()} ms" }) { v -> set { it.copy(keyRepeatDelay = v.toInt()) } }
             SliderRow("Key Repeat Interval", s.keyRepeatInterval.toFloat(), 15f..200f, 36, { "${it.toInt()} ms" }) { v -> set { it.copy(keyRepeatInterval = v.toInt()) } }
@@ -261,47 +271,117 @@ private fun ShortcutEditor(old: ShortcutItem?, onClose: () -> Unit, onRemove: ((
 
 // ---- Keyboard Shortcuts ----
 
+/** Accept a sequence as written in init.lua and the names shown on physical keycaps. */
+internal class ShortcutQuery(input: String) {
+    private val text = input.trim().lowercase()
+    private val sequence = text.split('>').map { chord ->
+        val spec = chord.trim().replace(Regex("""\s*\+\s*"""), "+").replace(Regex("""\s+"""), "+")
+        KeySpec.normalize(spec)
+    }
+
+    fun matches(keys: List<String>, os: ServerOs): Boolean {
+        if (keys == sequence || keys.joinToString(" ").contains(text, ignoreCase = true)) return true
+        return keys.joinToString(" ") { KeySpec.label(it, os).joinToString(" ") }.contains(text, ignoreCase = true)
+    }
+}
+
+private class ShortcutRow(val title: String, val action: String, val section: String, val bindings: List<Binding>)
+
 /** Every key binding as the server resolved it, with the ones from its config file marked. */
 @Composable
 internal fun ShortcutsPage(c: Controller) {
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
-    val map = (hubs.firstNotNullOfOrNull { it.keymap.collectAsStateWithLifecycle().value } ?: Shortcuts.keymap).on(LocalServerOs.current)
+    val os = LocalServerOs.current
+    val map = (hubs.firstNotNullOfOrNull { it.keymap.collectAsStateWithLifecycle().value } ?: Shortcuts.keymap).on(os)
     var q by remember { mutableStateOf("") }
     val list = rememberLazyListState()
-    val folded = remember { { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 110 } }
-    fun title(name: String) = c.action(name)?.title?.trimEnd('…') ?: map.actions.firstOrNull { it.name == name }?.title ?: name
-    val sections = remember(map, q) {
-        map.bindings.groupBy { Triple(it.mode, it.action, it.args) }.entries.filter { (k, _) -> fuzzy(q, "${title(k.second)} ${k.second}") > 0 }
-            .groupBy { (k, _) -> k.first?.let { "$it mode" } ?: c.action(k.second)?.category ?: "Actions" }
+    val focus = LocalFocusManager.current
+    fun change(value: String) {
+        q = value
+        list.requestScrollToItem(0)
     }
-    Leaf(c, "shortcuts", "Keyboard Shortcuts", scroll = false, folded = folded) {
-        LazyColumn(Modifier.fillMaxSize().imePadding(), list, contentPadding = PaddingValues(top = 6.dp, bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp)) {
-            item("head") {
-                PageTitle("Keyboard Shortcuts", "Rexile also follows the shortcuts, sequences and modes in your server’s init.lua. Bind keys there with rex.bind, then run rex config reload.")
-                SearchField(q, { q = it }, "Search shortcuts", Modifier.padding(bottom = 18.dp))
-                if (map.problems.isNotEmpty()) Group("Problems in init.lua") { map.problems.forEachIndexed { i, p -> if (i > 0) RowDivider(); Note(Glyphs.TriangleAlert, p, Modifier.padding(vertical = 8.dp), rx.warning) } }
-            }
-            sections.forEach { (section, rows) ->
-                item("title $section") { Text(section, Modifier.padding(start = 16.dp, top = 6.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp), color = rx.secondary) }
-                itemsIndexed(rows, key = { i, _ -> "$section $i" }) { i, (k, bindings) ->
-                    val args = k.third?.values?.joinToString(" ") { it.toString().trim('"') }.orEmpty()
-                    val file = bindings.first().source?.takeIf { it != "default" }
-                    // Each row draws its part of the group's card, so that only the rows in sight are made.
-                    val top = if (i == 0) 22.dp else 0.dp
-                    val end = if (i == rows.lastIndex) 22.dp else 0.dp
-                    Column(Modifier.padding(bottom = if (i == rows.lastIndex) 18.dp else 0.dp).clip(RoundedCornerShape(top, top, end, end)).background(rx.card)) {
-                        if (i > 0) RowDivider()
-                        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${title(k.second)} $args".trim(), style = MaterialTheme.typography.bodyLarge)
-                                if (file != null) Text(file, style = MaterialTheme.typography.labelMedium, color = rx.accent)
-                            }
-                            Column(Modifier.padding(start = 12.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) { bindings.take(3).forEach { Keycaps(it.keys) } }
+    fun back() {
+        if (q.isEmpty()) c.back() else { change(""); focus.clearFocus() }
+    }
+    BackHandler(q.isNotEmpty() && (c.current as? Screen.Settings)?.page == "shortcuts", ::back)
+    val shortcuts = remember(map) {
+        map.bindings.groupBy { Triple(it.mode, it.action, it.args) }.map { (k, bindings) ->
+            val action = c.action(k.second)
+            val name = action?.title?.trimEnd('…') ?: map.actions.firstOrNull { it.name == k.second }?.title ?: k.second
+            val args = k.third?.values?.joinToString(" ") { it.toString().trim('"') }.orEmpty()
+            val section = k.first?.let { "$it mode" } ?: action?.category ?: "Actions"
+            ShortcutRow("$name $args".trim(), k.second, section, bindings)
+        }
+    }
+    val sections = remember(shortcuts, q, os) {
+        val query = ShortcutQuery(q)
+        shortcuts.filter { row ->
+            q.isBlank() || row.bindings.any { query.matches(it.keys, os) } ||
+                fuzzy(q, "${row.title} ${row.action} ${row.section}") > 0
+        }.groupBy { it.section }
+    }
+    val inline = LocalConfiguration.current.run { screenHeightDp < 480 && screenWidthDp >= 520 } && !LocalBeside.current
+    @Composable fun search(modifier: Modifier) = SearchField(q, ::change, "Search actions or keys", modifier)
+    Leaf(c, "shortcuts", "Keyboard Shortcuts", scroll = false, onBack = ::back, actions = {
+        if (inline) search(Modifier.widthIn(max = 320.dp))
+    }) {
+        if (!inline) search(Modifier.padding(top = 4.dp, bottom = 12.dp))
+        BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+            val compact = maxWidth < 460.dp * LocalDensity.current.fontScale
+            val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+            LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = bottom)) {
+                if (q.isBlank()) item("head") {
+                    Text("Edit shortcuts in your server’s init.lua with rex.bind, then run rex config reload.",
+                        Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
+                    if (map.problems.isNotEmpty()) Group("Problems in init.lua") {
+                        map.problems.forEachIndexed { i, p ->
+                            if (i > 0) RowDivider()
+                            Note(Glyphs.TriangleAlert, p, Modifier.padding(vertical = 8.dp), rx.warning)
                         }
                     }
                 }
+                sections.forEach { (section, rows) ->
+                    item("title $section") {
+                        Text(section, Modifier.padding(start = 16.dp, top = 6.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp), color = rx.secondary)
+                    }
+                    itemsIndexed(rows, key = { i, _ -> "row $section $i" }) { i, row ->
+                        val top = if (i == 0) 22.dp else 0.dp
+                        val end = if (i == rows.lastIndex) 22.dp else 0.dp
+                        Column(Modifier.padding(bottom = if (i == rows.lastIndex) 18.dp else 0.dp).clip(RoundedCornerShape(top, top, end, end)).background(rx.card)) {
+                            if (i > 0) RowDivider()
+                            ShortcutDetails(row, compact)
+                        }
+                    }
+                }
+                if (sections.isEmpty()) item("none") {
+                    if (q.isBlank()) EmptyState("No shortcuts", "Add bindings to init.lua on your server.")
+                    else EmptyState("No matching shortcuts", "Try an action name or a key combination like Ctrl+Shift+P.", size = 72.dp) {
+                        BigButton("Clear search", ::back, main = false, quiet = rx.card)
+                    }
+                }
             }
-            if (sections.isEmpty()) item("none") { EmptyState("No shortcut matches “$q”") }
         }
+    }
+}
+
+@Composable
+private fun ShortcutDetails(row: ShortcutRow, compact: Boolean) {
+    val body = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 16.dp, vertical = 10.dp)
+    @Composable fun name(modifier: Modifier = Modifier) = Column(modifier) {
+        Text(row.title, style = MaterialTheme.typography.bodyLarge)
+        val files = row.bindings.mapNotNull { it.source }.filterNot { it == "default" }.distinct()
+        if (files.isNotEmpty()) Text(files.joinToString(), style = MaterialTheme.typography.labelMedium, color = rx.accent)
+    }
+    @Composable fun keys(modifier: Modifier = Modifier) = Column(modifier, horizontalAlignment = if (compact) Alignment.Start else Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        row.bindings.forEach { binding ->
+            Keycaps(binding.keys, Modifier.horizontalScroll(rememberScrollState()))
+        }
+    }
+    if (compact) Column(body, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        name()
+        keys()
+    } else Row(body, verticalAlignment = Alignment.CenterVertically) {
+        name(Modifier.weight(1f))
+        keys(Modifier.fillMaxWidth(0.5f).padding(start = 12.dp))
     }
 }

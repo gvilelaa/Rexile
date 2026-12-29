@@ -1,7 +1,9 @@
 package dev.rexile.core
 
 import kotlinx.coroutines.*
+import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
@@ -42,7 +44,7 @@ internal suspend inline fun waitForSendSpace(full: () -> Boolean) {
     }
 }
 
-private suspend fun DataChannel.sendAll(input: InputStream, onSent: (Long) -> Unit) {
+private suspend fun DataChannel.sendAll(input: InputStream, target: TerminalRecipient? = null, onSent: (Long) -> Unit) {
     val buf = ByteArray(CHUNK)
     var sent = 0L
     while (true) {
@@ -56,14 +58,54 @@ private suspend fun DataChannel.sendAll(input: InputStream, onSent: (Long) -> Un
         onSent(sent)
     }
     // An empty message ends the input. The stream then closes with 1000 once all of it is in place.
+    target?.beforeFinish()
     send(ByteString.EMPTY)
 }
 
 class UploadItem(val name: String, val size: Long, val open: () -> InputStream)
 
+/** A composed message and all its files belong to the same process on the same connection. */
+internal class TerminalRecipient(val hub: HostHub, val sessionId: String, val blockId: String) {
+    private val link = hub.currentLink()
+    val expected = hub.state.value.blocks[blockId]
+    @Volatile var pathsMayBePresent = false
+        private set
+
+    fun checkedLink(): HostHub.LinkToken {
+        val state = hub.state.value
+        if (link == null || hub.currentLink() !== link || state.link != LinkState.Online) {
+            throw IOException("The connection changed. Check the terminal before sending again.")
+        }
+        val pane = state.findBlock(blockId)
+        if (pane?.first?.id != sessionId || pane.third.creator != TERMINAL || !sameRecipient(expected, state.blocks[blockId])) {
+            throw IOException("The terminal changed. Check the prompt before sending again.")
+        }
+        return link
+    }
+
+    fun beforeFinish() {
+        checkedLink()
+        pathsMayBePresent = true
+    }
+
+    companion object {
+        /** A task can advance while files upload. A different program or question needs another look. */
+        fun sameRecipient(expected: BlockInfo?, now: BlockInfo?): Boolean {
+            if (expected == null || now == null || expected.exited || now.exited || expected.process != now.process) return false
+            fun BlockInfo.question() = status?.takeIf { it.state == ActivityState.Blocked }
+            return expected.question() == now.question()
+        }
+    }
+}
+
 /** Uploads a batch. The server types the files' paths into the terminal once all have arrived. */
-suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<UploadItem>, progress: (Float) -> Unit = {}) = withContext(Dispatchers.IO) {
+suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<UploadItem>, progress: (Float) -> Unit = {}) =
+    upload(sessionId, blockId, items, progress, target = null)
+
+internal suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<UploadItem>, progress: (Float) -> Unit, target: TerminalRecipient?) = withContext(Dispatchers.IO) {
     if (items.isEmpty()) return@withContext
+    require(target == null || target.hub === this@upload && target.sessionId == sessionId && target.blockId == blockId)
+    target?.checkedLink()
     ensureAttached(sessionId)
     if (renderer(blockId) != TERMINAL) throw IOException("Choose a shell for file transfers.")
     val batch = UUID.randomUUID().toString()
@@ -71,20 +113,27 @@ suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<Uploa
     val meter = TransferProgress(progress)
     var before = 0L
     items.forEachIndexed { i, item ->
-        val ticket = terminal(sessionId, blockId, "upload_begin") {
+        val args: JsonObjectBuilder.() -> Unit = {
             put("ref", "upload:${UUID.randomUUID()}")
             put("name", item.name)
             put("size", item.size)
             put("batch", batch)
             put("index", i)
             put("count", items.size)
-        }.str("ticket") ?: throw IOException("The server didn’t accept the upload.")
+        }
+        val response = if (target == null) terminal(sessionId, blockId, "upload_begin", args = args)
+            else callOnLink(target.checkedLink(), "$TERMINAL.upload_begin", HostHub.blockArgs(sessionId, blockId, buildJsonObject(args)))
+        val ticket = response.str("ticket") ?: throw IOException("The server didn’t accept the upload.")
+        target?.checkedLink()
         val r = route()
+        target?.checkedLink()
         val (channel, _) = DataChannel.open(r, BYTES_PROTOCOL, Handshake.hello(ticket))
         try {
-            item.open().use { input -> channel.sendAll(input) { meter.update(before + it, total) } }
+            target?.checkedLink()
+            item.open().use { input -> channel.sendAll(input, target) { meter.update(before + it, total) } }
             val code = channel.closed.await()
             if (code != 1000) throw IOException("Couldn’t upload ${item.name} ($code). Try again.")
+            target?.checkedLink()
         } finally {
             channel.drop()
         }

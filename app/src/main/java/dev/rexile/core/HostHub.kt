@@ -157,9 +157,25 @@ class HostHub(
         }
     }
 
+    private class Observation(val sid: String, val settled: ProgramStatus?) {
+        val readyAt = System.nanoTime() + 250_000_000L
+    }
+
+    /** A gesture can span several calls. An old gesture must never resume on a new connection. */
+    internal class LinkToken
+    internal fun currentLink(): LinkToken? = live.value?.token
+
     private class Live(val conn: ControlConnection, val route: Route) {
+        val token = LinkToken()
         @Volatile var loading = true
         val reading = ConcurrentHashMap<String, BlockRead>()
+        val observations = Channel<String>(64)
+        val queued = ConcurrentHashMap<String, Observation>()
+
+        /** Several hints can describe one redraw. Never let them delay the control event pump. */
+        fun inspect(sid: String, id: String, settled: ProgramStatus? = null) {
+            if (queued.put(id, Observation(sid, settled)) == null && !observations.trySend(id).isSuccess) queued.remove(id)
+        }
     }
 
     // Only a pending snapshot can bring a removed agent back. Discard its IDs with that read.
@@ -585,6 +601,24 @@ class HostHub(
         if (known) online()
         hintFlow.tryEmit(Unit)
         val pump = launch { for (e in conn.events) handle(conn, e, this@coroutineScope) }
+        launch(Dispatchers.Default) {
+            for (block in l.observations) {
+                // Agents can publish their state before their last draw. Let both arrive.
+                val pending = l.queued[block] ?: continue
+                delay((pending.readyAt - System.nanoTime()) / 1_000_000)
+                val request = l.queued.remove(block) ?: continue
+                val settled = request.settled
+                val session = request.sid
+                val info = mutable.value.blocks[block] ?: continue
+                if (settled == null) {
+                    if (block in visibleBlocks.value || !info.canObserveAgent) continue
+                } else if (!info.openCodeAtRest || info.statuses[""] != settled || info.program.logo != "opencode") continue
+                val screen = agentScreen(conn, session, block) ?: continue
+                if (live.value !== l || settled == null && block in visibleBlocks.value) continue
+                val next = if (settled != null) AgentActivity.openCodeResult(screen) else info.fromScreen(screen)
+                observeAgent(session, block, info, next)
+            }
+        }
         launch {
             layouts.join()
             if (!known) online()
@@ -646,6 +680,7 @@ class HostHub(
         val exited = pr?.let { it.obj("last_exit") != null && it.obj("child") == null }
         val title = title?.str("title")?.let(::plainText)
         val records = status?.arr("records")?.objects()?.map(::parseProgramStatus)?.associateBy { it.id }
+        var observed: ProgramStatus? = null
     }
 
     /** Asks about every terminal, those on screen first. In the background only the agents matter. */
@@ -707,7 +742,18 @@ class HostHub(
         val status = get("program_status")
         val process = if (statusOnly) null else get("process")
         val title = if (statusOnly) null else get("title")
-        Loaded(process?.await(), title?.await(), status.await(), read)
+        val loaded = Loaded(process?.await(), title?.await(), status.await(), read)
+        if (!background && creator == TERMINAL && loaded.records?.isEmpty() == true && loaded.process != null && loaded.exited != true) {
+            val program = Programs.find(BlockInfo(process = loaded.process))
+            if (program.agent) {
+                loaded.observed = AgentActivity.title(program.logo, loaded.title)
+                if (loaded.observed == null && id !in visibleBlocks.value && !touched(id, "status")) {
+                    val screen = agentScreen(conn, sessionId, id)
+                    if (screen != null) loaded.observed = AgentActivity.screen(program.logo, screen)
+                }
+            }
+        }
+        loaded
     }
 
     /** What events have said since the connection began, as block and kind. It's newer than an answer that was on its way. */
@@ -717,6 +763,7 @@ class HostHub(
 
     private fun forgetBlock(id: String) = synchronized(later) {
         live.value?.reading?.remove(id)
+        live.value?.queued?.remove(id)
         synchronized(touched) { touched.remove(id) }
         later.remove(id)
         Unit
@@ -725,7 +772,7 @@ class HostHub(
     private fun BlockInfo.with(id: String, l: Loaded): BlockInfo {
         // One that was removed while the answer was on its way stays gone.
         val records = l.records?.let { if (l.read.removed.isEmpty()) it else it - l.read.removed }
-        return copy(
+        val fresh = copy(
             process = if (touched(id, "process")) process else l.process ?: process,
             home = l.home ?: home,
             title = if (touched(id, "title")) title else l.title ?: title,
@@ -735,7 +782,31 @@ class HostHub(
                 !touched(id, "status") -> records
                 else -> records + statuses.filter { (k, v) -> v.updatedAt >= (records[k]?.updatedAt ?: Long.MIN_VALUE) }
             },
+            observed = if (touched(id, "process") || touched(id, "title") || touched(id, "status") || l.process == null) observed else l.observed,
         )
+        return if (fresh.observed != null && !fresh.canObserveAgent) fresh.copy(observed = null) else fresh
+    }
+
+    /** The mounted terminal already has a copy. Only inspect it as long as the same agent still owns the screen. */
+    internal suspend fun observeScreen(id: String, process: ProcessInfo, screen: String) {
+        val info = mutable.value.blocks[id] ?: return
+        if (id !in visibleBlocks.value || info.process != process || !info.canObserveAgent) return
+        observeAgent(null, id, info, info.fromScreen(screen))
+    }
+
+    private suspend fun observeAgent(sid: String?, id: String, before: BlockInfo, next: ProgramStatus?) {
+        val updated = before.observe(next)
+        if (updated === before) return
+        val changed = before.status?.state != updated.status?.state
+        val alert = sid != null && id !in visibleBlocks.value && next?.notable == true && changed
+        synchronized(later) {
+            if (mutable.value.blocks[id] !== before || live.value == null || sid == null && id !in visibleBlocks.value) return
+            editBlock(id) {
+                if (it.process != before.process || it.observed != before.observed || it.statuses != before.statuses || it.exited) it
+                else it.copy(observed = updated.observed, unread = if (changed) alert else it.unread)
+            }
+        }
+        if (alert && mutable.value.blocks[id]?.main == next) signalFlow.emit(HubSignal.Status(sid, id, next))
     }
 
     /** Changes that nobody needs to see at once, such as a title that a program animates. The latest of a kind counts. */
@@ -897,17 +968,49 @@ class HostHub(
             "title_changed" -> {
                 touch(id, "title")
                 val title = p.str("title")?.let(::plainText)
-                editBlock(id, soon = true, kind = "title") { if (sameTitle(it.title, title)) it else it.copy(title = title) }
+                val info = mutable.value.blocks[id]?.takeIf { it.canObserveAgent }
+                val hint = info?.let { AgentActivity.title(it.program.logo, title, it.observed?.state) }
+                val changed = info != null && hint?.state != AgentActivity.title(info.program.logo, info.title, info.observed?.state)?.state
+                editBlock(id, soon = !changed, kind = "title") {
+                    if (!changed && sameTitle(it.title, title)) it else it.copy(title = title)
+                }
+                if (info != null && changed) {
+                    val updated = mutable.value.blocks[id] ?: return
+                    if (hint != null) observeAgent(sessionId, id, updated, hint)
+                    else {
+                        // Codex drops the spinner after completion, cancellation and failure alike.
+                        // One look at the screen tells these apart without polling idle agents.
+                        observeAgent(sessionId, id, updated, null)
+                        if (id !in visibleBlocks.value) live.value?.inspect(sessionId, id)
+                    }
+                }
             }
-            "progress_report" -> parseProgress(p).let { report -> editBlock(id, soon = true, kind = "progress") { it.copy(report = report) } }
+            "progress_report" -> {
+                val report = parseProgress(p)
+                val was = mutable.value.blocks[id]
+                val changed = was?.canObserveAgent == true && (was.report?.state != report?.state || was.report?.paused != report?.paused)
+                editBlock(id, soon = !changed, kind = "progress") {
+                    val keep = report == null || report.paused && it.observed?.state == ActivityState.Blocked
+                    it.copy(report = report, observed = if (keep) it.observed else null)
+                }
+                // Paused progress alone doesn't mean someone must answer. Look for a real prompt.
+                if (changed && (report == null || report.paused) && id !in visibleBlocks.value) live.value?.inspect(sessionId, id)
+            }
             "pwd_changed" -> editBlock(id, soon = true, kind = "pwd") { it.copy(pwd = p.str("pwd")) }
-            "process_changed" -> p.obj("foreground")?.let(::parseProcess)?.let { f ->
+            "process_changed" -> {
+                val f = (p.obj("foreground") ?: p.obj("child"))?.let(::parseProcess)
                 touch(id, "process")
-                editBlock(id, soon = true, kind = "process") { it.copy(process = f) }
+                val old = mutable.value.blocks[id]
+                val agent = f != null && Programs.find(BlockInfo(process = f)).agent
+                val switched = old?.sameProgram(f) != true
+                editBlock(id, soon = !switched || !agent && old?.observed == null, kind = "process") {
+                    it.withProcess(f)
+                }
+                if (switched && agent && !background && id !in visibleBlocks.value) live.value?.inspect(sessionId, id)
             }
             "child_exited" -> {
                 touch(id, "exited")
-                editBlock(id) { it.copy(exited = true, report = null) }
+                editBlock(id) { it.copy(exited = true, report = null, observed = null) }
             }
             "ports_changed" -> {
                 touch(id, "ports")
@@ -915,23 +1018,31 @@ class HostHub(
                 editBlock(id, soon = true, kind = "ports") { it.copy(ports = ports) }
             }
             "program_status_changed" -> {
-                val st = parseProgramStatus(p.obj("record") ?: return).copy(id = p.str("id").orEmpty())
+                val st = parseProgramStatus(p.obj("record") ?: return, p.str("id"))
                 val notable = st.notable
                 touch(id, "status")
                 val previous = mutable.value.blocks[id]
+                if (previous?.statuses?.get(st.id) == st) return
                 // A subagent that finishes is no news while the agent itself goes on.
                 val own = st.id.isEmpty() || previous?.statuses?.containsKey("") != true
-                editBlock(id) { it.copy(statuses = it.statuses + (st.id to st), unread = if (id in visibleBlocks.value) false else if (own) notable else it.unread) }
-                if (own && notable && (previous?.unread != true || previous.statuses[st.id] != st)) signalFlow.emit(HubSignal.Status(sessionId, id, st))
+                editBlock(id) { it.copy(statuses = it.statuses + (st.id to st), observed = null, unread = if (id in visibleBlocks.value) false else if (own) notable else it.unread) }
+                if (st.id.isEmpty() && st.app == "opencode" && st.state == ActivityState.Idle &&
+                    previous?.statuses?.get("")?.let { it.app == "opencode" && it.state == ActivityState.Working } == true) {
+                    live.value?.inspect(sessionId, id, st)
+                }
+                if (own && notable) signalFlow.emit(HubSignal.Status(sessionId, id, st))
             }
             "program_status_removed" -> {
                 touch(id, "status")
                 val gone = p.arr("ids").mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
                 live.value?.reading?.get(id)?.let { it.removed += gone }
-                editBlock(id) { it.copy(statuses = it.statuses - gone) }
+                editBlock(id) { it.copy(statuses = it.statuses - gone, observed = if ("" in gone) null else it.observed) }
             }
             "clipboard_written" -> signalFlow.emit(HubSignal.Clipboard(id, sessionId, p.str("text"), p.long("id")))
-            "desktop_notification" -> signalFlow.emit(HubSignal.Notification(sessionId, id, plainText(p.str("title").orEmpty()), plainText(p.str("body").orEmpty())))
+            "desktop_notification" -> {
+                if (mutable.value.blocks[id]?.canObserveAgent == true && id !in visibleBlocks.value) live.value?.inspect(sessionId, id)
+                signalFlow.emit(HubSignal.Notification(sessionId, id, plainText(p.str("title").orEmpty()), plainText(p.str("body").orEmpty())))
+            }
         }
     }
 
@@ -1068,12 +1179,21 @@ class HostHub(
         }
     }
 
+    /** Returns a reply only from the connection that was selected before an operation began. */
+    internal suspend fun callOnLink(link: LinkToken, method: String, payload: JsonObject): JsonObject {
+        val conn = live.value?.takeIf { it.token === link }?.conn ?: throw RexException("offline", "The connection changed.")
+        return conn.call(method, payload)
+    }
+
     /**
      * Sends [calls] over the connection there is right now, or not at all, and returns once the server has taken them. For
      * what must never arrive late, such as an answer that someone gave in an alert.
      */
-    suspend fun callNow(calls: List<Pair<String, JsonObject>>, timeoutMs: Long = 4_000): Boolean {
-        val conn = live.value?.conn ?: return false
+    suspend fun callNow(calls: List<Pair<String, JsonObject>>, timeoutMs: Long = 4_000): Boolean =
+        callNow(calls, timeoutMs, currentLink())
+
+    internal suspend fun callNow(calls: List<Pair<String, JsonObject>>, timeoutMs: Long = 4_000, link: LinkToken?): Boolean {
+        val conn = live.value?.takeIf { it.token === link }?.conn ?: return false
         val sent = calls.map { (method, payload) -> conn.send(method, payload) }
         try {
             withTimeout(timeoutMs) { sent.awaitAll() }
@@ -1334,14 +1454,31 @@ class HostHub(
      * The end of a terminal's screen and history, as escape sequences. The whole of it can be a megabyte, so what
      * lies further back than [bytes] stays on the server.
      */
-    suspend fun previewEnd(sessionId: String, blockId: String, bytes: Int = 24_000, format: String = "vt"): String? = runCatching {
-        val r = terminal(sessionId, blockId, "format", 30_000) { put("format", format); put("max_bytes", bytes) }
-        val id = r.long("id") ?: return@runCatching r.str("content")
-        val total = r.long("total") ?: return@runCatching r.str("content")
-        val tail = terminal(sessionId, blockId, "blob_read", 30_000) { put("id", id); put("offset", (total - bytes).coerceAtLeast(0)); put("max_bytes", bytes * 2) }
+    suspend fun previewEnd(sessionId: String, blockId: String, bytes: Int = 24_000, format: String = "vt"): String? =
+        runCatching { readEnd(awaitLive().conn, renderer(blockId), sessionId, blockId, bytes, format) }.getOrNull()
+
+    private suspend fun agentScreen(conn: ControlConnection, sid: String, id: String): String? = blockReads.withPermit {
+        runCatching { readEnd(conn, TERMINAL, sid, id, 6_000, "text", active = true) }.getOrNull()
+    }
+
+    private suspend fun readEnd(conn: ControlConnection, creator: String, sid: String, block: String, bytes: Int, format: String, active: Boolean = false): String? {
+        suspend fun read(method: String, args: JsonObjectBuilder.() -> Unit): JsonObject =
+            conn.call("$creator.$method", blockArgs(sid, block, buildJsonObject(args)), if (active) 4_000 else 30_000)
+        val r = read("format") {
+            put("format", format)
+            put("max_bytes", bytes)
+            if (format == "text") put("trim", true)
+            if (active && conn.info.apiRevision >= 69) putJsonObject("area") {
+                putJsonObject("from") { put("tag", "active"); put("x", 0); put("y", 0) }
+            }
+        }
+        val id = r.long("id") ?: return r.str("content")
+        val total = r.long("total") ?: return null
+        val tail = read("blob_read") { put("id", id); put("offset", (total - bytes).coerceAtLeast(0)); put("max_bytes", bytes * 2) }
+        if (format == "text" && !tail.bool("eof")) return null
         // The first line is cut anywhere, even inside a sequence.
-        tail.str("data")?.substringAfter('\n')
-    }.getOrNull()
+        return tail.str("data")?.substringAfter('\n')
+    }
 
     data class PeerClient(val id: String, val name: String, val kind: String?, val platform: String?, val app: String?)
 

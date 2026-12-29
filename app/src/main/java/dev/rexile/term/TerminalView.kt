@@ -21,6 +21,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
+import android.util.TypedValue
 import android.view.ActionMode
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -103,6 +104,9 @@ class TerminalView(context: Context) : View(context) {
         /** Files to send to the terminal's computer. Call [done] once they've been read. */
         fun onPasteFiles(uris: List<Uri>, done: () -> Unit) = done()
         fun onDownload(path: String) {}
+        val canCompose: Boolean get() = false
+        fun onCompose(text: String) {}
+        fun onFind(text: String) {}
 
         /** Called when the view leaves or reaches the newest output. */
         fun onAtEnd(atEnd: Boolean) {}
@@ -187,6 +191,7 @@ class TerminalView(context: Context) : View(context) {
 
     var onBackground: ((Int) -> Unit)? = null
     private var lastBackground = 0
+    val displayedBackground: Int get() = if (lastBackground == 0 || painter == null) theme.background else lastBackground
 
     init {
         isFocusable = true
@@ -198,6 +203,13 @@ class TerminalView(context: Context) : View(context) {
     // ---- Setup ----
 
     private val watcher = object : TerminalSession.Watcher {
+        override fun currentScreen(): String? {
+            if (preview != null || reflow != null || painterFor == null || painterFor !== term || hidden || frame.passwordInput ||
+                frame.restoring || !frame.atBottom || frame.cols <= 0 || frame.rows <= 0 || frame.cols * frame.rows > 30_000
+            ) return null
+            return Links.screenText(frame, painterFor)
+        }
+
         override fun onOutput() {
             if (reflow != null) post(expireReflow)
             if (searching) searchUpdates.trySend(Unit)
@@ -410,7 +422,7 @@ class TerminalView(context: Context) : View(context) {
 
         val gridW = f.cols * m.cellW
         val gridH = f.rows * m.cellH
-        val room = (width - 2 * pad).toFloat()
+        val room = max(1, width - 2 * pad).toFloat()
         scale = when {
             preview != null -> room / gridW
             fitted -> min(1f, room / gridW)
@@ -507,6 +519,7 @@ class TerminalView(context: Context) : View(context) {
     private fun hiddenAbove(m: CellMetrics) = max(0f, -restTop(frame, m)) / scale
 
     @Volatile private var wasAtEnd = true
+    val atEnd: Boolean get() = wasAtEnd
     private var wasPassword = false
 
     /** Passes on the changes in a new frame that matter outside the drawing. */
@@ -804,6 +817,11 @@ class TerminalView(context: Context) : View(context) {
     private var barUntil = 0L
     private val fadeBar = Runnable { invalidate() }
     private var grab = -1f
+    private val barText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
+        textAlign = Paint.Align.CENTER
+        isFakeBoldText = true
+    }
 
     private fun showBar() {
         barUntil = SystemClock.uptimeMillis() + 900
@@ -811,13 +829,17 @@ class TerminalView(context: Context) : View(context) {
         postDelayed(fadeBar, 900)
     }
 
-    private fun barAlpha() = if (grab >= 0) 1f else ((barUntil + 250 - SystemClock.uptimeMillis()) / 250f).coerceIn(0f, 1f)
+    private fun barAlpha(): Float {
+        if (grab >= 0) return 1f
+        val left = barUntil - SystemClock.uptimeMillis()
+        return if (left > 0) 1f else if (cursorMotion) (1f + left / 250f).coerceAtLeast(0f) else 0f
+    }
 
     /** Puts the scroll bar's thumb in [rect]. False when there's no history to scroll. */
     private fun thumb(): Boolean {
         val f = frame
         if (preview != null || f.altScreen || f.scrollTotal <= f.scrollLen || f.scrollTotal == 0) return false
-        val size = max(36 * density, height.toFloat() * f.scrollLen / f.scrollTotal)
+        val size = max(36 * density, height.toFloat() * f.scrollLen / f.scrollTotal).coerceAtMost(height.toFloat())
         val y = (height - size) * f.scrollOffset / max(1, f.scrollTotal - f.scrollLen)
         val wide = if (grab >= 0) 6f else 3f
         rect.set(width - (wide + 2.5f) * density, y, width - 2.5f * density, y + size)
@@ -831,12 +853,32 @@ class TerminalView(context: Context) : View(context) {
         fill.alpha = ((if (grab >= 0) 170 else 100) * alpha).toInt()
         c.drawRoundRect(rect, 3 * density, 3 * density, fill)
         fill.alpha = 255
+        if (grab >= 0) drawHistoryPosition(c)
         if (grab < 0 && SystemClock.uptimeMillis() >= barUntil) postInvalidateOnAnimation()
+    }
+
+    /** An exact position for long histories, clear of the thumb. Only needed during a drag. */
+    private fun drawHistoryPosition(c: Canvas) {
+        val f = frame
+        val label = when {
+            f.atBottom -> "Latest"
+            f.scrollOffset == 0 -> "Oldest"
+            else -> "${f.scrollOffset + 1} / ${f.scrollTotal}"
+        }
+        val radius = barText.textSize * 0.7f + 6f * density
+        val right = width - 46f * density
+        val left = right - barText.measureText(label) - 24f * density
+        if (left < 4f * density || height < 2 * radius) return
+        val y = rect.centerY().coerceIn(radius, height - radius)
+        fill.color = frame.foreground
+        barText.color = frame.background
+        c.drawRoundRect(left, y - radius, right, y + radius, radius, radius, fill)
+        c.drawText(label, (left + right) / 2, y - (barText.ascent() + barText.descent()) / 2, barText)
     }
 
     private fun dragBar(y: Float) {
         val f = frame
-        thumb()
+        if (!thumb()) return
         val room = height - rect.height()
         if (room <= 0) return
         shift = 0f
@@ -963,12 +1005,15 @@ class TerminalView(context: Context) : View(context) {
                     if (session != null) menu.add(0, 2, 1, "Paste")
                     if (Links.isUrl(text)) menu.add(0, 4, 2, "Open")
                     if (Links.isPath(text)) menu.add(0, 5, 2, "Download")
-                    menu.add(0, 3, 3, "Select all")
+                    if (text.isNotEmpty() && text.length <= 512 && '\n' !in text && '\r' !in text) menu.add(0, 6, 3, "Find")
+                    if (text.isNotEmpty() && text.length <= 32_768 && host?.canCompose == true) menu.add(0, 7, 4, "Compose")
+                    menu.add(0, 3, 5, "Select all")
                     return true
                 }
 
                 override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
-                    val text = term?.selectionText().orEmpty().trim()
+                    val selected = term?.selectionText().orEmpty()
+                    val text = selected.trim()
                     when (item.itemId) {
                         1 -> copySelection()
                         2 -> {
@@ -987,6 +1032,14 @@ class TerminalView(context: Context) : View(context) {
                         5 -> {
                             finishSelection()
                             host?.onDownload(text)
+                        }
+                        6 -> {
+                            finishSelection()
+                            host?.onFind(text)
+                        }
+                        7 -> {
+                            finishSelection()
+                            if (host?.canCompose == true) host?.onCompose(selected)
                         }
                     }
                     return true
@@ -1037,11 +1090,9 @@ class TerminalView(context: Context) : View(context) {
     fun findMore(out: IntArray): Boolean = (term?.findMore(out) ?: false).also { refresh() }
 
     fun findStep(older: Boolean) {
-        shift = 0f
-        moved = true
-        term?.findStep(older)
-        showBar()
-        refresh()
+        page { it.findStep(older) }
+        // A hardware shortcut or Rex action can move the selection without going through the search field.
+        if (searching) searchUpdates.trySend(Unit)
     }
 
     // ---- Touch ----
@@ -1321,7 +1372,9 @@ class TerminalView(context: Context) : View(context) {
             dragging = false
             swiping = false
             if (e.x > width - 30 * density && barAlpha() > 0.2f && thumb() && e.y in rect.top - 20 * density..rect.bottom + 20 * density) {
-                grab = e.y - rect.top
+                // The hit area extends beyond both ends. A press just above it must still grab the bar.
+                grab = (e.y - rect.top).coerceIn(0f, rect.height())
+                pending = 0f
                 scroller.forceFinished(true)
                 parent?.requestDisallowInterceptTouchEvent(true)
                 performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -1565,16 +1618,17 @@ class TerminalView(context: Context) : View(context) {
         if (text.isEmpty()) return
         blinkStart = SystemClock.uptimeMillis()
         val (c, a, s) = mods.take()
-        val head = if (s) text.take(1).uppercase() else text.take(1)
+        val split = Character.charCount(text.codePointAt(0))
+        val head = text.take(split).let { if (s) it.uppercase() else it }
         // A single letter may continue a shortcut, such as the c of ctrl+b c.
         if ((c || a || text.length == 1) && host?.onKey(KeyInput.text(head, ctrl = c, alt = a)) == true) {
-            if (text.length > 1) session?.type(text.drop(1))
+            if (text.length > split) session?.type(text.drop(split))
             return
         }
         jumpIfScrolled()
         if (c || a || s) {
             session?.key(KeyInput.text(head, ctrl = c, alt = a))
-            if (text.length > 1) session?.type(text.drop(1))
+            if (text.length > split) session?.type(text.drop(split))
         } else {
             session?.type(text)
         }
@@ -1766,9 +1820,34 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        info.className = "android.widget.EditText"
         info.contentDescription = "Terminal"
-        info.text = Links.screenText(frame)
+        info.text = Links.screenText(frame, painterFor)
+        if (preview != null || session == null) return
+        info.className = "android.widget.EditText"
+        info.isClickable = true
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Show keyboard"))
+        if (frame.hasSelection) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_COPY)
+        if (!frame.altScreen && frame.scrollTotal > frame.scrollLen) {
+            info.isScrollable = true
+            if (frame.scrollOffset > 0) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+            if (!frame.atBottom) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+        }
+    }
+
+    override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
+        if (preview == null && session != null) when (action) {
+            AccessibilityNodeInfo.ACTION_CLICK -> { showKeyboard(); return true }
+            AccessibilityNodeInfo.ACTION_COPY -> return copySelection()
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> if (!frame.altScreen && frame.scrollOffset > 0) {
+                scrollLines(-max(1, frame.rows - 1))
+                return true
+            }
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> if (!frame.altScreen && !frame.atBottom) {
+                scrollLines(max(1, frame.rows - 1))
+                return true
+            }
+        }
+        return super.performAccessibilityAction(action, arguments)
     }
 
     private companion object {

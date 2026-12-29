@@ -14,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -22,6 +23,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.*
@@ -29,62 +31,98 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.rexile.data.Settings
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.term.*
-
-private val baseNames = listOf("Background", "Foreground", "Cursor", "Cursor text", "Selection", "Selected text")
 
 @Composable
 fun ThemeEditorScreen(c: Controller, at: Screen.ThemeEditor) {
-    val source = remember { c.graph.themes().firstOrNull { it.name == at.name } ?: Themes.builtIn[0] }
-    val first = remember { if (at.duplicate) freeName(c, "${source.name} copy") else source.name }
-    var name by remember { mutableStateOf(first) }
-    val start = remember { (baseNames + colorNames).associateWith { k -> hex(if (k == "Selection") source.selection else source.named(k)) } }
-    val colors = remember { mutableStateMapOf<String, String>().apply { putAll(start) } }
-    var picked by remember { mutableStateOf("Background") }
-    fun of(k: String) = parseHex(colors[k].orEmpty()) ?: parseHex(start.getValue(k))!!
-    val draft = TermTheme(name.trim(), of("Background"), of("Foreground"), of("Cursor"), of("Selection"), colorNames.map(::of), custom = true, cursorText = of("Cursor text"), selectionText = of("Selected text"), extended = source.extended)
-    val dirty = name != first || start.any { (k, v) -> colors[k] != v }
-    val clash = remember(name) { c.graph.themes().any { it.name == name.trim() && (at.duplicate || it.name != at.name) } }
-    val wrong = if (name.isBlank()) "Give the theme a name" else if (clash) "Another theme already has that name" else null
+    val customs by c.graph.store.themes.flow.collectAsStateWithLifecycle()
+    val settings by c.graph.settings.collectAsStateWithLifecycle()
+    val source = remember(at) { customs.firstOrNull { it.name == at.name } ?: Themes.find(at.name) ?: Themes.builtIn[0] }
+    val first = remember(at) { if (at.duplicate) freeName(c, "${source.name} copy") else source.name }
+    var name by rememberSaveable(at) { mutableStateOf(first) }
+    var edits by rememberSaveable(at) { mutableStateOf(emptyMap<String, String>()) }
+    var picked by rememberSaveable(at) { mutableStateOf("Background") }
+    val draft = remember(source, edits) { ThemeDraft(source, edits) }
+    val dirty = name != first || edits.isNotEmpty()
+    val wrong = remember(name, customs) {
+        val next = name.trim()
+        when {
+            next.isBlank() -> "Give the theme a name"
+            (at.duplicate || next != at.name) && (Themes.find(next) != null || customs.any { it.name == next }) -> "Another theme already has that name"
+            else -> null
+        }
+    }
     val leave = rememberLeave(c, dirty, "Discard your changes?", if (at.duplicate) "The new theme isn’t saved yet." else "${source.name} stays as it was.")
     val feel = LocalFeel.current
+    val focus = LocalFocusManager.current
+    fun pick(key: String) {
+        focus.clearFocus()
+        picked = key
+    }
     fun done() {
-        c.graph.store.themes.update { l -> if (at.duplicate) l + draft else l.map { if (it.name == at.name) draft else it } }
-        c.graph.store.updateSettings { s ->
-            val was = if (at.duplicate) null else at.name
-            when {
-                at.duplicate -> s.withTheme(draft)
-                was != s.darkTheme && was != s.lightTheme -> s
-                // An edit can turn a dark theme into a light one, which then belongs to the other mode.
-                else -> s.copy(
-                    darkTheme = if (was == s.darkTheme) Settings().darkTheme else s.darkTheme, lightTheme = if (was == s.lightTheme) Settings().lightTheme else s.lightTheme,
-                ).withTheme(draft)
-            }
-        }
+        val theme = draft.theme.copy(name = name.trim())
+        c.graph.store.themes.update { l -> if (at.duplicate) l + theme else l.map { if (it.name == at.name) theme else it } }
+        c.graph.store.updateSettings { if (at.duplicate) it.withTheme(theme) else it.editedTheme(at.name, theme) }
         feel(Feel.Confirm)
         c.back()
     }
-    Leaf(c, "theme", if (at.duplicate) "New theme" else "Edit theme", onBack = leave, scroll = false, actions = { BigButton("Save", ::done, enabled = wrong == null && (dirty || at.duplicate), height = 42.dp) }) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
+    val canSave = wrong == null && draft.invalid.isEmpty() && (dirty || at.duplicate)
+    Leaf(c, "theme", if (at.duplicate) "New theme" else "Edit theme", onBack = leave, scroll = false, width = 820.dp, actions = {
+        BigButton("Save", ::done, enabled = canSave, height = 48.dp)
+    }) {
+        BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
             val short = maxHeight < 420.dp
+            val previewHeight = if (maxHeight < 630.dp) 124.dp else 150.dp
             val beside = maxWidth >= 560.dp
-            Column {
-                EditorPreview(c, draft, picked, if (short) 104.dp else 158.dp) { picked = it }
-                Box(Modifier.weight(1f)) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(top = 18.dp)) {
-                        RexField("Name", name, { name = it }, Modifier.padding(bottom = 16.dp), error = wrong, icon = Glyphs.Palette)
-                        val swatches = @Composable { m: Modifier -> Column(m) {
-                            Swatches(baseNames, 6, picked, ::of) { picked = it }
-                            Spacer(Modifier.height(10.dp))
-                            Swatches(colorNames, 8, picked, ::of) { picked = it }
-                        } }
-                        val picker = @Composable { m: Modifier -> ColorPicker(c, picked, colors[picked].orEmpty(), of(picked), { colors[picked] = it }, draft, m) }
-                        if (beside) Row { swatches(Modifier.weight(1f)); Spacer(Modifier.width(20.dp)); picker(Modifier.weight(1f)) }
-                        else { swatches(Modifier); Spacer(Modifier.height(18.dp)); picker(Modifier) }
-                        Spacer(Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp))
+            val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp
+            val palette = @Composable {
+                val applies = at.duplicate || at.name == settings.darkTheme || at.name == settings.lightTheme
+                val mode = if (draft.theme.isDark) "dark" else "light"
+                RexField("Name", name, { name = it }, error = wrong, icon = Glyphs.Palette)
+                val note = when {
+                    !applies -> "This is a $mode theme."
+                    settings.followRex -> "Saving sets the $mode theme and turns off Match Rex."
+                    else -> "Saving sets your $mode theme."
+                }
+                Text(note, Modifier.padding(start = 4.dp, top = 6.dp, bottom = 14.dp), color = rx.secondary, style = MaterialTheme.typography.bodySmall)
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val base = if (maxWidth >= 264.dp) 6 else 3
+                    val ansi = if (maxWidth >= 352.dp) 8 else 4
+                    Column {
+                        Swatches(baseNames, base, picked, draft, ::pick)
+                        Spacer(Modifier.height(8.dp))
+                        Swatches(colorNames, ansi, picked, draft, ::pick)
                     }
-                    Fade(18.dp, down = false)
+                }
+                val invalid = draft.invalid.firstOrNull { it != picked }
+                if (invalid != null) SettingRow("Fix the hex color for $invalid", onClick = { pick(invalid) }, danger = true)
+            }
+            val picker = @Composable {
+                ColorPicker(c, picked, draft, short, { edits = edits + (picked to it) }, if (picked in edits) {
+                    { edits = edits - picked }
+                } else null)
+            }
+            if (beside) {
+                Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = bottom)) {
+                        EditorPreview(c, draft.theme, picked, if (short) 118.dp else 158.dp, ::pick)
+                        Spacer(Modifier.height(16.dp))
+                        palette()
+                    }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 12.dp, bottom = bottom)) { picker() }
+                }
+            } else {
+                Column {
+                    if (!short) EditorPreview(c, draft.theme, picked, previewHeight, ::pick)
+                    Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = bottom)) {
+                        if (short) EditorPreview(c, draft.theme, picked, 108.dp, ::pick)
+                        Spacer(Modifier.height(16.dp))
+                        palette()
+                        Spacer(Modifier.height(14.dp))
+                        picker()
+                    }
                 }
             }
         }
@@ -97,18 +135,19 @@ private fun EditorPreview(c: Controller, t: TermTheme, picked: String, tall: Dp,
     val board = rememberBoard(c)
     val feel = LocalFeel.current
     val shape = RoundedCornerShape(22.dp)
-    val mark = rx.accent
+    val mark = Color(legible(rx.accent.toArgb(), 3.0, t.background))
+    val choose by rememberUpdatedState(onPick)
     Canvas(
-        Modifier.padding(top = 12.dp).fillMaxWidth().height(tall).clip(shape).background(Color(t.background)).border(0.75.dp, rx.stroke, shape).semantics { contentDescription = "Preview of the theme" }.pointerInput(board) {
+        Modifier.padding(top = 12.dp).fillMaxWidth().height(tall).clip(shape).background(Color(t.background)).border(0.75.dp, rx.stroke, shape).semantics { contentDescription = "Theme preview. Editing $picked." }.pointerInput(board, picked) {
             detectTapGestures { p ->
                 val (at, text, line) = place(size.width.toFloat(), size.height.toFloat(), board, density)
                 val cell = board.cell(text, line)
-                val col = ((p.x - at.x) / cell.width).toInt()
-                val row = ((p.y - at.y) / cell.height).toInt()
+                val col = kotlin.math.floor((p.x - at.x) / cell.width).toInt()
+                val row = kotlin.math.floor((p.y - at.y) / cell.height).toInt()
                 val hit = largeRuns.firstOrNull { it.row == row && col in it.col until it.col + it.text.length && it.text.isNotBlank() }
                 feel(Feel.Key)
                 // A second tap on something with two colors goes to the one behind it.
-                onPick(if (hit == null) "Background" else if (hit.back != null && picked != hit.back) hit.back else hit.ink)
+                choose(if (hit == null) "Background" else if (hit.back != null && picked != hit.back) hit.back else hit.ink)
             }
         },
     ) {
@@ -122,7 +161,7 @@ private fun EditorPreview(c: Controller, t: TermTheme, picked: String, tall: Dp,
 }
 
 /** Where the text of the preview starts, its size and its lines' height. It fills whatever room there is. */
-private fun place(w: Float, h: Float, board: Board, density: Float): Triple<Offset, Float, Float> {
+internal fun place(w: Float, h: Float, board: Board, density: Float): Triple<Offset, Float, Float> {
     val pad = 15f * density
     val rows = largeRuns.maxOf { it.row } + 1
     val cols = largeRuns.maxOf { it.col + it.text.length }
@@ -132,16 +171,18 @@ private fun place(w: Float, h: Float, board: Board, density: Float): Triple<Offs
 }
 
 @Composable
-private fun Swatches(names: List<String>, columns: Int, picked: String, of: (String) -> Int, onPick: (String) -> Unit) = Column(Modifier.selectableGroup()) {
+private fun Swatches(names: List<String>, columns: Int, picked: String, draft: ThemeDraft, onPick: (String) -> Unit) = Column(Modifier.selectableGroup()) {
     val feel = LocalFeel.current
     names.chunked(columns).forEach { row ->
         Row(Modifier.fillMaxWidth()) {
             row.forEach { k ->
                 val on = picked == k
+                val invalid = k in draft.invalid
                 val source = remember { MutableInteractionSource() }
                 val edge by animateColorAsState(if (on) rx.accent else Color.Transparent, moving(Motion.tint()), label = "swatch")
-                Box(Modifier.weight(1f).height(48.dp).springy(source, 0.86f).selectable(on, source, null, role = Role.RadioButton) { if (!on) feel(Feel.Key); onPick(k) }.semantics { contentDescription = k }.padding(horizontal = 1.dp, vertical = 3.dp).border(2.5.dp, edge, RoundedCornerShape(14.dp)).padding(4.dp)) {
-                    Box(Modifier.pop(on, on).fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Color(of(k))).border(0.75.dp, rx.stroke, RoundedCornerShape(10.dp)))
+                Box(Modifier.weight(1f).height(48.dp).springy(source, 0.86f).selectable(on, source, null, role = Role.RadioButton) { if (!on) feel(Feel.Key); onPick(k) }.semantics { contentDescription = k; stateDescription = if (invalid) "Invalid color" else draft.written(k) }.padding(horizontal = 1.dp, vertical = 3.dp).border(2.5.dp, edge, RoundedCornerShape(14.dp)).padding(4.dp)) {
+                    Box(Modifier.pop(on, on).fillMaxSize().clip(RoundedCornerShape(10.dp)).background(Color(draft.color(k))).border(0.75.dp, rx.stroke, RoundedCornerShape(10.dp)))
+                    if (invalid) Icon(Glyphs.TriangleAlert, null, Modifier.align(Alignment.Center).background(rx.dangerSoft, RoundedCornerShape(6.dp)).padding(3.dp).size(17.dp), tint = rx.danger)
                 }
             }
         }
@@ -150,7 +191,9 @@ private fun Swatches(names: List<String>, columns: Int, picked: String, of: (Str
 
 /** Saturation and lightness on a field, the hue on a strip under it, and the same color in digits. */
 @Composable
-private fun ColorPicker(c: Controller, name: String, written: String, color: Int, onChange: (String) -> Unit, t: TermTheme, modifier: Modifier) = Column(modifier) {
+private fun ColorPicker(c: Controller, name: String, draft: ThemeDraft, short: Boolean, onChange: (String) -> Unit, reset: (() -> Unit)?) = Column {
+    val written = draft.written(name)
+    val color = draft.color(name)
     // A gray has no hue, so the one it had stays here.
     var hsv by remember(name) { mutableStateOf(FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }) }
     if (android.graphics.Color.HSVToColor(hsv) != color) {
@@ -165,13 +208,16 @@ private fun ColorPicker(c: Controller, name: String, written: String, color: Int
     val setNow by rememberUpdatedState { h: Float, s: Float, v: Float -> set(h, s, v) }
     val now by rememberUpdatedState(hsv)
     Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Swap(name, Modifier.weight(1f), 0.96f) { Text(it, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
-        Reading(name, t)
+        Column(Modifier.weight(1f)) {
+            Swap(name, from = 0.96f) { Text(it, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
+            Reading(name, draft.theme)
+        }
+        IconTap(Glyphs.RotateCcw, "Reset $name", { reset?.invoke() }, enabled = reset != null)
     }
     val hue = Color.hsv(hsv[0], 1f, 1f)
     val at = Color(color)
     Canvas(
-        Modifier.fillMaxWidth().height(172.dp).clip(RoundedCornerShape(18.dp)).semantics {
+        Modifier.fillMaxWidth().height(if (short) 112.dp else 172.dp).clip(RoundedCornerShape(18.dp)).semantics {
             contentDescription = "Saturation and brightness"
             stateDescription = "Saturation ${(now[1] * 100).toInt()}%, brightness ${(now[2] * 100).toInt()}%"
             customActions = listOf(
@@ -205,7 +251,7 @@ private fun ColorPicker(c: Controller, name: String, written: String, color: Int
         drawCircle(Color.White, r, p, style = Stroke(2.5.dp.toPx()))
     }
     RexField(
-        "Hex color", written, { v -> onChange(v.trim().take(9)) }, Modifier.padding(top = 8.dp), error = if (parseHex(written) == null) "Six hex digits, such as #1f8a56" else null, mono = true, keyboard = KeyboardType.Ascii,
+        "Hex color", written, { v -> onChange(v.trim().take(9)) }, Modifier.padding(top = 8.dp), error = if (name in draft.invalid) "Use 3 or 6 hex digits, such as #1f8a56" else null, mono = true, keyboard = KeyboardType.Ascii,
         trailing = { IconTap(Glyphs.Copy, "Copy the color", { c.copy(written) }, size = 18.dp) },
     )
 }
@@ -235,7 +281,7 @@ private fun Reading(name: String, t: TermTheme) {
     val (a, b) = when (name) {
         "Background" -> t.foreground to t.background
         "Cursor text", "Cursor" -> (t.cursorText ?: t.background) to t.cursor
-        "Selected text", "Selection" -> (t.selectionText ?: t.foreground) to t.selection
+        "Selected text", "Selection" -> (t.selectionText ?: t.foreground) to t.selectionFill
         else -> t.named(name) to t.background
     }
     val k = contrast(a, b)

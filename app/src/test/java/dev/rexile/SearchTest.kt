@@ -1,6 +1,12 @@
 package dev.rexile
 
+import androidx.compose.ui.text.input.TextFieldValue
 import dev.rexile.ui.PaletteEntry
+import dev.rexile.ui.PaletteInput
+import dev.rexile.ui.PaletteLine
+import dev.rexile.ui.PaletteNavigation
+import dev.rexile.ui.PalettePage
+import dev.rexile.ui.PaletteScope
 import dev.rexile.ui.crumbs
 import dev.rexile.ui.fuzzy
 import dev.rexile.ui.groups
@@ -58,6 +64,103 @@ class SearchTest {
         assertTrue(fuzzy("port", "Close Port Forward") > fuzzy("port", "Import Theme"))
         assertTrue(fuzzy("port", "Import Theme") > fuzzy("port", "Pane Other Tab"))
         assertTrue(fuzzy("night owl", "Night Owl") > fuzzy("night owl", "Night Owlish Light"))
+    }
+
+    @Test fun exactNameWinsEvenOverARecentLongerCommand() {
+        val recent = PaletteEntry("new", "New Tab in Folder", boost = 90) {}
+        val entries = listOf(recent) + commands
+        assertEquals("New Tab", entries.search(" NEW TAB ").first().entry.title)
+        assertEquals("New Tab", first("tab\t  NEW"))
+    }
+
+    @Test fun findsTheActualBindingIncludingAlternatesAndSequences() {
+        val tab = PaletteEntry("new", "New Tab", keys = listOf("ctrl+shift+t"), bindings = listOf(listOf("cmd+t"))) {}
+        val split = PaletteEntry("split", "Split Right", keys = listOf("ctrl+b", "c")) {}
+        val entries = listOf(tab, split)
+        assertEquals(tab.keys, entries.search("Shift Control T").single().shortcut)
+        assertEquals(listOf("cmd+t"), entries.search("Command+T").single().shortcut)
+        assertEquals(listOf("cmd+t"), entries.search("⌘ T").single().shortcut)
+        assertEquals(tab.keys, entries.search("ctrl+shift+").single().shortcut)
+        assertEquals(split.keys, entries.search("Ctrl+B > c").single().shortcut)
+        assertEquals(split.keys, entries.search("ctrl+b>").single().shortcut)
+        assertTrue(entries.search("ctrl+b>x").isEmpty())
+        assertTrue(entries.search("ctrl+b").isEmpty())
+        assertNull(entries.search("Split").single().shortcut)
+    }
+
+    @Test fun combinesFieldsAndNeverHighlightsTheSameLetterTwice() {
+        val entry = PaletteEntry("tab", "Server", detail = "/work/notes", words = "Vim", section = "Studio") {}
+        val hit = listOf(entry).search("ser server\twork wo studio vim").single()
+        assertArrayEquals(intArrayOf(0, 1, 2, 3, 4, 5), hit.title)
+        assertArrayEquals(intArrayOf(1, 2, 3, 4), hit.detail)
+        assertTrue(listOf(entry).search("server udio").isEmpty())
+    }
+
+    @Test fun pastedTextDoesNotRequireAQuadraticTable() {
+        val title = "a-".repeat(20_000) + "logs"
+        assertNull(match("a".repeat(10_000), title))
+        assertArrayEquals(intArrayOf(40_000, 40_001, 40_002, 40_003), match("logs", title)!!.at)
+    }
+
+    @Test fun filtersKeepTheSearchSeparateFromRemotePaths() {
+        val input = PaletteInput(PalettePage.Commands)
+        input.edit(TextFieldValue("> split"), PaletteScope.entries)
+        assertEquals(PaletteScope.Actions, input.scope)
+        assertEquals("split", input.field.text)
+        input.choose(PaletteScope.Files)
+        assertEquals("", input.field.text)
+        input.write("~/src/")
+        input.choose(PaletteScope.Tabs)
+        assertEquals("split", input.field.text)
+        input.choose(PaletteScope.Files)
+        assertEquals("~/src/", input.field.text)
+    }
+
+    @Test fun prefixesRespectAvailabilityAndKeepAbsolutePaths() {
+        val input = PaletteInput(PalettePage.Commands)
+        input.edit(TextFieldValue("/etc/"), PaletteScope.entries - PaletteScope.Files)
+        assertEquals(PaletteScope.All, input.scope)
+        assertEquals("/etc/", input.field.text)
+        input.write("")
+        input.edit(TextFieldValue("/etc/"), PaletteScope.entries)
+        assertEquals(PaletteScope.Files, input.scope)
+        assertEquals("/etc/", input.field.text)
+        input.choose(PaletteScope.All)
+        input.edit(TextFieldValue("#night"), PaletteScope.entries)
+        assertEquals(PaletteScope.Themes, input.scope)
+        assertEquals("night", input.field.text)
+    }
+
+    @Test fun keysSkipHeadingsAndStayOnTheChosenItemAfterAnUpdate() {
+        val row = PaletteLine.Several("cards", PaletteLine.Look.Tabs, commands.take(2))
+        val last = PaletteLine.One(commands[2])
+        val nav = PaletteNavigation(listOf(row, PaletteLine.Free("heading") {}, last))
+        assertNull(nav.selection(null, searching = false))
+        val first = nav.selection(null, searching = true)!!
+        val second = nav.next(first, backwards = false)!!
+        assertEquals(commands[1], second.entry)
+        assertEquals(second, nav.arrow(first, horizontal = 1))
+        assertEquals(second, nav.arrow(second, horizontal = 1))
+        assertEquals(last.entry, nav.arrow(second, vertical = 1)?.entry)
+        assertEquals(last.entry, nav.next(first, backwards = true)?.entry)
+        val changed = PaletteNavigation(listOf(last, row))
+        assertEquals(second.entry, changed.selection(second.entry.key, searching = true)?.entry)
+        assertNull(changed.selection("removed", searching = true))
+        assertNull(PaletteNavigation(emptyList()).next(null, backwards = true))
+    }
+
+    @Test fun aPathAloneDoesNotActivateTheFolderAction() {
+        val here = PaletteLine.One(PaletteEntry("here", "Insert this folder") {})
+        val nav = PaletteNavigation(listOf(here))
+        assertNull(nav.selection(null, searching = true))
+        assertEquals(here.entry, nav.next(null, backwards = false)?.entry)
+    }
+
+    @Test fun blankSearchPreservesOrderAndDoesNotHighlightAnything() {
+        val entries = commands + PaletteEntry("recent", "Recent", boost = 90) {}
+        val hits = entries.search("  \t")
+        assertEquals(entries, hits.map { it.entry })
+        assertTrue(hits.all { it.title.isEmpty() && it.detail.isEmpty() })
     }
 
     @Test fun foldersLeadBackUp() {

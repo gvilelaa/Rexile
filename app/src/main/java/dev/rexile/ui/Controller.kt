@@ -273,9 +273,12 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         while (i in visited.indices) {
             val t = visited[i]
             val hub = graph.hub(t.hostId)
-            if (hub != null && hub.state.value.findBlock(t.blockId) != null) {
+            val session = hub?.state?.value?.findBlock(t.blockId)?.first
+            if (hub != null && session != null) {
+                // Moving a tab between sessions keeps its block ID. Following history must preserve Forward.
+                visited[i] = t.copy(sessionId = session.id)
                 visit = i
-                return open(hub, t.sessionId, t.blockId)
+                return open(hub, session.id, t.blockId)
             }
             i += by
         }
@@ -530,16 +533,30 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         switchTo(tab.primary?.blockId ?: return, s.id, by)
     }
 
-    /** Opens the next pane that waits on a person, from any host. */
-    fun nextWaiting() {
-        for (h in graph.hubs.value) {
+    /** Pinning only changes how this client presents a tab. */
+    fun pinTab(hub: HostHub, tab: Tab, pinned: Boolean) {
+        graph.store.updateSettings { it.pin(hub.host.id, tab.id, pinned) }
+        toast(if (pinned) "Pinned to Sessions" else "Tab unpinned")
+    }
+
+    /** Start with the oldest request, then cycle instead of bouncing between the first two. */
+    fun nextWaiting(only: HostHub? = null) {
+        val waiting = graph.hubs.value.filter { only == null || it === only }.flatMap { h ->
             val st = h.state.value
-            for ((id, b) in st.blocks) if (b.status?.state == ActivityState.Blocked && id != place()?.pane?.blockId) {
-                val (s, _, _) = st.findBlock(id) ?: continue
-                return open(h, s.id, id)
+            if (st.link != LinkState.Online) return@flatMap emptyList()
+            st.sessions.flatMap { s ->
+                s.tabs.flatMap { tab -> tab.panes.mapNotNull { p ->
+                    val status = st.blocks[p.blockId]?.status
+                    if (status?.state == ActivityState.Blocked) status.updatedAt to Place(h, s, tab, p) else null
+                } }
             }
-        }
-        toast("Nothing is waiting on you")
+        }.sortedBy { it.first }
+        val at = place()
+        val i = waiting.indexOfFirst { (_, p) -> p.hub === at?.hub && p.pane.blockId == at.pane.blockId }
+        if (waiting.isEmpty()) return toast("Nothing is waiting on you")
+        if (waiting.size == 1 && i == 0) return toast("You’re on the only waiting agent")
+        val next = waiting[(i + 1) % waiting.size].second
+        open(next.hub, next.session.id, next.pane.blockId)
     }
 
     // ---- Links and files ----
@@ -815,6 +832,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("pane.go_to", "Go to Anything…", "Go to", "jump switch find tab pane session agent") { palette = PalettePage.Anywhere }
             add("session.switch", "Change Session…", "Go to", "switch jump go") { palette = PalettePage.Sessions }
             add("pane.view_activity", "View Activity…", "Go to", "active working blocked failed done agents status") { palette = PalettePage.Activity }
+            add("client.tab.pin", "Pin or Unpin Tab", "Tab", "bookmark favorite sessions", { place() != null }) {
+                place()?.let { p -> pinTab(p.hub, p.tab, !graph.settings.value.isPinned(p.hub.host.id, p.tab.id)) }
+            }
             add("client.activity.next", "Next Waiting Agent", "Go to", "blocked approve claude codex") { nextWaiting() }
             add("client.navigate.back", "Back to Last Pane", "Go to", "history previous", { visit > 0 }) { travel(-1) }
             add("client.navigate.forward", "Forward to Next Pane", "Go to", "history", { visit < visited.lastIndex }) { travel(1) }

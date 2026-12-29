@@ -435,10 +435,24 @@ class Graph(private val app: Application) {
 
     private suspend fun announce(hub: HostHub, s: HubSignal.Status) {
         fun current() = !watching(hub, s.blockId) && hub.state.value.blocks[s.blockId]?.main == s.status
+        if (s.status.inferred) {
+            // A native report can follow a title change in the same redraw. Announce only the
+            // authoritative one in that case, with its verified actions.
+            delay(300)
+            val latest = hub.state.value.blocks[s.blockId]?.main ?: return
+            if (!watching(hub, s.blockId) && latest.sameObservation(s.status)) {
+                notifier.status(hub, s.copy(status = latest), quiet = quiet(s))
+            }
+            return
+        }
+        if (!current()) return
         val asks = s.status.state == ActivityState.Blocked && s.status.kind != "auth"
-        val finished = s.status.state == ActivityState.Done && s.status.message == null && Programs.find(hub.state.value.blocks[s.blockId]).agent
+        val program = Programs.find(hub.state.value.blocks[s.blockId])
+        val finished = s.status.state == ActivityState.Done && s.status.message == null && program.agent
+        val failed = s.status.state == ActivityState.Error && s.status.message == null && program.logo == "codex"
         // What's on screen is worth its traffic only if someone gets to see it.
-        if (!asks && !finished || !notifier.arrives(if (asks) Notifier.WAITING else Notifier.DONE)) return notifier.status(hub, s, quiet = quiet(s))
+        val channel = if (asks) Notifier.WAITING else if (failed) Notifier.FAILED else Notifier.DONE
+        if (!asks && !finished && !failed || !notifier.arrives(channel)) return notifier.status(hub, s, quiet = quiet(s))
         var question = if (asks) Answers.known(hub, s.blockId, s.status) else null
         var said: String? = null
         if (question == null) withTimeoutOrNull(4_000) {
@@ -446,7 +460,10 @@ class Graph(private val app: Application) {
             for (wait in if (asks) longArrayOf(300, 1_000) else longArrayOf(300)) {
                 delay(wait)
                 if (!current()) return@withTimeoutOrNull
-                if (asks) question = Answers.read(hub, s.sessionId, s.blockId) else said = hub.previewEnd(s.sessionId, s.blockId, format = "text")?.let(::lastReply)
+                if (asks) question = Answers.read(hub, s.sessionId, s.blockId)
+                else said = hub.previewEnd(s.sessionId, s.blockId, format = "text")?.let {
+                    if (failed) lastFailure(it, program.logo) else lastReply(it, program.logo)
+                }
                 if (question != null) break
             }
         }

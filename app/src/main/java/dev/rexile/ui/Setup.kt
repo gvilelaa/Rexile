@@ -18,12 +18,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
@@ -32,7 +34,9 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -69,10 +73,18 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
         private set
     var forward by mutableStateOf(true)
         private set
+    var tried by mutableStateOf(first == SetupStep.Try)
+        private set
 
     // What has been typed stays while someone goes back and forth.
     var way by mutableStateOf(ConnectWay.Scan)
-    var login by mutableStateOf("")
+    private var loginText by mutableStateOf("")
+    var login: String
+        get() = loginText
+        set(value) {
+            if (value != loginText) password = ""
+            loginText = value
+        }
     var password by mutableStateOf("")
     var address by mutableStateOf("")
     var problem by mutableStateOf<String?>(null)
@@ -83,7 +95,7 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
     var hostId by mutableStateOf<String?>(null)
 
     /** Whether [hostId] was made here, and so goes away again when the person turns back. In a new app every host is. */
-    private var made = !leavable
+    private var made = !leavable && first == SetupStep.Link
 
     /** Set by someone who reaches the tailnet through the Tailscale app. */
     var ownTailnet by mutableStateOf(false)
@@ -100,11 +112,11 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
         store.updateSettings { it.copy(tailscaleEnabled = true) }
     }
 
-    fun cancelSignIn() {
-        signingIn = false
-        if (joining) store.updateSettings { it.copy(tailscaleEnabled = false) }
+    /** Once connected, the computer and the chosen network are no longer provisional. */
+    fun connected() {
+        made = false
         joining = false
-        back()
+        signingIn = false
     }
 
     val canGoBack get() = when (step) {
@@ -114,30 +126,41 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
     }
 
     fun go(to: SetupStep) {
+        if (to == SetupStep.Try) tried = true
+        if (to == SetupStep.Welcome) tried = false
         forward = to > step
         step = to
         problem = null
         store.updateSettings { if (it.onboardingComplete) it else it.copy(setupStep = to.name) }
     }
 
-    fun next() = when (step) {
-        SetupStep.Welcome -> go(SetupStep.Try)
-        SetupStep.Try -> go(if (tour) SetupStep.Alerts else SetupStep.Connect)
-        SetupStep.Connect -> go(SetupStep.Link)
-        SetupStep.Link -> if (brief) finish() else go(SetupStep.Alerts)
-        SetupStep.Alerts -> go(SetupStep.Look)
-        SetupStep.Look -> finish()
+    // A button on its way off screen or a late permission result can't skip another step.
+    fun next(from: SetupStep) {
+        if (step != from || c.setup !== this) return
+        when (from) {
+            SetupStep.Welcome -> go(SetupStep.Try)
+            SetupStep.Try -> go(if (tour) SetupStep.Alerts else SetupStep.Connect)
+            SetupStep.Connect -> connect()
+            SetupStep.Link -> if (brief) finish() else go(SetupStep.Alerts)
+            SetupStep.Alerts -> go(SetupStep.Look)
+            SetupStep.Look -> finish()
+        }
     }
 
     fun back() {
         when (step) {
             SetupStep.Welcome -> c.closeSetup()
             SetupStep.Try -> go(SetupStep.Welcome)
-            SetupStep.Connect -> if (leavable) c.closeSetup() else go(SetupStep.Try)
+            SetupStep.Connect -> if (leavable) c.closeSetup() else go(if (tried) SetupStep.Try else SetupStep.Welcome)
             SetupStep.Link -> {
-                val hub = c.graph.hub(hostId)
-                if (made && hub != null && hub.state.value.link != LinkState.Online) {
-                    store.removeHost(hub.host.id)
+                signingIn = false
+                if (joining && !c.graph.tailscale.state.value.connected) store.updateSettings { it.copy(tailscaleEnabled = false) }
+                joining = false
+                val id = hostId
+                // After a process restart the saved host is the only copy of the form.
+                if (id != null && way == ConnectWay.Scan) readHost(id)
+                if (made && id != null && c.graph.hub(id)?.state?.value?.link != LinkState.Online) {
+                    store.removeHost(id)
                     hostId = null
                 }
                 go(SetupStep.Connect)
@@ -153,7 +176,8 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
         c.closeSetup()
     }
 
-    private fun finish() {
+    fun finish() {
+        if (c.setup !== this) return
         store.updateSettings { it.copy(onboardingComplete = true, setupStep = "", setupFinished = true) }
         c.closeSetup()
         val hub = c.graph.hub(hostId) ?: return
@@ -165,18 +189,36 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
     /** Takes an address from a code or a link. Without [connect] the person looks at it first. */
     fun offer(at: String, called: String, connect: Boolean) {
         offered = at.trimEnd('/') to called
-        way = if (at.startsWith("ssh://")) ConnectWay.Ssh.also { login = at.removePrefix("ssh://") } else ConnectWay.Address.also { address = at }
-        if (connect) connect() else go(SetupStep.Connect)
+        if (at.startsWith("ssh://")) useSsh(at) else {
+            way = ConnectWay.Address
+            address = at
+        }
+        go(SetupStep.Connect)
+        if (connect) connect()
+    }
+
+    /** A login pasted into the address field, or received in a link. Keep the password with its original login. */
+    fun useSsh(text: String) {
+        val next = text.trim().removePrefix("ssh://")
+        login = next
+        way = ConnectWay.Ssh
+        problem = null
     }
 
     fun connect() {
+        if (step != SetupStep.Connect || c.setup !== this) return
         val ssh = way == ConnectWay.Ssh
         // A whole link from Rex, typed or pasted where the address goes.
         if (!ssh && address.trim().startsWith("rex://")) when (val link = RexLink.parse(address)) {
-            null -> {}
-            is RexLink.Server -> { address = link.address; offered = link.address.trimEnd('/') to link.name }
+            null -> { problem = "That Rex link is incomplete. Copy the whole link and try again."; return }
+            is RexLink.Server -> {
+                offered = link.address.trimEnd('/') to link.name
+                if (link.address.startsWith("ssh://")) return useSsh(link.address)
+                address = link.address
+            }
             else -> return c.handle(link)
         }
+        if (!ssh) Hints.address(address)?.ssh?.let { return useSsh(it) }
         val at = try {
             if (ssh) Address.fromLogin(login) else address.trim().also { Address.candidates(it) }
         } catch (e: Exception) {
@@ -184,18 +226,32 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
             return
         }
         val known = store.hosts.value.firstOrNull { h -> h.addresses.any { it.trimEnd('/') == at.trimEnd('/') } }
+        if (known?.enabled == false) {
+            problem = "${known.name} is turned off. Turn it on in Settings → Remote Hosts."
+            return
+        }
         val host = known ?: Host(name = offered?.takeIf { it.first == at.trimEnd('/') }?.second ?: RexLink.nameOf(at), addresses = listOf(at), icon = if (ssh) HostIcon.Server else HostIcon.Desktop)
         if (ssh && password.isNotEmpty()) store.setSecret("ssh-password:${host.id}", password)
         made = known == null || made && known.id == hostId
-        if (known == null) store.putHost(host) else c.graph.hub(known.id)?.restart()
+        if (known == null) store.putHost(host)
+        else c.graph.hub(known.id)?.takeUnless { it.state.value.link == LinkState.Online }?.restart()
         hostId = host.id
         go(SetupStep.Link)
     }
 
     /** Goes on with a host that was edited in full. */
     fun follow(id: String) {
+        made = false
         hostId = id
+        readHost(id)
         go(SetupStep.Link)
+    }
+
+    private fun readHost(id: String) {
+        val host = store.hosts.value.firstOrNull { it.id == id } ?: return
+        val at = host.addresses.firstOrNull() ?: return
+        offered = at.trimEnd('/') to host.name
+        if (at.startsWith("ssh://")) useSsh(at) else { way = ConnectWay.Address; address = at }
     }
 }
 
@@ -222,7 +278,7 @@ fun SetupScreen(c: Controller, intro: Boolean) {
     val opens = remember { fresh && moving }
     LaunchedEffect(Unit) { fresh = false }
     val guide = remember { Guide(s, opens) }
-    BackHandler(s.canGoBack) { s.back() }
+    BackHandler(c.current is Screen.Setup && s.canGoBack) { s.back() }
     CompositionLocalProvider(LocalGuide provides guide) {
         BoxWithConstraints(
             Modifier.fillMaxSize().background(rx.page).onPlaced { guide.room = it }
@@ -232,6 +288,11 @@ fun SetupScreen(c: Controller, intro: Boolean) {
             val sky by animateFloatAsState(if (s.step == SetupStep.Welcome) 1f else guide.sky, moving(tween(620, easing = swift)), label = "sky")
             val page = rx.page
             val quiet = if (rx.isDark) 0.55f else 0.62f
+            var drifting by remember { mutableStateOf(opens) }
+            LaunchedEffect(s.step) {
+                if (s.step == SetupStep.Welcome && drifting) delay(3_000)
+                drifting = false
+            }
             Aurora(
                 rx.isDark,
                 Modifier.fillMaxSize().clearAndSetSemantics {}.drawWithCache {
@@ -246,19 +307,19 @@ fun SetupScreen(c: Controller, intro: Boolean) {
                         }
                     }
                 },
-                moving = s.step == SetupStep.Welcome,
+                moving = drifting,
             )
             AnimatedContent(
                 s.step, Modifier.fillMaxSize(),
                 // The parts of a step move by themselves, see [passing]. What two steps have in common stays where it is.
-                transitionSpec = { if (moving) fadeIn(tween(1)) togetherWith fadeOut(tween(1, 260)) else fadeIn(tween(120)) togetherWith fadeOut(tween(120)) }, label = "setup",
+                transitionSpec = { if (moving) fadeIn(tween(1)) togetherWith fadeOut(tween(1, 260)) else EnterTransition.None togetherWith ExitTransition.None using null }, label = "setup",
             ) { step ->
-                val pass = remember(this) { Passing(this, moving) }
+                val pass = remember(this, moving) { Passing(this, moving) }
                 pass.forward = s.forward
                 CompositionLocalProvider(LocalPassing provides pass) {
                     Box(Modifier.fillMaxSize().semantics { paneTitle = step.title }) {
                         when (step) {
-                            SetupStep.Welcome -> WelcomeStep(s, opens)
+                            SetupStep.Welcome -> WelcomeStep(s, remember { fresh && moving })
                             SetupStep.Try -> TryStep(c, s)
                             SetupStep.Connect -> ConnectStep(c, s)
                             SetupStep.Link -> LinkStep(c, s)
@@ -269,8 +330,9 @@ fun SetupScreen(c: Controller, intro: Boolean) {
                 }
             }
             // The bar stays where it is while the steps go by.
-            AnimatedVisibility(s.step != SetupStep.Welcome || s.canGoBack, enter = fadeIn(), exit = fadeOut()) { SetupBar(s, guide) }
-            Companion(guide, opens, IntSize(constraints.maxWidth, constraints.maxHeight))
+            val typing = typingSideways()
+            AnimatedVisibility((s.step != SetupStep.Welcome || s.canGoBack) && !typing, enter = if (moving) fadeIn() else EnterTransition.None, exit = if (moving) fadeOut() else ExitTransition.None) { SetupBar(s, guide) }
+            if (!typing) Companion(guide, fresh && opens, IntSize(constraints.maxWidth, constraints.maxHeight))
         }
     }
 }
@@ -308,9 +370,16 @@ internal val trail = listOf(Color(0xFF18B8F2), Color(0xFF7A5CF5), Color(0xFFF03A
 
 @Composable
 private fun SetupBar(s: Setup, g: Guide) {
-    Box(Modifier.fillMaxWidth().safeDrawingPadding().height(56.dp).padding(horizontal = 12.dp)) {
-        if (s.canGoBack) RoundButton(Glyphs.ChevronLeft, "Back", { s.back() }, Modifier.align(Alignment.CenterStart), size = 44.dp)
-        val steps = if (s.tour) counted - SetupStep.Connect else counted
+    Row(Modifier.fillMaxWidth().safeDrawingPadding().height(56.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        val skip = s.step == SetupStep.Connect && !s.brief
+        Box(Modifier.widthIn(min = 48.dp)) {
+            if (s.canGoBack) RoundButton(Glyphs.ChevronLeft, "Back", { s.back() }, size = 44.dp)
+        }
+        val steps = when {
+            s.tour -> counted - SetupStep.Connect
+            s.tried -> counted
+            else -> counted - SetupStep.Try
+        }
         val at = steps.indexOf(if (s.step == SetupStep.Link) SetupStep.Connect else s.step) + 1
         val along = animateFloatAsState((at - 1).coerceAtLeast(0) / (steps.size - 1f), moving(spring(0.8f, 170f)), label = "progress")
         val shown by animateFloatAsState(if (!s.brief && at > 0) 1f else 0f, moving(Motion.tint()), label = "line")
@@ -325,25 +394,28 @@ private fun SetupBar(s: Setup, g: Guide) {
         // Without a line to walk on, it sits in the middle.
         val brief = s.brief
         SideEffect { g.along = { if (brief) 0.5f else along.value } }
-        Canvas(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(if (steps.size > 3) 132.dp else 96.dp, 8.dp)
-                .onGloballyPositioned { c -> g.room?.takeIf { it.isAttached }?.let { g.line = Rect(it.localPositionOf(c, Offset.Zero), c.size.toSize()) } }
-                .then(if (!s.brief && at > 0) Modifier.semantics { contentDescription = "Step $at of ${steps.size}" } else Modifier),
-        ) {
-            if (shown == 0f) return@Canvas
-            val y = center.y
-            val to = size.width * along.value
-            val paint = Brush.horizontalGradient(trail)
-            drawLine(rest, Offset(0f, y), Offset(size.width, y), 3.dp.toPx(), StrokeCap.Round, alpha = 0.14f * shown)
-            if (to > 0f) drawLine(paint, Offset(0f, y), Offset(to, y), 3.dp.toPx(), StrokeCap.Round, alpha = shown)
-            repeat(steps.size) { i ->
-                val stop = size.width * i / (steps.size - 1)
-                val reached = 1f - ((stop - to) / 10.dp.toPx()).coerceIn(0f, 1f)
-                drawCircle(rest, 2.5.dp.toPx(), Offset(stop, y), alpha = 0.3f * (1f - reached) * shown)
-                if (reached > 0f) drawCircle(paint, (2.5f + 1.5f * reached).dp.toPx(), Offset(stop, y), alpha = reached * shown)
+        Box(Modifier.weight(1f).align(Alignment.Bottom).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+            Canvas(
+                Modifier.padding(bottom = 5.dp).size(if (steps.size > 3) 132.dp else 96.dp, 8.dp)
+                    .onGloballyPositioned { c -> g.room?.takeIf { it.isAttached }?.let { g.line = Rect(it.localPositionOf(c, Offset.Zero), c.size.toSize()) } }
+                    .then(if (!s.brief && at > 0) Modifier.semantics { contentDescription = "Step $at of ${steps.size}" } else Modifier),
+            ) {
+                if (shown == 0f) return@Canvas
+                val y = center.y
+                val to = size.width * along.value
+                val paint = Brush.horizontalGradient(trail)
+                drawLine(rest, Offset(0f, y), Offset(size.width, y), 3.dp.toPx(), StrokeCap.Round, alpha = 0.14f * shown)
+                if (to > 0f) drawLine(paint, Offset(0f, y), Offset(to, y), 3.dp.toPx(), StrokeCap.Round, alpha = shown)
+                repeat(steps.size) { i ->
+                    val stop = size.width * i / (steps.size - 1)
+                    val reached = 1f - ((stop - to) / 10.dp.toPx()).coerceIn(0f, 1f)
+                    drawCircle(rest, 2.5.dp.toPx(), Offset(stop, y), alpha = 0.3f * (1f - reached) * shown)
+                    if (reached > 0f) drawCircle(paint, (2.5f + 1.5f * reached).dp.toPx(), Offset(stop, y), alpha = reached * shown)
+                }
             }
         }
-        if (s.step == SetupStep.Connect && !s.brief) TextButton({ s.later() }, Modifier.align(Alignment.CenterEnd)) { Text("Not now", color = rx.secondary) }
+        if (skip) TextButton({ s.later() }) { Text("Not now", color = rx.content) }
+        else Spacer(Modifier.width(48.dp))
     }
 }
 
@@ -353,35 +425,44 @@ private fun SetupBar(s: Setup, g: Guide) {
  */
 @Composable
 internal fun StepPage(title: String, lead: String, actions: @Composable ColumnScope.() -> Unit, body: @Composable ColumnScope.() -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(top = 56.dp), contentAlignment = Alignment.TopCenter) {
+    val typing = typingSideways()
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(top = if (typing) 0.dp else 56.dp), contentAlignment = Alignment.TopCenter) {
+        val compact = maxWidth < 360.dp || roomHeight() < 680.dp
+        val inset = if (compact) 16.dp else 22.dp
         val heading = @Composable {
-            StepText(title, Modifier.passing(0).semantics { heading() }) { Text(it, style = MaterialTheme.typography.headlineLarge) }
-            StepText(lead, Modifier.passing(1).padding(top = 8.dp)) { Text(it, style = MaterialTheme.typography.bodyLarge, color = rx.secondary) }
+            val type = if (compact) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge
+            StepText(title, Modifier.passing(0).semantics { heading(); liveRegion = LiveRegionMode.Polite }) { Text(it, style = type.copy(lineBreak = LineBreak.Heading)) }
+            StepText(lead, Modifier.passing(1).padding(top = 8.dp)) { Text(it, style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading), color = rx.secondary) }
         }
         // By the window, because the keyboard takes so much of a small phone that what's left lies on its side.
         val room = LocalWindowInfo.current.containerSize
-        if (maxWidth >= 720.dp || room.width > room.height && roomHeight() < 560.dp) {
-            Row(Modifier.widthIn(max = 1040.dp).fillMaxSize().padding(horizontal = 28.dp), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 16.dp)) {
-                    heading()
-                    Column(Modifier.staying().padding(top = 28.dp).widthIn(max = 400.dp), content = actions)
+        if (maxWidth >= 720.dp || maxWidth >= 530.dp && room.width > room.height && roomHeight() < 560.dp) {
+            val margin = if (maxWidth < 720.dp) 16.dp else 28.dp
+            Row(Modifier.widthIn(max = 1040.dp).fillMaxSize().padding(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(margin), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(0.92f).padding(vertical = if (typing) 4.dp else 12.dp)) {
+                    if (!typing) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) { heading() }
+                    Column(Modifier.staying().padding(top = if (typing) 0.dp else if (compact) 12.dp else 28.dp).widthIn(max = 400.dp).verticalScroll(rememberScrollState()), content = actions)
                 }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).passing(2).padding(vertical = 16.dp), content = body)
+                Column(Modifier.weight(1.08f).verticalScroll(rememberScrollState()).passing(2).padding(vertical = 12.dp), content = body)
             }
         } else Column(Modifier.widthIn(max = 520.dp).fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(top = 16.dp, bottom = 24.dp)) {
+                val scroll = rememberScrollState()
+                Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = inset).padding(top = if (compact) 8.dp else 16.dp, bottom = 20.dp)) {
                     heading()
-                    Spacer(Modifier.height(22.dp))
+                    Spacer(Modifier.height(if (compact) 16.dp else 22.dp))
                     Column(Modifier.passing(2), content = body)
                 }
-                Fade(20.dp, Modifier.align(Alignment.BottomCenter))
+                if (scroll.canScrollForward) Fade(18.dp, Modifier.align(Alignment.BottomCenter))
             }
             // The same height with one button or two, so that the main one stays put.
-            Column(Modifier.staying().fillMaxWidth().padding(horizontal = 22.dp).padding(top = 4.dp, bottom = 8.dp).heightIn(min = if (cramped()) 0.dp else 104.dp), content = actions)
+            Column(Modifier.staying().fillMaxWidth().padding(horizontal = inset).padding(top = 4.dp, bottom = 8.dp).heightIn(min = if (compact || cramped()) 0.dp else 104.dp), content = actions)
         }
     }
 }
+
+@Composable
+private fun typingSideways() = roomHeight() < 480.dp && cramped()
 
 /** Whether the keyboard leaves so little of a small phone that only what matters should stay. */
 @Composable
@@ -407,7 +488,7 @@ private fun StepText(text: String, modifier: Modifier, content: @Composable (Str
 /** The quiet choice under the main button. */
 @Composable
 internal fun ColumnScope.SideButton(text: String, onClick: () -> Unit) =
-    TextButton(onClick, Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp).heightIn(min = 48.dp)) { Text(text, color = rx.content, style = MaterialTheme.typography.labelLarge) }
+    TextButton(onClick, Modifier.align(Alignment.CenterHorizontally).padding(top = 2.dp).heightIn(min = 48.dp)) { Text(text, color = rx.content, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) }
 
 // ---- Welcome ----
 
@@ -427,38 +508,91 @@ private fun WelcomeStep(s: Setup, opens: Boolean) {
         translationY = (1f - words[i].value) * 18.dp.toPx()
     }
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth > maxHeight && maxHeight < 520.dp
-        val big = minOf(maxWidth * 0.56f, maxHeight * (if (wide) 0.5f else 0.27f), 260.dp)
+        val wide = maxWidth >= 840.dp || maxWidth >= 560.dp && maxWidth > maxHeight
+        val compact = maxHeight < 680.dp || maxWidth < 360.dp || LocalDensity.current.fontScale > 1.3f
+        val big = when {
+            wide -> minOf(maxWidth * 0.23f, maxHeight * 0.48f, 254.dp)
+            compact -> minOf(maxWidth * 0.44f, maxHeight * 0.22f, 190.dp)
+            else -> minOf(maxWidth * 0.49f, maxHeight * 0.26f, 254.dp)
+        }
         // The splash screen's color gives way to the sky.
         if (bloom.value < 1f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - bloom.value }.background(launch))
-        val mascot = @Composable { modifier: Modifier -> Box(modifier, contentAlignment = Alignment.Center) { Box(Modifier.size(big).nest(SetupStep.Welcome)) } }
+        val mascot = @Composable { modifier: Modifier ->
+            Box(modifier, contentAlignment = Alignment.Center) {
+                WelcomeTerminal(big, Modifier.passing(0).graphicsLayer {
+                    alpha = bloom.value
+                    rotationZ = -5f * bloom.value
+                    translationY = size.height * 0.08f
+                    scaleX = 0.78f + 0.22f * bloom.value
+                    scaleY = scaleX
+                })
+                Box(Modifier.size(big).nest(SetupStep.Welcome))
+            }
+        }
         val text = @Composable { modifier: Modifier ->
             Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Welcome to Rexile", Modifier.passing(0).enter(0).semantics { heading() }, style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
+                val type = if (compact) MaterialTheme.typography.displaySmall else MaterialTheme.typography.displayMedium
+                Text("Welcome to Rexile", Modifier.passing(0).enter(0).semantics { heading() }, style = type.copy(lineBreak = LineBreak.Heading), textAlign = TextAlign.Center)
                 Text(
-                    "Start something on your computer. Check on it, answer it and pick it up again from here.",
-                    Modifier.passing(1).enter(1).padding(top = 12.dp).widthIn(max = 360.dp), style = MaterialTheme.typography.bodyLarge, color = rx.secondary, textAlign = TextAlign.Center,
+                    if (compact) "Use your computer’s terminals and answer coding agents from anywhere."
+                    else "Use your terminals and answer coding agents from anywhere. Rex keeps the work running on your computer.",
+                    Modifier.passing(1).enter(1).padding(top = 12.dp).widthIn(max = 360.dp), style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading), color = rx.secondary, textAlign = TextAlign.Center,
                 )
-                Column(Modifier.passing(2).enter(2).padding(top = 30.dp).widthIn(max = 420.dp).fillMaxWidth()) {
-                    BigButton("Get started", { s.next() }, Modifier.fillMaxWidth(), height = 54.dp)
+                Column(Modifier.passing(2).enter(2).padding(top = if (compact) 18.dp else 30.dp).widthIn(max = 420.dp).fillMaxWidth()) {
+                    BigButton("Get started", { s.next(SetupStep.Welcome) }, Modifier.fillMaxWidth(), height = 54.dp)
                     if (s.tour) SideButton("Close") { s.back() } else SideButton("Skip the tour") { s.go(SetupStep.Connect) }
                 }
                 Row(Modifier.passing(3).enter(2).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Glyphs.Lock, null, Modifier.padding(end = 7.dp).size(13.dp), tint = rx.secondary)
-                    Text("No account. No tracking. Only your computers.", style = MaterialTheme.typography.bodySmall, color = rx.secondary)
+                    Text("No Rexile account. No tracking.", style = MaterialTheme.typography.bodySmall, color = rx.secondary, textAlign = TextAlign.Center)
                 }
             }
         }
-        if (wide) Row(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 28.dp), verticalAlignment = Alignment.CenterVertically) {
-            mascot(Modifier.weight(1f))
-            text(Modifier.weight(1f).verticalScroll(rememberScrollState()))
+        if (wide) Box(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
+            Row(Modifier.widthIn(max = 1080.dp).fillMaxWidth().padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                mascot(Modifier.weight(1f))
+                text(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 12.dp))
+            }
         } else BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
                 // The dinosaur floats in the middle of what the text leaves, and keeps its size when that's nothing.
-                Spacer(Modifier.height(16.dp))
-                mascot(Modifier.fillMaxWidth().padding(vertical = 16.dp))
+                Spacer(Modifier.height(if (s.tour) 56.dp else 16.dp))
+                mascot(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 32.dp))
                 text(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(bottom = 14.dp))
             }
         }
+    }
+}
+
+/** A terminal behind the dinosaur. The prompt appears with it and the cursor blinks twice, then rests. */
+@Composable
+private fun WelcomeTerminal(side: Dp, modifier: Modifier) {
+    val ink = if (rx.isDark) Color.White else Color(0xFF302356)
+    val moving = animated()
+    val cursor = remember { Animatable(1f) }
+    LaunchedEffect(moving) {
+        cursor.snapTo(1f)
+        if (!moving) return@LaunchedEffect
+        delay(900)
+        repeat(2) {
+            cursor.animateTo(0f, tween(120))
+            delay(320)
+            cursor.animateTo(1f, tween(120))
+            delay(380)
+        }
+    }
+    val dark = rx.isDark
+    Canvas(modifier.size(side * 1.68f, side * 0.96f).clearAndSetSemantics {}) {
+        val u = size.width / 320f
+        val round = CornerRadius(24f * u)
+        val glass = if (dark) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.34f)
+        drawRoundRect(Brush.verticalGradient(listOf(glass, glass.copy(alpha = glass.alpha * 0.2f))), cornerRadius = round)
+        drawRoundRect(Color.White.copy(alpha = if (dark) 0.24f else 0.52f), cornerRadius = round, style = Stroke(1.2f * u))
+        repeat(3) { i -> drawCircle(ink, 3.5f * u, Offset((22 + 13 * i) * u, 19 * u), alpha = 0.35f) }
+        val cap = StrokeCap.Round
+        drawLine(ink, Offset(0f, 38f * u), Offset(size.width, 38f * u), 1f * u, alpha = 0.08f)
+        drawLine(ink, Offset(21f * u, 58f * u), Offset(29f * u, 66f * u), 3.6f * u, cap, alpha = 0.64f)
+        drawLine(ink, Offset(29f * u, 66f * u), Offset(21f * u, 74f * u), 3.6f * u, cap, alpha = 0.64f)
+        drawLine(ink, Offset(36f * u, 75f * u), Offset(48f * u, 75f * u), 3.6f * u, cap, alpha = 0.64f * cursor.value)
     }
 }

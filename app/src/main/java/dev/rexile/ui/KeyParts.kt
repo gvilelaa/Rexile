@@ -11,6 +11,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,6 +31,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -162,7 +164,7 @@ internal fun Modifier.keyPress(repeats: Boolean, onDown: (Boolean) -> Unit, onTa
     val up by rememberUpdatedState(onUp)
     return pointerInput(repeats) {
         awaitEachGesture {
-            awaitFirstDown()
+            val finger = awaitFirstDown().id
             onDown(true)
             var held = false
             val job = if (repeats) scope.launch {
@@ -175,32 +177,33 @@ internal fun Modifier.keyPress(repeats: Boolean, onDown: (Boolean) -> Unit, onTa
             } else null
             var at = Offset.Zero
             var lifted = false
-            var lost = false
-            while (true) {
-                val e = awaitPointerEvent().changes.first()
-                if (!e.pressed) {
-                    lost = e.isConsumed
-                    e.consume()
-                    break
+            var released = false
+            try {
+                while (true) {
+                    val e = awaitPointerEvent().changes.firstOrNull { it.id == finger } ?: break
+                    if (e.isConsumed) break
+                    if (!e.pressed) {
+                        released = true
+                        e.consume()
+                        break
+                    }
+                    at += e.positionChange()
+                    val now = up != null && !held && at.y < -16.dp.toPx() && abs(at.y) > abs(at.x)
+                    if (now != lifted) {
+                        lifted = now
+                        if (now) job?.cancel()
+                        onLift(now)
+                    }
+                    if (lifted) e.consume()
+                    else if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == finger && it.isConsumed }) break
                 }
-                at += e.positionChange()
-                val now = up != null && !held && at.y < -16.dp.toPx() && abs(at.y) > abs(at.x)
-                if (now != lifted) {
-                    lifted = now
-                    if (now) job?.cancel()
-                    onLift(now)
-                }
-                if (lifted) {
-                    e.consume()
-                } else if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) {
-                    lost = true
-                    break
-                }
+            } finally {
+                // Android can cancel a gesture when a keyboard, window or another pointer takes over.
+                job?.cancel()
+                onDown(false)
+                onLift(false)
             }
-            job?.cancel()
-            onDown(false)
-            onLift(false)
-            if (!lost) if (lifted) up?.invoke() else if (!held && abs(at.y) < 40.dp.toPx()) tap()
+            if (released) if (lifted) up?.invoke() else if (!held && abs(at.y) < 40.dp.toPx() && abs(at.x) < 30.dp.toPx()) tap()
         }
     }
 }
@@ -218,7 +221,7 @@ internal enum class Held { No, Once, Locked, Open }
  */
 @Composable
 internal fun Key(
-    label: String, description: String, ink: Ink, echo: KeyEcho?, modifier: Modifier = Modifier, held: Held = Held.No, repeats: Boolean = false, icon: ImageVector? = null, hint: String? = null, onUp: (() -> Unit)? = null, cap: Boolean = false, onTap: () -> Unit,
+    label: String, description: String, ink: Ink, echo: KeyEcho?, modifier: Modifier = Modifier, held: Held = Held.No, repeats: Boolean = false, icon: ImageVector? = null, hint: String? = null, onUp: (() -> Unit)? = null, cap: Boolean = false, badge: Boolean = false, onTap: () -> Unit,
 ) {
     val act by rememberUpdatedState(onTap)
     var down by remember { mutableStateOf(false) }
@@ -240,7 +243,7 @@ internal fun Key(
     }
     val shape = if (cap) RoundedCornerShape(12.dp) else CircleShape
     Box(
-        modifier.squeezed(down).pop(held, held == Held.Locked).defaultMinSize(minWidth = 40.dp, minHeight = KEY.dp).padding(vertical = if (cap) 0.dp else 2.dp).clip(shape).background(eased(back, down || held != Held.No))
+        modifier.squeezed(down).pop(held, held == Held.Locked).defaultMinSize(minWidth = KEY.dp, minHeight = KEY.dp).clip(shape).background(eased(back, down || held != Held.No))
             .then(if (held == Held.Once) Modifier.border(1.5.dp, accent, shape) else Modifier).onPlaced { place[0] = it }
             .semantics {
                 role = Role.Button
@@ -257,10 +260,19 @@ internal fun Key(
             .keyPress(repeats, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, onUp) { echo?.lift(it) },
         contentAlignment = Alignment.Center,
     ) {
-        if (icon != null) SwapIcon(icon, color, Modifier.size(19.dp))
-        else Text(label, Modifier.padding(horizontal = 8.dp), color = color, fontSize = if (label.length > 2) 14.sp else 17.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+        val faceAt = Modifier.padding(top = if (hint == null) 0.dp else 8.dp)
+        if (icon != null) SwapIcon(icon, color, faceAt.size(19.dp))
+        else {
+            val size = if (label.length > 2) 14.sp else 17.sp
+            Text(
+                label, faceAt.padding(horizontal = if (cap) 3.dp else 6.dp), color = color,
+                fontSize = size, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                autoSize = if (cap) TextAutoSize.StepBased(8.sp, size, 0.5.sp) else null,
+            )
+        }
         // What a slide up sends, small enough not to be taken for the key.
-        if (hint != null && held == Held.No) Text(hint, Modifier.align(Alignment.TopCenter).padding(top = if (cap) 1.dp else 0.dp).clearAndSetSemantics {}, color = ink.soft, fontSize = 9.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
+        if (hint != null && held == Held.No) Text(hint, Modifier.align(Alignment.TopCenter).padding(top = 2.dp).clearAndSetSemantics {}, color = ink.soft, fontSize = 9.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
+        if (badge) Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp).popIn().size(8.dp).clip(CircleShape).background(accent))
         if (held == Held.Locked) Icon(Glyphs.Lock, null, Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 6.dp).popIn().size(9.dp), tint = color)
     }
 }
@@ -274,9 +286,10 @@ internal fun SmallKey(s: Suggestion, ink: Ink, echo: KeyEcho? = null, descriptio
     val face by rememberUpdatedState(Face(s.label, note = s.note))
     val rest = tone?.copy(alpha = if (ink.dark) 0.2f else 0.13f) ?: ink.chip
     Row(
-        Modifier.squeezed(down).height(36.dp).widthIn(min = 40.dp).clip(CircleShape).background(eased(if (down) tone?.copy(alpha = 0.4f) ?: ink.pressed else rest, down)).onPlaced { place[0] = it }
+        Modifier.squeezed(down).height(KEY.dp).widthIn(min = KEY.dp).onPlaced { place[0] = it }
             .semantics { role = Role.Button; contentDescription = description ?: listOfNotNull(s.label, s.note).joinToString(", "); onClick { act(); true } }
-            .keyPress(false, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, null, {}).padding(horizontal = 13.dp),
+            .keyPress(false, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, null, {})
+            .padding(vertical = 3.dp).clip(CircleShape).background(eased(if (down) tone?.copy(alpha = 0.4f) ?: ink.pressed else rest, down)).padding(horizontal = 13.dp),
         Arrangement.Center, Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, Modifier.size(16.dp), tint = tone ?: ink.text)
@@ -287,8 +300,9 @@ internal fun SmallKey(s: Suggestion, ink: Ink, echo: KeyEcho? = null, descriptio
 
 /** A knob that sends arrows. A flick sends one, and holding it to a side repeats. */
 @Composable
-internal fun Joystick(settings: Settings, ink: Ink, echo: KeyEcho, onArrow: (String, Boolean) -> Unit) {
+internal fun Joystick(settings: Settings, ink: Ink, echo: KeyEcho, expanded: Boolean = false, onTap: (() -> Unit)? = null, onArrow: (String, Boolean) -> Unit) {
     val send by rememberUpdatedState(onArrow)
+    val toggle by rememberUpdatedState(onTap)
     var knob by remember { mutableStateOf(Offset.Zero) }
     var dir by remember { mutableStateOf<String?>(null) }
     var held by remember { mutableStateOf(false) }
@@ -305,26 +319,38 @@ internal fun Joystick(settings: Settings, ink: Ink, echo: KeyEcho, onArrow: (Str
     val lit = ink.tone(rx.accent)
     // Under the thumb exactly, and back to the middle on a spring.
     val rest = animateOffsetAsState(knob, if (held) snap() else moving(spring(0.45f, 700f)), label = "knob")
-    val tint = animateColorAsState(if (dir != null) lit else ink.text, if (dir != null) snap() else moving(tween(240)), label = "knob color")
+    val tint = animateColorAsState(if (dir != null || expanded) lit else ink.text, if (dir != null) snap() else moving(tween(240)), label = "knob color")
     val open = animateFloatAsState(if (held) 1f else 0f, moving(spring(0.7f, 900f)), label = "pad")
     val path = remember { Path() }
     Canvas(
         Modifier.size(KEY.dp).onPlaced { place[0] = it }
             .semantics {
                 contentDescription = "Arrow joystick. Drag to move the cursor."
+                if (onTap != null) {
+                    role = Role.Button
+                    stateDescription = if (expanded) "Navigation keys open" else "Navigation keys closed"
+                    onClick(if (expanded) "Hide navigation keys" else "Show navigation keys") { onTap(); true }
+                }
                 customActions = listOf("up", "down", "left", "right").map { d -> CustomAccessibilityAction("Arrow $d") { send("arrow_$d", false); true } }
             }
             .pointerInput(Unit) {
                 val reach = 14.dp.toPx()
                 val start = 8.dp.toPx()
                 awaitEachGesture {
-                    awaitFirstDown().consume()
+                    val first = awaitFirstDown()
+                    first.consume()
                     held = true
                     var at = Offset.Zero
+                    var moved = false
                     try {
                         while (true) {
-                            val e = awaitPointerEvent().changes.first()
-                            if (!e.pressed) break
+                            val e = awaitPointerEvent().changes.firstOrNull { it.id == first.id } ?: break
+                            if (e.isConsumed) break
+                            if (!e.pressed) {
+                                e.consume()
+                                if (!moved) toggle?.invoke()
+                                break
+                            }
                             at += e.positionChange()
                             e.consume()
                             val len = hypot(at.x, at.y)
@@ -341,6 +367,7 @@ internal fun Joystick(settings: Settings, ink: Ink, echo: KeyEcho, onArrow: (Str
                             }
                             // The first arrow goes out here, not in an effect, so that even a quick flick sends one.
                             if (next != null && next != dir) {
+                                moved = true
                                 send(next, false)
                                 val f = Face("", arrows.getValue(next))
                                 if (dir == null) echo.press(f, place[0]) else echo.change(f)
@@ -358,7 +385,7 @@ internal fun Joystick(settings: Settings, ink: Ink, echo: KeyEcho, onArrow: (Str
     ) {
         val k = open.value
         // A dish that opens a little under a thumb, an arrowhead for each way, and the knob over them.
-        drawCircle(ink.text, 15.dp.toPx() + 4.dp.toPx() * k, alpha = (if (ink.dark) 0.1f else 0.07f) + 0.05f * k)
+        drawCircle(if (expanded) lit else ink.text, 15.dp.toPx() + 4.dp.toPx() * k, alpha = (if (expanded) 0.24f else if (ink.dark) 0.1f else 0.07f) + 0.05f * k)
         val out = 11.dp.toPx() + 3.5.dp.toPx() * k
         val w = 2.6.dp.toPx()
         for ((name, x, y) in ways) {

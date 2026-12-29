@@ -50,20 +50,20 @@ internal object Asks {
 @Composable
 private fun rememberLiveQuestion(session: TerminalSession, status: ProgramStatus?): Pair<Question?, Boolean> {
     val hub = session.hub
-    val asking = status?.state == ActivityState.Blocked
-    var q by remember(session, asking) { mutableStateOf(if (asking) Answers.known(hub, session.blockId, status) else null) }
-    var looked by remember(session, status) { mutableStateOf(false) }
+    val asking = status?.state == ActivityState.Blocked && status.kind != "auth"
+    var q by remember(session, status) { mutableStateOf(if (asking) Answers.known(hub, session.blockId, status) else null) }
+    var looked by remember(session, status) { mutableStateOf(!asking) }
     if (asking) VisibleEffect(session, status) {
         // The status can arrive ahead of the screen that goes with it.
         for (wait in longArrayOf(0, 300, 900)) {
             delay(wait)
-            val now = Answers.read(hub, session.sessionId, session.blockId)
+            val now = Answers.read(hub, session.sessionId, session.blockId, session)
             if (now != null || wait == 900L) q = now
             if (q != null) break
         }
         looked = true
         session.output.whenQuiet(quietMs = 160, maxMs = 1_500) {
-            q = Answers.read(hub, session.sessionId, session.blockId)
+            q = Answers.read(hub, session.sessionId, session.blockId, session)
             // A program that draws all the time while it waits is read about once a second and no more.
             delay(700)
         }
@@ -73,7 +73,7 @@ private fun rememberLiveQuestion(session: TerminalSession, status: ProgramStatus
 
 private enum class AskStage { None, Pill, Card }
 
-private class Asking(val stage: AskStage, val status: ProgramStatus?, val ask: String, val q: Question?, val keys: List<Suggestion>, val answering: Answering?) {
+private class Asking(val stage: AskStage, val status: ProgramStatus?, val ask: String, val q: Question?, val keys: List<Suggestion>, val answering: Answering?, val looked: Boolean) {
     /** The same question keeps its place while the mark on its answers moves. */
     val key = Triple(stage, q?.let { it.ask to it.choices.map(Choice::label) }, status?.updatedAt)
 }
@@ -88,12 +88,14 @@ private class Asking(val stage: AskStage, val status: ProgramStatus?, val ask: S
 @Composable
 internal fun AskFoot(c: Controller, session: TerminalSession, status: ProgramStatus?, keys: List<Suggestion>, tight: Boolean, cramped: Boolean, hidden: Boolean, modifier: Modifier = Modifier, onRoom: () -> Unit, press: (Suggestion) -> Unit, onWrite: () -> Unit) {
     val hub = session.hub
-    val (q, looked) = rememberLiveQuestion(session, status)
+    // Recheck the current frame on returning from history, even if the agent hasn't redrawn.
+    val (q, looked) = rememberLiveQuestion(session, status?.takeUnless { hidden && it.inferred })
     val asking = status?.state == ActivityState.Blocked && !hidden
     val same = q?.let { it.ask to it.choices.map(Choice::label) }
-    val answering = remember(session, status, same) { Answering(c, hub, session.sessionId, session.blockId) }
+    val answering = remember(session, status, same) { Answering(c, hub, session.sessionId, session.blockId, status, session) }
     val stage = if (!asking) AskStage.None else if (cramped || Asks.folded(hub, session.blockId, status)) AskStage.Pill else AskStage.Card
-    val now = Asking(stage, status, status?.message ?: q?.ask ?: blockedText(status).orEmpty(), q, if (q == null && looked) keys else emptyList(), answering)
+    val shortcuts = if (q == null && looked && status != null && !status.inferred && status.kind != "auth") keys else emptyList()
+    val now = Asking(stage, status, status?.message ?: q?.ask ?: blockedText(status).orEmpty(), q, shortcuts, answering, looked)
     if (stage == AskStage.Card && q != null) DisposableEffect(session) {
         Asks.shown(hub, session.blockId, 1)
         onDispose { Asks.shown(hub, session.blockId, -1) }
@@ -117,7 +119,12 @@ internal fun AskFoot(c: Controller, session: TerminalSession, status: ProgramSta
         when (a.stage) {
             AskStage.None -> Spacer(Modifier.fillMaxWidth())
             AskStage.Pill -> AskPill(a.ask, a.q?.choices?.size) { feel(Feel.Tick); fold(false); if (cramped) onRoom() }
-            AskStage.Card -> AskCard(a, tight, press, { feel(Feel.Tick); fold(true) }) { choice -> a.q?.let { answered = a; a.answering?.give(it, choice, feel, onWrite) } }
+            AskStage.Card -> AskCard(a, tight, { shortcut ->
+                // A fading card still receives taps during the transition to the next question.
+                if (a.status == status && a.key == now.key && shortcut in shortcuts) press(shortcut)
+            }, { if (a.key == now.key) { feel(Feel.Tick); fold(true) } }) { choice ->
+                if (a.status == status && a.key == now.key) a.q?.let { answered = a; a.answering?.give(it, choice, feel, onWrite) }
+            }
         }
     }
 }
@@ -183,6 +190,8 @@ private fun AskCard(a: Asking, tight: Boolean, press: (Suggestion) -> Unit, onFo
                     if (q != null) {
                         if (tight && given == null) QuickAnswers(q, onPick) else AnswerButtons(q, given, onPick = onPick)
                     } else if (a.keys.isNotEmpty()) AnswerKeys(a.keys, tight, press)
+                    else if (a.looked) Text("Respond directly in the terminal", Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        style = MaterialTheme.typography.bodySmall, color = rx.secondary)
                     else Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { repeat(3) { Skeleton(Modifier.weight(1f).height(46.dp), 16.dp) } }
                 }
             }

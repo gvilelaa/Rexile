@@ -7,6 +7,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -66,7 +67,17 @@ fun HostIcon.vector(): ImageVector = when (this) {
 
 internal val generatedLabel = Regex("Window [0-9a-f]{8}")
 
-internal enum class Show(val label: String) { All("All"), Waiting("Waiting on you"), Working("Working"), Done("Done") }
+internal enum class Show(val label: String) {
+    All("All"), Unread("Unread"), Waiting("Waiting on you"), Working("Working"), Failed("Failed"), Done("Done"), Idle("Idle"), Pinned("Pinned");
+
+    fun accepts(row: TabRow, pinned: Boolean): Boolean = when (this) {
+        All -> true
+        Unread -> row.unread
+        Pinned -> pinned
+        Idle -> row.state == ActivityState.Idle && row.isAgent
+        else -> row.status != null && groupOf(row.state) == this
+    }
+}
 
 /** What one row of the list shows: a tab, summed up by the pane that matters most. */
 @androidx.compose.runtime.Immutable
@@ -79,6 +90,7 @@ class TabRow(val tab: Tab, st: HostState, private val generated: Boolean, privat
     val program = Programs.find(info)
     val others = infos.mapNotNull { if (it.first !== pane) Programs.find(it.second) else null }
     val status = info?.status
+    val isAgent get() = status != null || program.agent && info?.exited == false
     val unread = infos.any { it.second?.unread == true }
     val state get() = status?.state ?: ActivityState.Idle
 
@@ -89,7 +101,8 @@ class TabRow(val tab: Tab, st: HostState, private val generated: Boolean, privat
     private val split = onlyPane != null && tab.panes.size > 1
 
     /** The name someone or something gave this, if any did. */
-    val heading: String? = (if (split) status?.title else named) ?: pane?.displayName ?: said
+    private val blockName = pane?.label?.takeUnless { it.isBlank() || it == "shell" || it == "terminal" || it == pane.creator }
+    val heading: String? = (if (split) status?.title else named) ?: pane?.displayName ?: blockName ?: said
     val title: String = heading ?: folder(info) ?: program.name.ifEmpty { "Terminal" }
     val detail: String = info?.cwd.orEmpty()
 
@@ -99,6 +112,7 @@ class TabRow(val tab: Tab, st: HostState, private val generated: Boolean, privat
         status?.message != null -> status.message
         state == ActivityState.Working -> listOf("Working", detail).filter { it.isNotEmpty() }.joinToString(" · ")
         others.isNotEmpty() -> (listOf(program) + others).map { it.name.ifEmpty { "Terminal" } }.distinct().joinToString(" · ")
+        detail.isNotEmpty() && detail == title -> info?.process?.name?.ifBlank { null } ?: program.name
         else -> detail
     }
 
@@ -115,7 +129,26 @@ class TabRow(val tab: Tab, st: HostState, private val generated: Boolean, privat
     override fun equals(other: Any?) = this === other || other is TabRow && other.tab == tab && other.infos == infos && other.generated == generated
     override fun hashCode() = tab.hashCode() * 31 + infos.hashCode()
 
-    fun matches(q: String, session: String) = q.isBlank() || listOf(title, detail, session, status?.message.orEmpty(), status?.title.orEmpty(), status?.app.orEmpty(), info?.title.orEmpty(), pane?.label.orEmpty()).any { it.contains(q.trim(), ignoreCase = true) }
+    /** All the words have to describe the same pane. A session, a program and a folder can each match a word. */
+    internal fun matches(words: List<String>, session: String, host: String): Boolean = words.all { word ->
+        fun String?.has() = this?.contains(word, ignoreCase = true) == true
+        title.has() || detail.has() || session.has() || host.has() || program.name.has() || tab.label.has() ||
+            status?.message.has() || status?.title.has() || status?.app.has() || info?.title.has() ||
+            pane?.label.has() || info?.process?.name.has() || info?.process?.cwd.has()
+    }
+
+    /** When the visible lead doesn't match, open the split that actually did. Keep the whole tab for tab actions. */
+    internal fun matchingPane(st: HostState, words: List<String>, session: String, host: String, show: Show, pinned: Boolean): TabRow? {
+        if (show == Show.Pinned && !pinned || show == Show.Unread && !unread) return null
+        if (show.accepts(this, pinned) && (show != Show.Unread || info?.unread == true) && matches(words, session, host)) return this
+        if (tab.panes.size <= 1) return null
+        for (other in tab.panes) {
+            if (other == pane) continue
+            val row = TabRow(tab, st, generated, other.blockId)
+            if (show.accepts(row, pinned) && row.matches(words, session, host)) return row
+        }
+        return null
+    }
 }
 
 /** What tells one idle shell from another. */
@@ -170,7 +203,7 @@ internal fun rememberRows(hubs: List<HostHub>, generated: Boolean): List<Session
  * the screen. [selected] is the pane that's open beside it, on a tablet.
  */
 @Composable
-fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier = Modifier, asks: Boolean = true) {
+fun SessionsScreen(c: Controller, selected: Screen.Terminal? = null, modifier: Modifier = Modifier, asks: Boolean = true) {
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
     val settings by c.graph.settings.collectAsStateWithLifecycle()
     val find = rememberSaveable(saver = Finder.Saver) { Finder() }
@@ -179,12 +212,13 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
     val scope = rememberCoroutineScope()
     val desk = remember { AskDesk(scope) }
     var origin by remember { mutableStateOf(Offset.Zero) }
-    var asked by remember { mutableStateOf(c.filterAsked) }
+    var asked by remember { mutableIntStateOf(c.filterAsked) }
     LaunchedEffect(c.filterAsked) { if (c.filterAsked != asked) { asked = c.filterAsked; find.searching = true } }
 
     // Carried near either end, the new tab scrolls the list to bring more sessions within reach.
     val density = LocalDensity.current
     var tall by remember { mutableIntStateOf(0) }
+    var controls by remember { mutableIntStateOf(0) }
     LaunchedEffect(drag.at != null) {
         while (drag.at != null) {
             val y = (drag.at ?: break).y - origin.y
@@ -202,65 +236,111 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
             return@BoxWithConstraints
         }
         val now = rememberNow()
+        LaunchedEffect(hubs, find.host) {
+            if (find.host != null && hubs.none { it.host.id == find.host }) find.host = null
+        }
         val states = rememberRows(hubs, settings.generatedTitles)
         val several = hubs.size > 1
-        val tally = remember(states) { Tally.of(states) }
+        val tally = remember(states, find.host) { Tally.of(if (find.host == null) states else states.filter { it.hub.host.id == find.host }) }
         val every = remember(states, settings.generatedTitles) { asks(states, settings.generatedTitles, several) }
         // Someone who looks for something gets only that, and what's open beside the list has its question there.
-        val waiting = if (asks && find.plain) desk.shown(every).filter { it.blockId != selected && (find.host == null || it.hub.host.id == find.host) } else emptyList()
-        val lines = remember(states, waiting, settings.activityView, settings.collapsed, settings.generatedTitles, find.query, find.show, find.host, desk.open, desk.all) {
+        val waiting = if (asks && !find.searching && find.query.isBlank()) desk.shown(every).filter {
+            (it.blockId != selected?.blockId || it.hub.host.id != selected.hostId) && (find.host == null || it.hub.host.id == find.host) &&
+                (find.show == Show.All || find.show == Show.Waiting && !it.failed || find.show == Show.Failed && it.failed)
+        } else emptyList()
+        val lines = remember(states, waiting, find.searching, settings.pinnedTabs, settings.activityView, settings.collapsed, settings.generatedTitles, find.query, find.show, find.host, desk.open, desk.all) {
             buildList {
                 val open = (waiting.firstOrNull { it.key == desk.open && !it.failed } ?: waiting.firstOrNull { !it.failed })?.key
                 val few = if (desk.all || waiting.size <= 4) waiting else waiting.take(3)
                 few.forEach { add(Line.Waiting(it, it.key == open)) }
                 if (few.size < waiting.size) add(Line.MoreWaiting(waiting.size - few.size))
+                if (!settings.activityView && find.plain && !find.searching && settings.pinnedTabs.isNotEmpty()) {
+                    val pins = pinnedRows(states, settings, find.host)
+                    if (pins.isNotEmpty()) add(Line.Pins(pins))
+                }
                 val shown = waiting.mapTo(HashSet()) { it.key }
-                addAll(if (settings.activityView) byPriority(states, settings, find, several, shown) else bySession(states, settings, find, several))
+                if (waiting.isEmpty() || find.show == Show.All) {
+                    addAll(if (settings.activityView) byPriority(states, settings, find, several, shown) else bySession(states, settings, find, several))
+                }
             }
         }
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val end = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val barHeight = if (controls == 0) end + 82.dp else with(density) { controls.toDp() }
         val cutout = WindowInsets.displayCutout.asPaddingValues()
         val dir = LocalLayoutDirection.current
         // Lines stay readable on a phone that's held sideways.
         val side = maxOf(16.dp, (maxWidth - 720.dp) / 2)
         // Another view or filter starts from the top. Asked before the list is laid out, so that it all moves in one go.
-        val view = listOf(settings.activityView, find.show, find.host, find.query)
+        val view = listOf(settings.activityView, find.searching, find.show, find.host, find.query)
+        // Keep a keyboard selection attached to the result even if activity changes the order.
+        val hits = remember(lines, find.searching) { if (find.searching) lines.filterIsInstance<Line.Row>() else emptyList() }
+        var choice by remember(view) { mutableStateOf<String?>(null) }
+        val pointed = if (choice == null) null else hits.firstOrNull { it.key == choice }
         val shown = remember { arrayOf<Any>(view) }
         SideEffect { if (shown[0] != view) { shown[0] = view; list.requestScrollToItem(0) } }
         val still = !animated()
 
+        LaunchedEffect(choice, pointed?.key) {
+            if (pointed != null) list.reveal(lines.indexOf(pointed) + 1, still)
+        }
         val feel = rememberUpdatedState(LocalFeel.current)
         val refreshable = rememberUpdatedState(hubs)
-        val pull = remember { with(density) { Pull(scope, 72.dp.toPx(), 26.dp.toPx(), { feel.value(it) }) { checkUp(refreshable.value) } } }
+        val pull = remember(density, still) { with(density) { Pull(scope, 72.dp.toPx(), 26.dp.toPx(), still, { feel.value(it) }) { checkUp(refreshable.value) } } }
         val condensed by remember { derivedStateOf { pull.down && list.canScrollBackward } }
         val folded by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > with(density) { 52.dp.toPx() } } }
 
         PullHead(pull, Modifier.padding(top = top))
         LazyColumn(
             Modifier.fillMaxSize().nestedScroll(pull).graphicsLayer { translationY = pull.at }, list,
-            contentPadding = PaddingValues(start = maxOf(side, cutout.calculateStartPadding(dir) + 8.dp), end = maxOf(side, cutout.calculateEndPadding(dir) + 8.dp), top = top + 8.dp, bottom = end + 110.dp),
+            contentPadding = PaddingValues(start = maxOf(side, cutout.calculateStartPadding(dir) + 8.dp), end = maxOf(side, cutout.calculateEndPadding(dir) + 8.dp), top = if (maxHeight < 480.dp) top else top + 8.dp, bottom = barHeight + 20.dp),
         ) {
-            item("title", "title") { Title(c, states, tally, drag, Modifier) }
+            item("title", "title") {
+                if (find.searching) {
+                    SearchHeading(hits.size, settings.activityView, find, Modifier)
+                } else Title(c, states, tally, drag, find, Modifier)
+            }
             items(lines, { it.key }, { it::class }) { l ->
                 // A tab is the same line in every view, so it goes from its session to the group that it's in.
-                val motion = if (still) Modifier else Modifier.animateItem(tween(200, 50), spring(0.88f, 420f, IntOffset.VisibilityThreshold), tween(130))
+                val motion = when {
+                    still -> Modifier
+                    find.searching -> Modifier.animateItem(tween(110), null, null)
+                    else -> Modifier.animateItem(tween(160, 25), spring(0.9f, 520f, IntOffset.VisibilityThreshold), tween(110))
+                }
                 // The time only matters to a line that shows it, and then only once it reads differently.
                 val time = when (l) {
                     is Line.Row -> l.row.status?.let { ago(it.updatedAt, now) }
                     is Line.Waiting -> ago(l.ask.status.updatedAt, now)
                     else -> null
                 }.orEmpty()
-                LineView(c, l, drag, desk, find, time, selected, motion)
+                val active = if (choice != null && l is Line.Row && l.key == choice)
+                    l.row.pane?.let { Screen.Terminal(l.hub.host.id, l.s.id, it.blockId) }
+                else if (choice == null) selected else null
+                LineView(c, l, drag, desk, find, time, active, l is Line.Row && settings.isPinned(l.hub.host.id, l.row.tab.id), motion)
             }
         }
         Fade(top + 12.dp, Modifier.align(Alignment.TopCenter), down = false)
-        TopLine(folded, titleOf(hubs), tally, top, Modifier.align(Alignment.TopCenter)) { scope.launch { list.animateScrollToItem(0) } }
-        Veil(end + 104.dp, 0.5f, Modifier.align(Alignment.BottomCenter))
-        HomeBar(c, settings.activityView, find, drag, hubs, states, tally, condensed, onFirst = {
-            val first = lines.firstNotNullOfOrNull { l -> (l as? Line.Row)?.let { r -> r.row.pane?.let { Triple(r.hub, r.s.id, it.blockId) } } }
-            if (first != null) { find.stop(); c.open(first.first, first.second, first.third) }
-        }, modifier = Modifier.align(Alignment.BottomCenter))
+        TopLine(folded && !find.searching, titleOf(hubs), tally, top, Modifier.align(Alignment.TopCenter)) {
+            scope.launch { if (still) list.scrollToItem(0) else list.animateScrollToItem(0) }
+        }
+        Veil(barHeight + 16.dp, 0.45f, Modifier.align(Alignment.BottomCenter))
+        HomeBar(c, settings.activityView, find, drag, hubs, states, tally, condensed, onMove = { direction ->
+            if (hits.isNotEmpty()) {
+                val at = hits.indexOfFirst { it.key == choice }
+                val start = if (at < 0 && direction < 0) 0 else at
+                choice = hits[(start + direction + hits.size) % hits.size].key
+            }
+        }, onOpen = {
+            val hit = if (choice == null) hits.firstOrNull() else pointed
+            val pane = hit?.row?.pane
+            if (hit != null && pane != null) {
+                find.stop()
+                c.open(hit.hub, hit.s.id, pane.blockId)
+            } else if (choice != null) {
+                choice = null
+                c.toast("The selected tab is no longer available")
+            } else c.toast("No matching tabs")
+        }, modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { controls = it.height })
         Carried(drag, origin)
     }
 }
@@ -269,7 +349,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
 @Composable
 private fun Veil(height: Dp, share: Float, modifier: Modifier = Modifier, down: Boolean = true) {
     val color = rx.page
-    val stops = if (down) arrayOf(0f to color.copy(alpha = 0f), 1f - share to color.copy(alpha = 0.94f), 1f to color) else arrayOf(0f to color, share to color.copy(alpha = 0.96f), 1f to color.copy(alpha = 0f))
+    val stops = if (down) arrayOf(0f to color.copy(alpha = 0f), 1f - share to color.copy(alpha = 0.94f), 1f to color) else arrayOf(0f to color, share to color, 1f to color.copy(alpha = 0f))
     Box(modifier.fillMaxWidth().height(height).background(Brush.verticalGradient(*stops)))
 }
 
@@ -277,25 +357,32 @@ private fun Veil(height: Dp, share: Float, modifier: Modifier = Modifier, down: 
 private fun titleOf(hubs: List<HostHub>) = hubs.singleOrNull()?.host?.name ?: "Your computers"
 
 @Composable
-private fun Title(c: Controller, states: List<SessionRows>, tally: Tally, drag: NewDrag, modifier: Modifier) {
+private fun Title(c: Controller, states: List<SessionRows>, tally: Tally, drag: NewDrag, find: Finder, modifier: Modifier) {
     val only = states.singleOrNull()
     val hub = only?.hub
     var menu by remember { mutableStateOf(false) }
     val takes = only != null && only.state.link == LinkState.Online
-    Column(modifier.fillMaxWidth().padding(top = 8.dp, bottom = 14.dp).then(if (takes && hub != null) Modifier.dropTarget(drag, "title", says = "New session") { c.newSessionOn = hub } else Modifier).lit(drag.over == "title", 18.dp).padding(start = 6.dp)) {
+    val short = roomHeight() < 665.dp
+    val inline = roomHeight() < 480.dp && roomWidth() in 560.dp..839.dp && (only == null || takes)
+    val tallyFilter: (Show) -> Unit = { show -> find.show = if (find.show == show) Show.All else show }
+    val space = if (short) Modifier.padding(bottom = if (inline) 2.dp else 6.dp) else Modifier.padding(top = 8.dp, bottom = 14.dp)
+    Column(modifier.fillMaxWidth().then(space).then(if (takes && hub != null) Modifier.dropTarget(drag, "title", says = "New session") { c.newSessionOn = hub } else Modifier).lit(drag.over == "title", 18.dp).padding(start = 6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(titleOf(states.map { it.hub }), Modifier.weight(1f).padding(vertical = 4.dp).semantics { heading() }, style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(titleOf(states.map { it.hub }), Modifier.weight(1f).padding(vertical = 4.dp).semantics { heading() },
+                style = if (short) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineLarge,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (inline) TallyLine(tally, Modifier.weight(1f, fill = false), short = true, onFilter = tallyFilter, selected = find.show)
+            IconTap(Glyphs.Command, "Command palette", { c.palette = PalettePage.Commands }, size = 20.dp, reach = 44.dp)
             if (hub != null) Box {
                 IconTap(Glyphs.More, "Options for ${hub.host.name}", { menu = true }, size = 22.dp, reach = 48.dp)
                 HostMenu(c, hub, only.state, menu) { menu = false }
             }
         }
-        Row(Modifier.heightIn(min = 24.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
+        if (!inline) Row(Modifier.heightIn(min = 24.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalAlignment = Alignment.CenterVertically) {
             val link = only?.state?.link
-            // It has said how it's reached before there's anything to count.
             val early = link != null && link != LinkState.Online && only.state.views.isEmpty()
-            if (hub != null && link != null) LinkMark(hub, link, Modifier.padding(end = if (link == LinkState.Online && !arrived(link)) 0.dp else 9.dp))
-            if (!early) TallyLine(tally)
+            if (hub != null && link != null && link != LinkState.Online) LinkMark(hub, link, Modifier.padding(end = 9.dp))
+            if (!early) TallyLine(tally, short = short && tally.needs + tally.failed + tally.working > 0, onFilter = tallyFilter, selected = find.show)
             else if (link == LinkState.Connecting || link == LinkState.Reconnecting) Text("Connecting…", style = MaterialTheme.typography.labelLarge, color = rx.secondary)
         }
     }
@@ -308,7 +395,7 @@ private fun TopLine(folded: Boolean, title: String, tally: Tally, top: Dp, modif
     val here by remember { derivedStateOf { k.value > 0.01f } }
     if (!here) return
     Box(modifier.fillMaxWidth().graphicsLayer { alpha = k.value.coerceIn(0f, 1f) }.clearAndSetSemantics {}) {
-        Veil(top + 78.dp, 0.66f, down = false)
+        Veil(top + 72.dp, 0.75f, down = false)
         Row(
             Modifier.fillMaxWidth().padding(top = top).height(48.dp).graphicsLayer { translationY = (1f - k.value) * 10.dp.toPx() }.clickable(remember { MutableInteractionSource() }, null, enabled = folded, onClick = onUp).padding(horizontal = 24.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -326,7 +413,7 @@ private fun TopLine(folded: Boolean, title: String, tally: Tally, top: Dp, modif
  * so the two never fight.
  */
 @Stable
-private class Pull(private val scope: CoroutineScope, val far: Float, private val slack: Float, private val feel: (Feel) -> Unit, private val refresh: suspend () -> Boolean) : NestedScrollConnection {
+private class Pull(private val scope: CoroutineScope, val far: Float, private val slack: Float, private val still: Boolean, private val feel: (Feel) -> Unit, private val refresh: suspend () -> Boolean) : NestedScrollConnection {
     var at by mutableFloatStateOf(0f)
         private set
     var busy by mutableStateOf(false)
@@ -377,6 +464,7 @@ private class Pull(private val scope: CoroutineScope, val far: Float, private va
 
     private fun settle(to: Float) {
         settling?.cancel()
+        if (still) { at = to; return }
         settling = scope.launch { animate(at, to, animationSpec = spring(0.82f, 420f)) { v, _ -> at = v.coerceAtLeast(0f) } }
     }
 
@@ -443,8 +531,9 @@ private fun PullHead(pull: Pull, modifier: Modifier) {
 
 /** Compose passes over a line that says the same as before, so a change to one tab redraws that tab. */
 @Composable
-private fun LineView(c: Controller, l: Line, drag: NewDrag, desk: AskDesk, find: Finder, time: String, selected: String?, motion: Modifier) {
+private fun LineView(c: Controller, l: Line, drag: NewDrag, desk: AskDesk, find: Finder, time: String, selected: Screen.Terminal?, pinned: Boolean, motion: Modifier) {
     when (l) {
+        is Line.Pins -> PinnedTabs(c, l.tabs, selected, motion)
         is Line.Waiting -> AskCard(c, l.ask, l.open, time, desk, motion.padding(bottom = 10.dp))
         is Line.MoreWaiting -> BigButton("${l.n} more", { desk.all = true }, motion.fillMaxWidth().padding(bottom = 10.dp), Glyphs.ChevronDown, main = false, height = 46.dp, quiet = rx.card)
         is Line.Host -> HostHeader(c, l.hub, l.st, motion.then(if (l.st.link == LinkState.Online) Modifier.dropTarget(drag, l.key, says = "New session on ${l.hub.host.name}") { c.newSessionOn = l.hub } else Modifier), drag.over == l.key)
@@ -460,18 +549,26 @@ private fun LineView(c: Controller, l: Line, drag: NewDrag, desk: AskDesk, find:
         is Line.Row -> {
             val home = l.home
             val close = {
-                if (l.under == null || l.row.tab.panes.size == 1) c.closeTab(l.hub, l.s, l.row.tab)
+                if (l.wholeTab || l.row.tab.panes.size == 1) c.closeTab(l.hub, l.s, l.row.tab)
                 else l.row.pane?.let { c.closePane(l.hub, l.s.id, it.blockId) }
             }
-            val read = l.row.pane?.let { p -> { if (l.row.unread) markRead(l.hub, l.row) else l.hub.markUnread(p.blockId) } }
+            val paneOnly = !l.wholeTab && l.row.tab.panes.size > 1
+            val read = l.row.pane?.let { p -> {
+                when {
+                    !l.row.unread -> l.hub.markUnread(p.blockId)
+                    paneOnly -> l.hub.markRead(p.blockId)
+                    else -> l.row.tab.panes.forEach { l.hub.markRead(it.blockId) }
+                }
+            } }
             Place(l.first, l.last, home != null && drag.over == home, (if (home == null) motion else motion.dropTarget(drag, l.key, home, into(l.s)) { c.newTab(l.hub, l.s.id, l.folder) }).faded(l.stale)) {
                 SwipeRow(l.row.unread, read, { close() }) {
-                    TabRowView(c, l.hub, l.s, l.row, l.under, time, selected != null && if (l.under == null) l.row.tab.panes.any { it.blockId == selected } else l.row.pane?.blockId == selected, find.query, read) { close() }
+                    TabRowView(c, l.hub, l.s, l.row, l.under, time, selected?.hostId == l.hub.host.id && if (l.wholeTab) l.row.tab.panes.any { it.blockId == selected.blockId } else l.row.pane?.blockId == selected.blockId, find.query, pinned, paneOnly, read) { close() }
                 }
             }
         }
-        is Line.Nothing -> EmptyState(l.title, l.text, motion.padding(top = 12.dp), size = 96.dp) {
+        is Line.Nothing -> EmptyState(l.title, l.text, motion.padding(top = if (find.searching) 0.dp else 12.dp), size = if (find.searching) 56.dp else 96.dp) {
             if (!find.plain || find.host != null) BigButton("Show everything", { find.clear() }, main = false, height = 46.dp)
+            else BigButton("See sessions", { find.clear(); c.graph.store.updateSettings { it.copy(activityView = false) } }, main = false, height = 46.dp, icon = Glyphs.Panels)
         }
     }
 }
@@ -483,6 +580,7 @@ private fun into(s: SessionView) = "New tab in ${s.label.ifEmpty { "this session
 private sealed interface Line {
     val key: String
 
+    data class Pins(val tabs: List<QuickTab>) : Line { override val key get() = "pins" }
     data class Waiting(val ask: Ask, val open: Boolean) : Line { override val key get() = ask.key }
     data class MoreWaiting(val n: Int) : Line { override val key get() = "more" }
     data class Host(val hub: HostHub, val st: HostState) : Line { override val key get() = "h:${hub.host.id}" }
@@ -496,7 +594,7 @@ private sealed interface Line {
     data class NoTabs(val hub: HostHub, val s: SessionView) : Line { override val key get() = "n:${hub.host.id}:${s.id}"; val home get() = home(hub, s) }
 
     /** With [under] it's in a group of agents and says which session it's from. Without, it has a [home] that takes new tabs. */
-    data class Row(override val key: String, val hub: HostHub, val s: SessionView, val row: TabRow, val under: String?, val first: Boolean, val last: Boolean, val folder: String?, val stale: Boolean) : Line {
+    data class Row(override val key: String, val hub: HostHub, val s: SessionView, val row: TabRow, val under: String?, val first: Boolean, val last: Boolean, val folder: String?, val stale: Boolean, val wholeTab: Boolean = under == null) : Line {
         val home get() = if (under == null) home(hub, s) else null
     }
     data class Nothing(val title: String, val text: String?) : Line { override val key get() = "none" }
@@ -519,14 +617,24 @@ private fun without(hub: HostHub, st: HostState, several: Boolean): Line? = when
     else -> Line.Empty(hub, st, several)
 }
 
+private val wordBreak = Regex("""[\s\p{Z}]+""")
+internal fun searchWords(query: String): List<String> = if (query.isBlank()) emptyList() else query.trim().split(wordBreak).distinct()
+
 private fun nothing(find: Finder, otherwise: String, more: String?) = when {
-    find.query.isNotBlank() -> Line.Nothing("Nothing matches “${find.query}”.", "It looks at names, folders and what agents say.")
-    find.show != Show.All -> Line.Nothing("Nothing here right now.", null)
+    find.query.isNotBlank() -> Line.Nothing("No matches", "Try another tab, host, folder or program name.")
+    find.show == Show.Unread -> Line.Nothing("All caught up", "New activity in tabs you’re away from will appear here.")
+    find.show == Show.Pinned -> Line.Nothing("No pinned tabs here", "Hold a tab and choose “Pin tab” to keep it within reach.")
+    find.show == Show.Waiting -> Line.Nothing("No one needs you right now", "Questions from agents will appear here.")
+    find.show == Show.Failed -> Line.Nothing("No failures", null)
+    find.show == Show.Working -> Line.Nothing("Nothing working right now", null)
+    find.show == Show.Idle -> Line.Nothing("No idle agents", null)
+    find.show == Show.Done -> Line.Nothing("Nothing finished yet", null)
     else -> Line.Nothing(otherwise, more)
 }
 
 private fun bySession(states: List<SessionRows>, settings: Settings, find: Finder, several: Boolean): List<Line> = buildList {
-    val filtered = !find.plain
+    val filtered = !find.plain || find.searching
+    val words = searchWords(find.query)
     var any = false
     for ((hub, st, sessions) in states) {
         if (find.host != null && hub.host.id != find.host) continue
@@ -534,42 +642,61 @@ private fun bySession(states: List<SessionRows>, settings: Settings, find: Finde
         if (st.stale && !filtered) add(Line.Stale(hub, st))
         if (!filtered) without(hub, st, several)?.let { add(it) }
         for ((s, tabs) in sessions) {
-            val rows = if (!filtered) tabs else tabs.filter { it.matches(find.query, s.label) && (find.show == Show.All || it.status != null && groupOf(it.state) == find.show) }
+            val rows = if (find.plain) tabs else tabs.mapNotNull {
+                it.matchingPane(st, words, s.label, hub.host.name, find.show, settings.isPinned(hub.host.id, it.tab.id))
+            }
             if (rows.isEmpty() && filtered) continue
             any = true
+            if (filtered) {
+                // Search results are flat so even a phone above the IME has room for the first hit.
+                val where = listOfNotNull(s.label.ifBlank { "Session" }, hub.host.name.takeIf { several }).joinToString(" · ")
+                rows.forEach { row ->
+                    add(Line.Row(Line.tab(hub, row.tab.id), hub, s, row, where, isEmpty(), false, null, st.stale, wholeTab = true))
+                }
+                continue
+            }
             val folder = rows.firstOrNull()?.info?.process?.cwd
-            val collapsed = s.id in settings.collapsed && find.query.isBlank()
+            val collapsed = s.id in settings.collapsed
             add(Line.Session(hub, s, st.order, collapsed, collapsed && rows.any { it.unread || it.state == ActivityState.Blocked }, folder, rows.size))
             if (collapsed) continue
             if (s.tabs.isEmpty()) add(Line.NoTabs(hub, s))
             rows.forEachIndexed { i, r -> add(Line.Row(Line.tab(hub, r.tab.id), hub, s, r, null, i == 0, i == rows.lastIndex, folder, st.stale)) }
         }
         // One computer has its name in the title. A host that a search finds nothing on isn't worth a line.
-        if (several && (!filtered || size > here)) add(here, Line.Host(hub, st))
+        if (several && !filtered) add(here, Line.Host(hub, st))
     }
-    if (!any && filtered) add(nothing(find, "", null))
+    if (filtered) {
+        if (!any) add(nothing(find, "No tabs to search", "Start a session to open your first tab."))
+        else this[lastIndex] = (last() as Line.Row).copy(last = true)
+    }
 }
 
 private fun byPriority(states: List<SessionRows>, settings: Settings, find: Finder, several: Boolean, asked: Set<String>): List<Line> {
+    val words = searchWords(find.query)
     // Two agents in a split may be asking two different questions.
     val agents = states.filter { (hub, _) -> find.host == null || hub.host.id == find.host }.flatMap { (hub, state, sessions) ->
         sessions.flatMap { (s, tabs) ->
             val under = listOfNotNull(s.label.ifEmpty { "Session" }, hub.host.name.takeIf { several }).joinToString(" · ")
-            tabs.filter { it.status != null }.flatMap { row ->
+            tabs.flatMap { row ->
                 row.tab.panes.mapNotNull { pane ->
-                    if (state.blocks[pane.blockId]?.status == null || "a:${hub.host.id}:${pane.blockId}" in asked) return@mapNotNull null
+                    if ("a:${hub.host.id}:${pane.blockId}" in asked) return@mapNotNull null
                     val agent = if (row.tab.panes.size == 1) row else TabRow(row.tab, state, settings.generatedTitles, pane.blockId)
+                    if (!agent.isAgent) return@mapNotNull null
                     // The pane that speaks for the tab goes by the tab's key, and any other has its own.
                     val key = if (pane.blockId == row.pane?.blockId) Line.tab(hub, row.tab.id) else "p:${hub.host.id}:${pane.blockId}"
-                    if (agent.matches(find.query, s.label)) Line.Row(key, hub, s, agent, under, first = false, last = false, folder = null, stale = state.stale) else null
+                    if (find.show.accepts(agent, settings.isPinned(hub.host.id, row.tab.id)) && agent.matches(words, s.label, hub.host.name)) Line.Row(key, hub, s, agent, under, first = false, last = false, folder = null, stale = state.stale) else null
                 }
             }
         }
     }.sortedByDescending { it.row.status?.updatedAt }
     return buildList {
-        if (find.plain) states.forEach { (hub, st) -> if (find.host == null || hub.host.id == find.host) (if (st.stale) Line.Stale(hub, st) else without(hub, st, several)?.takeIf { it is Line.Loading || !several })?.let { add(it) } }
-        for (group in listOf(Show.Waiting, Show.Working, Show.Done)) {
-            if (find.show != Show.All && find.show != group) continue
+        if (find.searching || !find.plain) {
+            agents.forEachIndexed { i, row -> add(row.copy(first = i == 0, last = i == agents.lastIndex)) }
+            if (agents.isEmpty()) add(nothing(find, "No agents here", "Start an agent in a terminal to follow its progress."))
+            return@buildList
+        }
+        states.forEach { (hub, st) -> if (find.host == null || hub.host.id == find.host) (if (st.stale) Line.Stale(hub, st) else without(hub, st, several)?.takeIf { it is Line.Loading || !several })?.let { add(it) } }
+        for (group in listOf(Show.Waiting, Show.Failed, Show.Working, Show.Done, Show.Idle)) {
             val rows = agents.filter { groupOf(it.row.state) == group }
             if (rows.isEmpty()) continue
             val collapsed = "group:${group.label}" in settings.collapsed
@@ -581,9 +708,11 @@ private fun byPriority(states: List<SessionRows>, settings: Settings, find: Find
 }
 
 private fun groupOf(state: ActivityState) = when (state) {
-    ActivityState.Blocked, ActivityState.Error -> Show.Waiting
+    ActivityState.Blocked -> Show.Waiting
+    ActivityState.Error -> Show.Failed
     ActivityState.Working -> Show.Working
-    else -> Show.Done
+    ActivityState.Idle -> Show.Idle
+    ActivityState.Done -> Show.Done
 }
 
 /** What's left when the setup was put off, or the last host removed. */

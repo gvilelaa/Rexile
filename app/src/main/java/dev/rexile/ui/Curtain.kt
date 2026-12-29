@@ -60,7 +60,7 @@ internal class Curtain(private val activity: Activity?) {
             apply()
             // The first frame with other colors is a long one. The curtain waits for it.
             repeat(2) { withFrameNanos { } }
-            open.animateTo(1f, tween(if (origin != null) 460 else 200, easing = swift))
+            open.animateTo(1f, tween(if (origin != null) 355 else 180, easing = swift))
         } finally {
             picture = null
         }
@@ -71,7 +71,7 @@ internal class Curtain(private val activity: Activity?) {
         val view = window.peekDecorView()?.takeIf { it.isAttachedToWindow && it.width > 0 && it.height > 0 } ?: return null
         return runCatching {
             val image = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
-            val ok = withTimeoutOrNull(200) {
+            val ok = withTimeoutOrNull(110) {
                 suspendCancellableCoroutine { k -> PixelCopy.request(window, image, { if (k.isActive) k.resume(it == PixelCopy.SUCCESS) }, Handler(Looper.getMainLooper())) }
             }
             if (ok == true) image.asImageBitmap() else null
@@ -82,6 +82,8 @@ internal class Curtain(private val activity: Activity?) {
     fun Draw() {
         val old = picture ?: return
         Canvas(Modifier.fillMaxSize()) {
+            // A captured portrait frame no longer covers a window rotated during the reveal.
+            if (size.width.toInt() != old.width || size.height.toInt() != old.height) return@Canvas
             val at = origin
             if (at == null) return@Canvas drawImage(old, alpha = 1f - open.value)
             val far = maxOf(hypot(at.x, at.y), hypot(size.width - at.x, at.y), hypot(at.x, size.height - at.y), hypot(size.width - at.x, size.height - at.y))

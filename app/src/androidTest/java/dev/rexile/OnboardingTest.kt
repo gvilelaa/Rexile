@@ -56,18 +56,15 @@ class OnboardingTest {
         error("Missing $text in $labels")
     }
 
-    /** Goes down the page on screen until [text] is in view. */
-    private fun scrollTo(text: String): Unit = repeat(6) {
+    /** Scroll only the page or carousel that can reveal [text]. */
+    private fun scrollTo(text: String, direction: AccessibilityNodeInfo.AccessibilityAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN): Unit = repeat(6) {
         SystemClock.sleep(400)
         if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
         val root = automation.rootInActiveWindow ?: return@repeat
         if (match(root, text, exact = true) != null) return
-        // SCROLL_FORWARD on the theme carousel skips a whole screen of swatches. Only
-        // advance the vertical page that can hide the row on a short display.
-        val down = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN
-        fun page(n: AccessibilityNodeInfo): AccessibilityNodeInfo? = if (down in n.actionList) n else
+        fun page(n: AccessibilityNodeInfo): AccessibilityNodeInfo? = if (direction in n.actionList) n else
             (0 until n.childCount).firstNotNullOfOrNull { n.getChild(it)?.let(::page) }
-        page(root)?.performAction(down.id)
+        page(root)?.performAction(direction.id)
     }
 
     private fun click(text: String) {
@@ -155,6 +152,79 @@ class OnboardingTest {
         assertTrue(checkNotNull(field) { "No field has the keyboard" }.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
     }
 
+    @Test fun hardwareArrowsOpenTheChosenSearchResult() = fresh(
+        Settings(onboardingComplete = true, opening = false, tipsRead = 100, manualKeyboard = true),
+    ) {
+        val host = dev.rexile.data.Host(name = "Workspace", addresses = listOf(server))
+        store.putHost(host)
+        open()
+        val graph = context.graph
+        runBlocking {
+            withTimeout(25_000) {
+                val window = graph.activeWindow.first { it != null }!!
+                val hub = graph.hubs.first { it.any { h -> h.host.id == host.id } }.first { it.host.id == host.id }
+                val (sid, _) = hub.newSession("Maintenance")
+                try {
+                    val last = hub.newTab(sid)
+                    val tab = hub.state.first { it.findBlock(last) != null }.findBlock(last)!!.second
+                    hub.setLabel(dev.rexile.core.LabelKind.Tab, sid, tab.id, "Metrics dashboard")
+                    hub.state.first { it.findBlock(last)?.second?.label == "Metrics dashboard" }
+                    click("Search and filter")
+                    type("maintenance workspace")
+                    find("2 tabs")
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_UP)
+                    SystemClock.sleep(250)
+                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ENTER)
+                    find("More actions")
+                    instrumentation.runOnMainSync { assertEquals(last, window.place()?.pane?.blockId) }
+                } finally {
+                    hub.closeSession(sid)
+                }
+            }
+        }
+    }
+
+    @Test fun aPinnedSearchResultReopensTheRightTab() = fresh(
+        Settings(onboardingComplete = true, opening = false, tipsRead = 100, manualKeyboard = true),
+    ) {
+        val host = dev.rexile.data.Host(name = "Studio", addresses = listOf(server))
+        store.putHost(host)
+        open()
+        val graph = context.graph
+        runBlocking {
+            withTimeout(35_000) {
+                val c = graph.activeWindow.first { it != null }!!
+                val hub = graph.hubs.first { it.any { h -> h.host.id == host.id } }.first { it.host.id == host.id }
+                val (sid, bid) = hub.newSession("Billing", cwd = "/usr")
+                try {
+                    val tab = hub.state.first { it.findBlock(bid) != null }.findBlock(bid)!!.second
+                    hub.setLabel(dev.rexile.core.LabelKind.Tab, sid, tab.id, "Invoice export")
+                    hub.state.first { it.findBlock(bid)?.second?.label == "Invoice export" }
+                    click("Search and filter")
+                    type("studio billing invoice")
+                    var hit = find("Invoice export")
+                    while (!hit.isLongClickable) hit = checkNotNull(hit.parent)
+                    assertTrue(hit.performAction(AccessibilityNodeInfo.ACTION_LONG_CLICK))
+                    click("Pin tab")
+                    graph.settings.first { it.isPinned(host.id, tab.id) }
+                    click("Stop searching")
+                    scrollTo("Pinned")
+                    find("Pinned")
+                    captureWorkspace("pinned")
+                    click("Invoice export")
+                    find("More actions")
+                    instrumentation.runOnMainSync {
+                        assertEquals(bid, c.place()?.pane?.blockId)
+                        c.pinTab(hub, tab, false)
+                    }
+                    graph.settings.first { !it.isPinned(host.id, tab.id) }
+                } finally {
+                    hub.closeSession(sid)
+                }
+            }
+        }
+    }
+
     @Test fun filesAndWindowFollowTheChosenPane() = fresh(Settings(onboardingComplete = true, opening = false, tipsRead = 100, manualKeyboard = true)) {
         val host = dev.rexile.data.Host(name = "Workspace", addresses = listOf(server))
         store.putHost(host)
@@ -213,15 +283,48 @@ class OnboardingTest {
         open()
         capture(opened!!, "welcome")
         click("Get started")
+        find("Claude Code needs you")
+        capture(opened!!, "demo")
         click("Claude Code needs you")
+        capture(opened!!, "demo-terminal")
         click("Yes")
         find("Nicely done")
+        capture(opened!!, "demo-done")
         click("Play it again")
         click("Claude Code needs you")
         click("No")
+        find("Nicely done")
+        scrollTo("You have the last word", AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP)
         find("You have the last word")
         click("Connect your computer")
         find("Scan the code")
+        capture(opened!!, "connect")
+    }
+
+    @Test fun skippedDemoStaysSkippedAndSshLoginCanBeReviewed() = fresh {
+        open()
+        click("Skip the tour")
+        find("Step 1 of 3")
+        click("Back")
+        find("Get started")
+        click("Skip the tour")
+        click("Address")
+        type("ssh -p 2222 jane@studio.local")
+        click("Use SSH")
+        find("jane@studio.local")
+        assertTrue(store.hosts.value.isEmpty())
+        capture(opened!!, "ssh")
+        instrumentation.runOnMainSync {
+            val setup = checkNotNull(context.graph.activeWindow.value?.setup)
+            setup.password = "temporary"
+            setup.login = "someone@another.local"
+            assertEquals("", setup.password)
+        }
+        click("Address")
+        type("rex://bad")
+        click("Connect")
+        find("That Rex link is incomplete")
+        assertTrue(store.hosts.value.isEmpty())
     }
 
     @Test fun laterLeavesAWayBack() = fresh {
@@ -244,8 +347,10 @@ class OnboardingTest {
         click("Skip the tour")
         click("Address")
         type("http://10.0.2.2:1")
+        capture(opened!!, "address")
         click("Connect")
         find("Change the address")
+        capture(opened!!, "failed")
         scrollTo("What went wrong")
         find("What went wrong")
         click("Change the address")
@@ -254,17 +359,22 @@ class OnboardingTest {
         type(server)
         click("Connect")
         find("You’re connected")
+        capture(opened!!, "connected")
         assertEquals(1, store.hosts.value.size)
         click("Continue")
         find("Wherever I am")
+        capture(opened!!, "alerts")
         reopen()
         scrollTo("Only while Rexile is open")
         click("Only while Rexile is open")
         click("Continue")
         find("Make it yours")
+        capture(opened!!, "look")
         assertFalse(store.settings.value.keepConnected)
+        scrollTo("Dark")
         click("Dark")
-        scrollTo("Tokyo Night")
+        scrollTo("Like Rex")
+        scrollTo("Tokyo Night", AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT)
         click("Tokyo Night")
         SystemClock.sleep(300)
         assertEquals("TokyoNight", store.settings.value.darkTheme)
@@ -291,7 +401,11 @@ class OnboardingTest {
             SystemClock.sleep(900)
             val asking = automation.rootInActiveWindow?.packageName?.toString().orEmpty()
             assumeTrue("Android no longer asks", asking.endsWith("permissioncontroller"))
-            assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+            // Use Android's actual refusal action. A global Back can dismiss a lingering keyboard instead.
+            val deny = automation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId("$asking:id/permission_deny_button")
+                ?.firstOrNull { it.isVisibleToUser && it.isEnabled }
+            if (deny != null) assertTrue(deny.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            else assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
             find("Open Android’s settings")
             click("Continue")
             find("Make it yours")

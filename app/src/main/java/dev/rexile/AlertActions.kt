@@ -101,8 +101,9 @@ class AlertActions : BroadcastReceiver() {
     private suspend fun attempt(graph: Graph, a: Asked, until: Long, prepare: suspend (HostHub) -> LateAnswer.Plan): LateAnswer.Outcome {
         fun left() = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0)
         return graph.reach(a.hostId, left()) { hub ->
+            val link = hub.currentLink() ?: return@reach LateAnswer.Outcome.Away
             val plan = withTimeoutOrNull(left()) { prepare(hub) } ?: return@reach LateAnswer.Outcome.Away
-            plan.instead ?: LateAnswer.deliver(hub, plan)
+            plan.instead ?: LateAnswer.deliver(hub, plan, link)
         } ?: LateAnswer.Outcome.Away
     }
 
@@ -146,7 +147,12 @@ internal object LateAnswer {
     enum class Outcome { Sent, Changed, Over, Away, Unsure }
 
     /** What to send, with a [pause] before the last of it, or what came of it [instead]. */
-    class Plan(val instead: Outcome?, val calls: List<Pair<String, JsonObject>> = emptyList(), val pause: Long = 0)
+    class Plan(
+        val instead: Outcome?,
+        val calls: List<Pair<String, JsonObject>> = emptyList(),
+        val pause: Long = 0,
+        val beforeEnter: (suspend () -> Boolean)? = null,
+    )
 
     suspend fun keys(hub: HostHub, a: Asked, c: Choice): Plan {
         val seen = a.question ?: return Plan(Outcome.Changed)
@@ -184,7 +190,12 @@ internal object LateAnswer {
                 putJsonObject("payload") { put("text", text) }
             }
         }
-        return Plan(null, listOf(paste, press(a, KeyInput("enter"))), if (text.length > 400) 350 else 120)
+        return Plan(null, listOf(paste, press(a, KeyInput("enter"))), if (text.length > 400) 350 else 120) {
+            // A legacy server needs two packets. Check the foreground process again after pasting.
+            val next = withTimeoutOrNull(1_200) { standing(hub, a)?.first }
+            next != null && !next.exited && next.process == info.process &&
+                a.stands(next.statuses.values.toList(), ActivityState.Done)
+        }
     }
 
     private fun press(a: Asked, key: KeyInput) = "client.key" to buildJsonObject {
@@ -211,20 +222,21 @@ internal object LateAnswer {
     /** Whether a shell has the terminal, so that what's typed there would run. */
     private fun atShell(info: BlockInfo) = info.process != null && Programs.match(info.copy(statuses = emptyMap())) == Programs.shell
 
-    suspend fun deliver(hub: HostHub, plan: Plan): Outcome = try {
-        if (plan.pause == 0L) if (hub.callNow(plan.calls, 2_500)) Outcome.Sent else Outcome.Away
-        else if (!hub.callNow(plan.calls.dropLast(1), 1_200)) Outcome.Away
+    suspend fun deliver(hub: HostHub, plan: Plan, link: HostHub.LinkToken): Outcome = try {
+        if (plan.pause == 0L) if (hub.callNow(plan.calls, 2_500, link)) Outcome.Sent else Outcome.Away
+        else if (!hub.callNow(plan.calls.dropLast(1), 1_200, link)) Outcome.Away
         else {
             delay(plan.pause)
-            if (hub.callNow(plan.calls.takeLast(1), 1_200)) Outcome.Sent else Outcome.Unsure
+            if (hub.currentLink() !== link || plan.beforeEnter?.invoke() != true) Outcome.Unsure
+            else if (hub.callNow(plan.calls.takeLast(1), 1_200, link)) Outcome.Sent else Outcome.Unsure
         }
     } catch (e: TimeoutCancellationException) {
         Outcome.Unsure
     } catch (e: CancellationException) {
         throw e
     } catch (e: RexException) {
-        // The server had a reason not to take it.
-        Outcome.Changed
+        // With the old protocol the paste might already have succeeded.
+        if (plan.pause == 0L) Outcome.Changed else Outcome.Unsure
     } catch (_: Exception) {
         Outcome.Unsure
     }

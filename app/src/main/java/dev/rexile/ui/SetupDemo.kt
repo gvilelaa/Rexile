@@ -33,7 +33,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
@@ -65,14 +64,10 @@ internal fun terminalFont(c: Controller, name: String): FontFamily {
 @Composable
 internal fun Pictured(content: @Composable () -> Unit) = CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1f), content = content)
 
-/** How tall the window is. A phone on its side has little of it. */
-@Composable
-internal fun roomHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-
 private enum class Scene { Away, Asked, Answered }
 
 private val agent: Program by lazy { Programs.named("Claude Code") }
-private val asked = Question("May I run the tests?", emptyList(), listOf(Choice(1, "Yes", selected = true), Choice(2, "Always"), Choice(3, "No")))
+private val asked = Question("May I run the tests?", listOf("npm test"), listOf(Choice(1, "Yes", selected = true), Choice(2, "No")))
 
 /**
  * What the app is for, in two taps: an agent needs something while the phone lies there, and gets it, from the
@@ -83,77 +78,92 @@ internal fun TryStep(c: Controller, s: Setup) {
     var scene by rememberSaveable { mutableStateOf(Scene.Away) }
     var picked by rememberSaveable { mutableIntStateOf(0) }
     var over by rememberSaveable { mutableStateOf(false) }
-    val yes = picked != 3
+    val yes = picked == 1
     val given = asked.choices.firstOrNull { it.number == picked }
     val feel = LocalFeel.current
     val guide = LocalGuide.current
     val moving = animated()
+    val room = roomHeight()
+    val scale = LocalDensity.current.fontScale
+    val compact = room < 680.dp || scale > 1.25f
     // The answer is seen to have been taken before things go on.
     LaunchedEffect(picked) { if (picked != 0 && scene != Scene.Answered) { if (moving) delay(720); scene = Scene.Answered } }
     Feels(SetupStep.Try, if (over) (if (yes) Mood.Happy else Mood.Calm) else if (scene == Scene.Away) Mood.Curious else Mood.Calm, if (over) Offset.Zero else Offset(0.15f, 1f))
     LaunchedEffect(over) { if (over && moving) { delay(420); guide?.petting?.bounce?.hop(0.2f) } }
     StepPage(
         when (scene) {
-            Scene.Away -> "It calls when it needs you"
-            Scene.Asked -> "Answer in a tap"
-            Scene.Answered -> if (yes) "And it carries on" else "You have the last word"
+            Scene.Away -> if (compact) "Try a reply" else "Answer from anywhere"
+            Scene.Asked -> "Check the command"
+            Scene.Answered -> if (yes) "Your agent carries on" else "You have the last word"
         },
         when (scene) {
-            Scene.Away -> "An agent on your computer has a question. Answer it right there, or tap it to see more."
-            Scene.Asked -> "Its answers are buttons here, in its own words. Let it run the tests."
-            Scene.Answered -> "The work never left your computer. That was all it needed from you."
+            Scene.Away -> if (compact) "Tap the alert or answer it here." else "Try this demo. Tap the notification to see the terminal, or answer right here."
+            Scene.Asked -> "Tap Yes or No to see what happens."
+            Scene.Answered -> if (yes) "The tests run on your computer." else "The agent leaves the tests to you."
         },
         actions = {
-            BigButton(if (over && !s.tour) "Connect your computer" else "Continue", { s.next() }, Modifier.fillMaxWidth(), main = over, height = 54.dp, quiet = rx.pressed)
+            BigButton(if (over && !s.tour) "Connect your computer" else "Continue", { s.next(SetupStep.Try) }, Modifier.fillMaxWidth(), main = over, height = 54.dp, quiet = rx.pressed)
             // Its place is kept, so that the button above it doesn't move.
-            Box(Modifier.fillMaxWidth().height(50.dp)) {
-                androidx.compose.animation.AnimatedVisibility(over, Modifier.fillMaxWidth(), enter = fadeIn(), exit = fadeOut()) { Column { SideButton("Play it again") { over = false; picked = 0; scene = Scene.Away } } }
+            Box(Modifier.fillMaxWidth().heightIn(min = if (roomHeight() < 680.dp) 0.dp else 50.dp)) {
+                androidx.compose.animation.AnimatedVisibility(over, Modifier.fillMaxWidth(), enter = if (moving) fadeIn() else EnterTransition.None, exit = if (moving) fadeOut() else ExitTransition.None) { Column { SideButton("Play it again") { over = false; picked = 0; scene = Scene.Away } } }
             }
         },
     ) {
         val shape = RoundedCornerShape(34.dp)
         // As tall as the rest of the step leaves it.
-        val room = roomHeight()
-        val small = room < 720.dp
+        val small = room < 720.dp || compact
+        val height = when {
+            compact -> (room - 390.dp).coerceIn(206.dp, 254.dp)
+            small -> (room - 336.dp).coerceIn(290.dp, 346.dp)
+            else -> (room - 450.dp).coerceIn(352.dp, 460.dp)
+        }
         // Where not all of it fits, what there is to tap comes into view.
         val view = remember { BringIntoViewRequester() }
-        LaunchedEffect(scene) { delay(if (scene == Scene.Away) 700 else 250); view.bringIntoView() }
-        Box(Modifier.bringIntoViewRequester(view).align(Alignment.CenterHorizontally).widthIn(max = 380.dp).fillMaxWidth().height(if (room < 480.dp) (room - 132.dp).coerceIn(262.dp, 330.dp) else if (small) (room - 350.dp).coerceIn(284.dp, 340.dp) else (room - 470.dp).coerceIn(352.dp, 460.dp)).border(1.dp, rx.stroke, shape).padding(5.dp).clip(RoundedCornerShape(29.dp))) {
-            Pictured {
-                AnimatedContent(
-                    scene != Scene.Away, transitionSpec = {
-                        // The terminal opens out of the notification.
-                        if (!moving) EnterTransition.None togetherWith ExitTransition.None
-                        else if (targetState) (fadeIn(tween(200)) + scaleIn(spring(0.86f, 380f), 0.86f, TransformOrigin(0.5f, 0.42f))) togetherWith (fadeOut(tween(160)) + scaleOut(tween(260), 1.05f))
-                        else fadeIn(tween(260)) togetherWith fadeOut(tween(160))
-                    }, label = "scene",
-                ) { open ->
-                    if (!open) AwayScene(small, given, onOpen = { feel(Feel.Key); scene = Scene.Asked }) { feel(Feel.Confirm); picked = it }
-                    else AgentScene(c, small, scene == Scene.Answered, given, over, onAnswer = { feel(Feel.Confirm); picked = it.number }, onOver = { over = true })
-                }
+        LaunchedEffect(scene) {
+            if (scene != Scene.Answered) {
+                if (moving) delay(if (scene == Scene.Away) 550 else 220)
+                view.bringIntoView()
+            }
+        }
+        Box(Modifier.bringIntoViewRequester(view).align(Alignment.CenterHorizontally).widthIn(max = 380.dp).fillMaxWidth()
+            .height(height + 100.dp * (scale - 1f).coerceAtLeast(0f)).border(1.dp, rx.stroke, shape).padding(5.dp).clip(RoundedCornerShape(29.dp))) {
+            AnimatedContent(
+                scene != Scene.Away, transitionSpec = {
+                    // The terminal opens out of the notification.
+                    if (!moving) EnterTransition.None togetherWith ExitTransition.None using null
+                    else if (targetState) (fadeIn(tween(200)) + scaleIn(spring(0.86f, 380f), 0.86f, TransformOrigin(0.5f, 0.42f))) togetherWith (fadeOut(tween(160)) + scaleOut(tween(260), 1.05f))
+                    else fadeIn(tween(260)) togetherWith fadeOut(tween(160))
+                }, label = "scene",
+            ) { open ->
+                if (!open) AwayScene(compact, small, given, onOpen = { feel(Feel.Key); scene = Scene.Asked }) { feel(Feel.Confirm); picked = it }
+                else AgentScene(c, compact, scene == Scene.Answered, given, over, onAnswer = { feel(Feel.Confirm); picked = it.number }, onOver = { over = true })
             }
         }
     }
 }
 
 @Composable
-private fun AwayScene(small: Boolean, given: Choice?, onOpen: () -> Unit, onAnswer: (Int) -> Unit) {
+private fun AwayScene(compact: Boolean, small: Boolean, given: Choice?, onOpen: () -> Unit, onAnswer: (Int) -> Unit) {
     val moving = animated()
     var arrived by remember { mutableStateOf(!moving) }
-    LaunchedEffect(Unit) { delay(650); arrived = true }
+    LaunchedEffect(moving) { if (moving) delay(450); arrived = true }
     Box(Modifier.fillMaxSize()) {
         Aurora(rx.isDark, Modifier.fillMaxSize(), moving = false)
         val ink = if (rx.isDark) Color.White else Color(0xFF1B1B2F)
-        Column(Modifier.fillMaxWidth().padding(top = if (small) 16.dp else 38.dp).clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
+        if (!compact) Pictured { Column(Modifier.fillMaxWidth().padding(top = if (small) 12.dp else 38.dp).clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
             val now = remember { java.util.Date() }
             val context = LocalContext.current
             Text(remember { android.text.format.DateFormat.getTimeFormat(context).format(now).substringBefore(' ') }, color = ink, style = MaterialTheme.typography.displayLarge.copy(fontSize = 60.sp, lineHeight = 64.sp))
             Text(remember { java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.ENGLISH, "EEEEdMMMM"), java.util.Locale.ENGLISH).format(now) }, color = ink.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp))
-        }
+        } }
         AnimatedVisibility(
-            arrived, Modifier.align(Alignment.TopCenter).padding(top = if (small) 124.dp else 168.dp).padding(horizontal = 12.dp),
-            enter = if (moving) slideInVertically(spring(0.7f, 260f)) { -it } + fadeIn(tween(160)) + scaleIn(spring(0.7f, 260f), 0.9f) else fadeIn(tween(0)),
-        ) { Alert("Claude Code needs you", asked.ask, given, Modifier.beckon(24.dp, rx.accent, 700), onOpen = onOpen, onAnswer = onAnswer) }
+            arrived, Modifier.align(if (compact) Alignment.Center else Alignment.TopCenter).padding(top = if (compact) 0.dp else if (small) 94.dp else 150.dp),
+            enter = if (moving) slideInVertically(spring(0.7f, 260f)) { -it } + fadeIn(tween(160)) + scaleIn(spring(0.7f, 260f), 0.9f) else EnterTransition.None,
+        ) {
+            Box(Modifier.padding(12.dp).beckon(24.dp, rx.accent, 700)) {
+                Alert("Claude Code needs you", asked.ask, given, onOpen = onOpen, onAnswer = onAnswer)
+            }
+        }
     }
 }
 
@@ -162,18 +172,19 @@ private fun AwayScene(small: Boolean, given: Choice?, onOpen: () -> Unit, onAnsw
 internal fun Alert(title: String, text: String, given: Choice?, modifier: Modifier = Modifier, onOpen: (() -> Unit)? = null, onAnswer: ((Int) -> Unit)? = null) {
     val source = remember { MutableInteractionSource() }
     val still = !animated()
+    val large = LocalDensity.current.fontScale > 1.25f
     Floating(modifier.springy(source, 0.97f), RoundedCornerShape(24.dp), elevation = 12.dp) {
         Column(Modifier.fillMaxWidth().then(if (onOpen != null) Modifier.clickable(source, null, given == null, role = Role.Button, onClickLabel = "Open the agent’s terminal", onClick = onOpen) else Modifier).padding(top = 13.dp, bottom = 7.dp)) {
             Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                ProgramTile(agent, 40.dp, behind = rx.raised)
+                if (!large) ProgramTile(agent, 40.dp, behind = rx.raised)
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleSmall)
                     Text(text, Modifier.padding(top = 1.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
                 }
-                Text("now", Modifier.align(Alignment.Top).padding(top = 1.dp), style = MaterialTheme.typography.labelMedium, color = rx.secondary)
+                if (!large) Text("now", Modifier.align(Alignment.Top).padding(top = 1.dp), style = MaterialTheme.typography.labelMedium, color = rx.secondary)
             }
             AnimatedContent(
-                given, Modifier.padding(top = 5.dp, start = 58.dp).fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterStart, label = "answered",
+                given, Modifier.padding(top = 5.dp, start = if (large) 8.dp else 58.dp).fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterStart, label = "answered",
                 transitionSpec = { if (still) EnterTransition.None togetherWith ExitTransition.None else (fadeIn(tween(160, 40)) + scaleIn(spring(0.62f, 520f), 0.9f, TransformOrigin(0f, 0.5f))) togetherWith fadeOut(tween(90)) },
             ) { done ->
                 Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
@@ -182,12 +193,12 @@ internal fun Alert(title: String, text: String, given: Choice?, modifier: Modifi
                         LaunchedEffect(Unit) { drawn = true }
                         Tick(drawn, 17.dp, rx.success, Modifier.padding(start = 8.dp))
                         Text(done.label, Modifier.padding(start = 9.dp), style = MaterialTheme.typography.labelLarge, color = rx.success)
-                    } else listOf(1 to "Yes", 3 to "No").forEach { (n, word) ->
+                    } else asked.choices.forEach { choice ->
                         val press = remember { MutableInteractionSource() }
                         Box(
-                            Modifier.springy(press, 0.92f).clip(CircleShape).then(if (onAnswer != null) Modifier.clickable(press, LocalIndication.current, role = Role.Button) { onAnswer(n) } else Modifier).heightIn(min = 44.dp).widthIn(min = 52.dp).padding(horizontal = 8.dp),
+                            Modifier.springy(press, 0.92f).clip(CircleShape).then(if (onAnswer != null) Modifier.clickable(press, LocalIndication.current, enabled = given == null, role = Role.Button) { onAnswer(choice.number) } else Modifier).heightIn(min = 44.dp).widthIn(min = 60.dp).padding(horizontal = 8.dp),
                             contentAlignment = Alignment.Center,
-                        ) { Text(word, style = MaterialTheme.typography.labelLarge, color = rx.accent) }
+                        ) { Text(choice.label, style = MaterialTheme.typography.labelLarge, color = rx.accent) }
                     }
                 }
             }
@@ -229,7 +240,7 @@ private fun AgentScene(c: Controller, small: Boolean, answered: Boolean, given: 
         append(text)
     }
     val said = buildAnnotatedString { withStyle(SpanStyle(soft)) { append("> fix the checkout test") } }
-    val yes = given?.number != 3
+    val yes = given?.number == 1
     val ending = if (yes) listOf(dot(green, "Ran npm test"), buildAnnotatedString { withStyle(SpanStyle(green)) { append("  ✓ 42 passed") } }, dot(ink, "Done. The checkout works again."))
     else listOf(dot(ink, "Okay, I’ll leave the tests to you."))
     LaunchedEffect(answered) {
@@ -243,33 +254,33 @@ private fun AgentScene(c: Controller, small: Boolean, answered: Boolean, given: 
         onOver()
     }
     Column(Modifier.fillMaxSize().background(Color(t.background))) {
-        Row(Modifier.padding(horizontal = 14.dp).padding(top = 13.dp, bottom = 11.dp).clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
+        if (!small) Pictured { Row(Modifier.padding(horizontal = 14.dp).padding(top = 13.dp, bottom = 11.dp).clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
             ProgramTile(agent, 30.dp, behind = Color(t.background))
             Column(Modifier.padding(start = 10.dp)) {
                 Text("Claude Code", color = ink, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, lineHeight = 18.sp))
                 Text("shop on your computer", color = soft, style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal))
             }
-        }
+        } }
         val mono = TextStyle(fontFamily = font, fontSize = 12.5.sp, lineHeight = 21.sp)
-        @Composable fun line(text: AnnotatedString) = Text(text, color = ink, style = mono, softWrap = false)
+        @Composable fun line(text: AnnotatedString) = Pictured { Text(text, color = ink, style = mono) }
         // As in a terminal, what has no room goes out at the top.
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().padding(horizontal = 14.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().clipToBounds().padding(horizontal = 14.dp).padding(top = if (small) 10.dp else 0.dp).semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }) {
             Column(Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true).heightIn(min = maxHeight)) {
                 line(said)
                 line(dot(green, "Updated cart.ts"))
                 if (!answered) {
-                    line(dot(Color(t.accent), "Run npm test"))
-                    Column(Modifier.padding(top = if (small) 2.dp else 10.dp).clearAndSetSemantics {}) {
+                    if (!small) line(dot(Color(t.accent), "Run npm test"))
+                    if (!small) Column(Modifier.padding(top = 10.dp).clearAndSetSemantics {}) {
                         line(AnnotatedString(asked.ask))
                         asked.choices.forEach { line(if (it.selected) buildAnnotatedString { withStyle(SpanStyle(Color(t.accent))) { append("❯ ${it.number}. ${it.label}") } } else AnnotatedString("  ${it.number}. ${it.label}")) }
                     }
                 } else {
-                    ending.forEachIndexed { i, text -> AnimatedVisibility(shown > i, enter = fadeIn(tween(160)) + slideInVertically(tween(220, easing = swift)) { it / 3 }) { line(text) } }
+                    ending.forEachIndexed { i, text -> AnimatedVisibility(shown > i, enter = if (moving) fadeIn(tween(160)) + slideInVertically(tween(220, easing = swift)) { it / 3 } else EnterTransition.None) { line(text) } }
                     if (shown < ending.size) Box(Modifier.padding(top = 9.dp, start = 1.dp)) { WorkingDots(soft) }
                 }
             }
         }
-        Box(Modifier.fillMaxWidth().height(if (answered) 74.dp else 118.dp), contentAlignment = Alignment.BottomCenter) {
+        Box(Modifier.fillMaxWidth().heightIn(min = if (answered) 74.dp else 118.dp), contentAlignment = Alignment.BottomCenter) {
             androidx.compose.animation.AnimatedVisibility(
                 !answered, enter = if (moving) slideInVertically(spring(0.8f, 320f)) { it } + fadeIn(tween(160, 60)) else EnterTransition.None,
                 exit = if (moving) slideOutVertically(tween(260, easing = swift)) { it } + fadeOut(tween(200)) else ExitTransition.None,
@@ -280,11 +291,12 @@ private fun AgentScene(c: Controller, small: Boolean, answered: Boolean, given: 
                             Icon(Glyphs.Hand, null, Modifier.size(16.dp), tint = rx.warning)
                             Text(asked.ask, Modifier.padding(start = 8.dp), style = MaterialTheme.typography.titleSmall)
                         }
+                        QuestionAbout(asked, Modifier.padding(bottom = 8.dp))
                         AnswerButtons(asked, given, onPick = onAnswer)
                     }
                 }
             }
-            androidx.compose.animation.AnimatedVisibility(over, Modifier.padding(bottom = 16.dp), enter = fadeIn(tween(220)) + scaleIn(spring(0.6f, Spring.StiffnessMediumLow), 0.7f), exit = fadeOut()) {
+            androidx.compose.animation.AnimatedVisibility(over, Modifier.padding(bottom = 16.dp), enter = if (moving) fadeIn(tween(220)) + scaleIn(spring(0.6f, Spring.StiffnessMediumLow), 0.7f) else EnterTransition.None, exit = if (moving) fadeOut() else ExitTransition.None) {
                 Row(Modifier.clip(CircleShape).background(ink.copy(alpha = 0.1f)).padding(start = 7.dp, end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                     // The dinosaur comes down here for it.
                     Box(Modifier.padding(vertical = 5.dp).size(38.dp).then(if (over) Modifier.nest(SetupStep.Try) else Modifier))

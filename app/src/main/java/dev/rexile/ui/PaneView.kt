@@ -32,7 +32,6 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
@@ -54,7 +53,8 @@ class PaneHooks(
     val onAtEnd: (String, Boolean) -> Unit,
     val onZoom: (Float, Boolean) -> Unit,
     /** An answer to this pane's question has to be written. */
-    val onWrite: (String) -> Unit = {},
+    val onWrite: (String, String) -> Unit = { _, _ -> },
+    val onFind: (String, String) -> Unit = { _, _ -> },
 )
 
 /**
@@ -90,9 +90,10 @@ internal fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: Sessio
     val pager = rememberPagerState(index) { panes.size }
     val ids = panes.map { it.blockId }
     val now by rememberUpdatedState(ids to current)
+    val motion = animated()
     LaunchedEffect(ids, current) {
         if (pager.currentPage == index && !pager.isScrollInProgress || pager.targetPage == index && pager.isScrollInProgress) return@LaunchedEffect
-        if (abs(pager.currentPage - index) == 1) pager.animateScrollToPage(index, animationSpec = spring(1f, Spring.StiffnessMediumLow)) else pager.scrollToPage(index)
+        if (motion && abs(pager.currentPage - index) == 1) pager.animateScrollToPage(index, animationSpec = Motion.size()) else pager.scrollToPage(index)
     }
     LaunchedEffect(pager) {
         snapshotFlow { pager.settledPage }.drop(1).collect { page ->
@@ -106,8 +107,9 @@ internal fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: Sessio
     // Pulling the first pane to the right uncovers the sessions, so it goes back to them.
     var pull by remember { mutableFloatStateOf(0f) }
     val far = with(LocalDensity.current) { 84.dp.toPx() }
+    val fast = with(LocalDensity.current) { 600.dp.toPx() }
     val feel = LocalFeel.current
-    val back = remember(pager) {
+    val back = remember(pager, far, fast, feel) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (pull <= 0f || available.x >= 0) return Offset.Zero
@@ -127,23 +129,35 @@ internal fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: Sessio
             override suspend fun onPreFling(available: Velocity): Velocity {
                 val gone = pull
                 pull = 0f
-                if (gone > far || gone > far / 3 && available.x > 1_800) c.back()
+                if (gone >= far || gone > far / 3 && available.x > fast) c.back()
                 return if (gone > 0) available else Velocity.Zero
             }
         }
     }
-    val lean by animateDpAsState(with(LocalDensity.current) { (pull * 0.45f).toDp() }, if (pull > 0) spring(1f, Spring.StiffnessHigh) else spring(0.8f, Spring.StiffnessMediumLow), label = "pull")
-    HorizontalPager(
-        pager, Modifier.fillMaxSize().nestedScroll(back).graphicsLayer { translationX = lean.toPx() }, beyondViewportPageCount = 0, pageSpacing = 12.dp, key = { ids.getOrNull(it) ?: it },
-        flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.32f),
-    ) { page ->
-        val p = panes.getOrNull(page) ?: return@HorizontalPager
-        PaneView(c, hub, sessionId, p.blockId, focused = p.blockId == current, holding = pager.targetPage == page, hooks = hooks)
+    val lean by animateFloatAsState(pull / far, if (pull > 0) snap() else moving(Motion.settle()), label = "pull")
+    Box(Modifier.fillMaxSize()) {
+        Icon(Glyphs.ChevronLeft, null, Modifier.align(Alignment.CenterStart).graphicsLayer {
+            val k = lean.coerceIn(0f, 1f)
+            alpha = k * k
+            translationX = (k * 22.dp.toPx()) - size.width / 2
+            scaleX = 0.7f + 0.3f * k
+            scaleY = scaleX
+        }.size(21.dp), tint = rx.secondary)
+        HorizontalPager(
+            pager, Modifier.fillMaxSize().nestedScroll(back).graphicsLayer {
+                // The arrow clears the edge when letting go would go back. Beyond it the pane resists the pull.
+                translationX = 44.dp.toPx() * (lean.coerceIn(0f, 1f) + (lean - 1f).coerceIn(0f, 3f) * 0.18f)
+            }, beyondViewportPageCount = 0, pageSpacing = 12.dp, key = { ids.getOrNull(it) ?: it },
+            flingBehavior = PagerDefaults.flingBehavior(pager, snapPositionalThreshold = 0.32f),
+        ) { page ->
+            val p = panes.getOrNull(page) ?: return@HorizontalPager
+            PaneView(c, hub, sessionId, p.blockId, focused = p.blockId == current, holding = pager.targetPage == page, hooks = hooks)
+        }
     }
 }
 
 /** The little that a pane needs to know about its host, so that it isn't drawn again for the rest. */
-private data class HubLink(val link: LinkState, val error: String?, val owner: String?, val status: ProgramStatus?, val gone: Boolean)
+private data class HubLink(val link: LinkState, val error: String?, val owner: String?, val asking: BlockInfo?, val gone: Boolean, val connectedAt: Long)
 
 /** One terminal, with what its program asks under it, and whatever covers it while it isn't live. With [holding], this screen decides its size. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -169,14 +183,18 @@ fun PaneView(
     val stream by session.state.collectAsStateWithLifecycle()
     val native by session.terminal.collectAsStateWithLifecycle()
     val error by session.error.collectAsStateWithLifecycle()
-    val st by hub.watch(blockId) { it.findBlock(blockId)?.third.let { pane -> HubLink(it.link, it.error, pane?.owner, it.blocks[blockId]?.status, pane == null) } }
+    val st by hub.watch(blockId) { state ->
+        val pane = state.findBlock(blockId)?.third
+        val asking = state.blocks[blockId]?.takeIf { it.status?.state == ActivityState.Blocked && !it.exited }
+        HubLink(state.link, state.error, pane?.owner, asking, pane == null, state.connectedAt)
+    }
     val fonts = remember(settings.font) { Fonts.load(context, c.graph.store.fontDir, settings.font) }
     var fit by remember(blockId) { mutableStateOf(settings.resizeOnOpen) }
     val owner = st.owner
     val elsewhere = owner != null && owner != hub.clientId && !(fit && holding)
     val view = remember(blockId) { TerminalView(context) }
     val covered = LocalCovered.current
-    var atEnd by remember(blockId) { mutableStateOf(true) }
+    var latest by remember(blockId) { mutableStateOf(true) }
     // Only the server knows that echo is off, so it's asked whenever that may have changed while the keyboard could be learning.
     val typing = focused && session.hub.renderer(blockId) == dev.rexile.core.TERMINAL && settings.autocorrect && WindowInsets.isImeVisible
     VisibleEffect(session, typing, stream) {
@@ -242,7 +260,10 @@ fun PaneView(
                         override fun onOpenLink(uri: String, shown: String?) = c.openLink(hub, uri, sessionId, blockId, shown)
                         override fun onPasteFiles(uris: List<android.net.Uri>, done: () -> Unit) { c.sendFiles(hub, sessionId, blockId, uris, done) }
                         override fun onDownload(path: String) { c.downloadFile(hub, sessionId, blockId, path) }
-                        override fun onAtEnd(end: Boolean) { atEnd = end; calls.onAtEnd(blockId, end) }
+                        override val canCompose get() = hub.renderer(blockId) == dev.rexile.core.TERMINAL
+                        override fun onCompose(text: String) = calls.onWrite(blockId, text)
+                        override fun onFind(text: String) = calls.onFind(blockId, text)
+                        override fun onAtEnd(atEnd: Boolean) { latest = atEnd; calls.onAtEnd(blockId, atEnd) }
                     }
                     view.acceptFileDrops(c)
                     view.onBackground = { calls.onBackground(blockId, it) }
@@ -271,15 +292,21 @@ fun PaneView(
                 c, hub, session, stream, st.link, native != null, st.gone, failed, error ?: st.error.takeIf { st.link == LinkState.Failed }, small, { session.retry(); if (st.link == LinkState.Failed) hub.restart() else hub.nudge() },
                 { c.newTab(hub, sessionId, hub.state.value.blocks[blockId]?.run { process?.cwd ?: pwd }) }, { c.closePane(hub, sessionId, blockId) },
             )
-            ToEnd(session, !atEnd && !taken, Modifier.align(Alignment.BottomEnd).padding(12.dp)) { view.jumpToEnd() }
+            HistoryControls(session, view, !latest && !taken && !ended && !failed, Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
+                calls.onFind(blockId, "")
+            }
         }
-        val split = small || LocalConfiguration.current.screenHeightDp < 560
+        val split = small || roomHeight() < 560.dp
         Box(Modifier.layout { m, limits -> val p = m.measure(limits); foot[0] = p.height; layout(p.width, p.height) { p.place(0, 0) } }) {
-            val status = st.status.takeIf { stream == StreamState.Live && st.link == LinkState.Online }
-            // Only while it asks, because it changes with every title that a program sets.
-            val info by hub.watch(blockId) { s -> s.blocks[blockId]?.takeIf { it.status?.state == ActivityState.Blocked } }
-            val keys = if (status?.state == ActivityState.Blocked) Suggestions.of(info, LocalServerOs.current, settings.ownKeys) else emptyList()
-            AskFoot(c, session, status, keys, tight = split || imeTarget(), cramped = LocalConfiguration.current.screenHeightDp < 480 && imeTarget(), hidden = taken, onRoom = { view.hideKeyboard() }, press = { it.send(view) }) { calls.onWrite(blockId) }
+            // The status and its keys must come from the same snapshot. A missing agent must not fall back to shell keys.
+            val info = st.asking?.takeIf { stream == StreamState.Live && st.link == LinkState.Online && !st.gone }
+            val connectedAt = st.connectedAt
+            val keys = if (info != null && Programs.find(info).agent) Suggestions.of(info, LocalServerOs.current, settings.ownKeys) else emptyList()
+            AskFoot(
+                c, session, info?.status, keys, tight = split || imeTarget(), cramped = roomHeight() < 480.dp && imeTarget(),
+                hidden = taken || info?.status?.inferred == true && !latest,
+                onRoom = { view.hideKeyboard() }, press = { if (it in keys) it.send(c, view, info, connectedAt) },
+            ) { calls.onWrite(blockId, "") }
         }
     }
 }
@@ -406,19 +433,49 @@ private fun Lines(moving: Boolean) {
 /** Where each line starts and how long it is, as shares of the width. */
 private val widths = listOf(0f to 0.42f, 0f to 0f, 0f to 0.71f, 0.05f to 0.36f, 0f to 0f, 0f to 0.55f, 0.05f to 0.62f, 0.05f to 0.8f, 0.05f to 0.27f, 0f to 0f, 0f to 0.48f, 0f to 0.66f, 0f to 0.18f)
 
-/** The way back to the newest output, which says when there's some that nobody has seen. */
+/** Only while reading scrollback. The way back to live output stays at the very edge as the label comes in. */
 @Composable
-private fun ToEnd(session: TerminalSession, show: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun HistoryControls(session: TerminalSession, view: TerminalView, show: Boolean, modifier: Modifier, onFind: () -> Unit) {
     var fresh by remember(session) { mutableStateOf(false) }
-    if (show) LaunchedEffect(session) { fresh = false; delay(300); session.output.next(); fresh = true }
-    AnimatedVisibility(show, modifier, enter = fadeIn(tween(120)) + scaleIn(moving(spring(0.7f, Spring.StiffnessMedium)), 0.6f), exit = fadeOut(tween(120)) + scaleOut(moving(tween(120)), 0.6f)) {
-        val source = remember { MutableInteractionSource() }
-        val back by animateColorAsState(if (fresh) rx.accent else rx.raised, moving(Motion.tint()), label = "end")
-        val ink by animateColorAsState(if (fresh) rx.onAccent else rx.content, moving(Motion.tint()), label = "end ink")
-        Floating(Modifier.springy(source, 0.9f), color = back, elevation = 8.dp) {
-            Row(Modifier.clickable(source, androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = onClick).height(44.dp).widthIn(min = 44.dp).semantics(mergeDescendants = true) { contentDescription = if (fresh) "New output. Jump to it" else "Jump to the newest output" }, Arrangement.Center, Alignment.CenterVertically) {
-                if (fresh) Text("New output", Modifier.padding(start = 16.dp, end = 7.dp).clearAndSetSemantics {}, color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1)
-                Icon(Glyphs.ToEnd, null, Modifier.padding(end = if (fresh) 14.dp else 0.dp).size(19.dp), tint = ink)
+    if (show) VisibleEffect(session) { fresh = false; session.output.next(); fresh = true }
+    val motion = animated()
+    AnimatedVisibility(
+        show, modifier,
+        enter = if (motion) fadeIn(tween(125)) + scaleIn(Motion.settle(), 0.82f, androidx.compose.ui.graphics.TransformOrigin(1f, 1f)) else EnterTransition.None,
+        exit = if (motion) fadeOut(tween(105)) + scaleOut(tween(130), 0.86f) else ExitTransition.None,
+    ) {
+        BoxWithConstraints {
+            val enough = maxWidth >= 110.dp && maxHeight >= 90.dp
+            val label = enough && maxWidth >= 242.dp && LocalDensity.current.fontScale <= 1.3f
+            val feel = LocalFeel.current
+            val source = remember { MutableInteractionSource() }
+            val back by animateColorAsState(if (fresh) rx.accent else rx.raised, moving(Motion.tint()), label = "end")
+            val ink by animateColorAsState(if (fresh) rx.onAccent else rx.content, moving(Motion.tint()), label = "end ink")
+            Floating(elevation = 8.dp) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (enough) Box {
+                        var menu by remember { mutableStateOf(false) }
+                        IconTap(Glyphs.History, "History controls", { feel(Feel.Key); menu = true }, tint = rx.content, size = 18.dp)
+                        Menu(menu, { menu = false }) {
+                            item("Find in history…", Glyphs.Search, onClick = onFind)
+                            item("Oldest output", Glyphs.ArrowUp) { view.jumpToStart() }
+                            line()
+                            item("Previous prompt", Glyphs.ChevronUp) { view.scrollPrompts(-1) }
+                            item("Next prompt", Glyphs.ChevronDown) { view.scrollPrompts(1) }
+                        }
+                    }
+                    Row(
+                        Modifier.springy(source, 0.9f).height(44.dp).widthIn(min = 44.dp).clip(CircleShape).background(back)
+                            .clickable(source, androidx.compose.foundation.LocalIndication.current, role = Role.Button) { feel(Feel.Key); view.jumpToEnd() }
+                            .semantics(mergeDescendants = true) {
+                                liveRegion = LiveRegionMode.Polite
+                                contentDescription = if (fresh) "New output. Jump to it" else "Jump to the newest output"
+                            }, Arrangement.Center, Alignment.CenterVertically,
+                    ) {
+                        if (fresh && label) Text("New output", Modifier.padding(start = 14.dp, end = 6.dp).clearAndSetSemantics {}, color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1)
+                        Icon(Glyphs.ToEnd, null, Modifier.padding(end = if (fresh && label) 14.dp else 0.dp).size(19.dp), tint = ink)
+                    }
+                }
             }
         }
     }

@@ -78,11 +78,20 @@ class TerminalSession(
 
         /** Another view left. It may have set the size, and it took the changes that it drew. Called on the main thread. */
         fun onTakeOver()
+
+        /** The last live screen, never scrollback or a password prompt. Called on the main thread. */
+        fun currentScreen(): String? = null
     }
 
     private val watchers = CopyOnWriteArraySet<Watcher>()
     internal val sharedView get() = watchers.size > 1
     fun watch(w: Watcher) { watchers += w }
+
+    /** Only a single visible view can confirm what the user sees when tapping an answer. */
+    internal suspend fun currentScreen(): String? = withContext(Dispatchers.Main.immediate) {
+        if (state.value != StreamState.Live || blockId !in hub.visibleBlocks.value) null
+        else watchers.singleOrNull()?.currentScreen()
+    }
 
     fun unwatch(w: Watcher) {
         if (!watchers.remove(w) || watchers.isEmpty()) return
@@ -118,6 +127,22 @@ class TerminalSession(
         scope.coroutineContext.job.invokeOnCompletion { close() }
         // A parked terminal has no size to defend and needn't follow every change on the host.
         scope.launch { owning.collectLatest { if (it) watchOwnership() } }
+        scope.launch(Dispatchers.Default) {
+            combine(hub.state, hub.visibleBlocks, state) { host, visible, stream ->
+                if (stream == StreamState.Live && blockId in visible && host.link == LinkState.Online)
+                    host.blocks[blockId]?.takeIf { it.canObserveAgent }?.process
+                else null
+            }.distinctUntilChanged().collectLatest { process ->
+                if (process == null) return@collectLatest
+                output.whenQuiet(quietMs = 250, maxMs = 2_000, initially = true) {
+                    // Reuse a displayed frame. Never ask Ghostty to consume dirty rows behind the
+                    // painter's back, or ask the host for another copy of the terminal on each draw.
+                    val screen = withContext(Dispatchers.Main.immediate) { watchers.firstNotNullOfOrNull { it.currentScreen() } }
+                    if (screen != null) hub.observeScreen(blockId, process, screen)
+                    delay(650)
+                }
+            }
+        }
         scope.launch(Dispatchers.IO) {
             streaming.collectLatest { active ->
                 val on = active && state.value != StreamState.Ended

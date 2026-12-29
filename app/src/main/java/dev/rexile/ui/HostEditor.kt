@@ -5,6 +5,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -76,7 +78,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
     var missing by remember { mutableStateOf(false) }
     var refused by remember { mutableIntStateOf(0) }
     val feel = LocalFeel.current
-    val leave = rememberLeave(c, d.dirty && d.addresses.isNotEmpty(), "Discard your changes?", if (old == null) "This host isn’t saved yet." else "${old.name} stays as it was.")
+    val leave = rememberLeave(c, d.dirty, "Discard your changes?", if (old == null) "This host isn’t saved yet." else "${old.name} stays as it was.")
     val badPort = d.host.forwards.any { it.localPort !in 1..65535 || it.remotePort !in 1..65535 }
 
     fun save(): Boolean {
@@ -99,12 +101,12 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
         return true
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().imePadding()) {
         // Over the keyboard the bar would hide the line that's typed on, so its button goes to the top meanwhile.
         val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         val unsaved = d.dirty || old == null
-        Leaf(c, "host", if (old == null) "New host" else old.name, onBack = leave, actions = { if (typing && unsaved) BigButton(if (old == null) "Add" else "Save", { save() }, Modifier.popIn().shake(refused, refused > 0), height = 42.dp) }) {
-            Column(Modifier.imePadding()) {
+        Leaf(c, "host", if (old == null) "New host" else old.name, onBack = leave, actions = { if (typing && unsaved) BigButton(if (old == null) "Add" else "Save", { save() }, Modifier.popIn().shake(refused, refused > 0), height = 46.dp) }) {
+            Column {
                 Identity(c, d)
                 Addresses(c, d, if (missing && d.addresses.isEmpty()) "Enter at least one address." else null, refused)
                 Reveal(d.addresses.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) { Group(footer = "Skip this if the Tailscale app already connects this phone.") {
@@ -114,14 +116,14 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
                 SectionTitle("New terminals")
                 RexField("Shell", d.host.shell, { d.host = d.host.copy(shell = it) }, Modifier.padding(bottom = 10.dp), "The server’s default", mono = d.host.shell.isNotEmpty(), icon = Glyphs.Terminal)
                 RexField("Run first", d.host.startupCommand, { d.host = d.host.copy(startupCommand = it) }, Modifier.padding(bottom = 24.dp), "claude", mono = true, icon = Glyphs.Prompt)
-                Forwards(d)
+                Forwards(d, if (d.addresses.isEmpty() || d.lines.any { it.problem != null }) 0 else refused)
                 if (old != null) Group {
                     SettingRow("Remove host", icon = { Icon(Glyphs.Trash, null, Modifier.size(20.dp), tint = rx.danger) }, danger = true, chevron = false, onClick = {
                         c.confirm = Confirm("Remove ${old.name}?", "Its sessions keep running on the server. Only this phone forgets it.", "Remove") { c.desk.host = null; store.removeHost(old.id); leaveTo(c, null) }
                     })
                 }
                 // Room for the bar with the button.
-                Spacer(Modifier.height(76.dp))
+                if (!typing && unsaved) Spacer(Modifier.height(92.dp))
             }
         }
         SaveBar(unsaved && !typing, if (old == null) "Not saved yet" else "Unsaved changes", if (old == null) "Add host" else "Save", refused, Modifier.align(Alignment.BottomCenter)) { save() }
@@ -167,7 +169,7 @@ private fun Identity(c: Controller, d: HostDraft) {
         val tone by animateColorAsState(if (link != null) linkTone(d.host.enabled, link) else rx.strokeSubtle, moving(Motion.tint()), label = "link")
         Box(Modifier.size(84.dp).border(2.dp, tone, CircleShape).padding(6.dp).clip(CircleShape).background(rx.card), Alignment.Center) { SwapIcon(d.host.icon.vector(), rx.content, Modifier.size(32.dp)) }
         if (link != null) Text(listOfNotNull(linkWord(d.host.enabled, link), route?.substringBefore(" · ").takeIf { link == LinkState.Online }).joinToString(" · "), Modifier.padding(top = 9.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
-        Row(Modifier.padding(top = 14.dp, bottom = 16.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(Modifier.padding(top = 14.dp, bottom = 16.dp).selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             HostIcon.entries.forEach { i ->
                 val on = d.host.icon == i
                 val source = remember { MutableInteractionSource() }
@@ -236,16 +238,26 @@ private fun Addresses(c: Controller, d: HostDraft, error: String?, refused: Int)
         SectionTitle("Addresses")
         ReorderColumn(d.lines.toList(), { it.id }, { it.text.ifBlank { "an empty address" } }, { l -> d.lines.clear(); d.lines.addAll(l) }, gap = 10.dp) { l, i, handle, _ ->
             val focus = remember { FocusRequester() }
+            val view = remember { BringIntoViewRequester() }
+            LaunchedEffect(refused) {
+                if (refused > 0 && (if (error != null) i == 0 else d.lines.firstOrNull { it.problem != null } == l)) {
+                    withFrameNanos { }
+                    view.bringIntoView()
+                }
+            }
             LaunchedEffect(Unit) { if (l.wanted) { l.wanted = false; withFrameNanos { }; runCatching { focus.requestFocus() } } }
             Row(Modifier.fillMaxWidth()) {
                 if (d.lines.size > 1) Box(Modifier.padding(top = 7.dp)) { Grip(handle) }
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).bringIntoViewRequester(view)) {
                     RexField(
                         if (d.lines.size == 1) "Address" else if (i == 0) "Tried first" else "Then", l.text,
                         { v ->
                             // Several at once, as when a list is pasted.
-                            val parts = v.split(Regex("\\s+")).filter { it.isNotEmpty() }
-                            l.text = parts.firstOrNull().orEmpty()
+                            val login = if (v.trimStart().startsWith("ssh ")) runCatching { Address.fromLogin(v) }.getOrNull() else null
+                            val parts = login?.let(::listOf) ?: v.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                            val next = parts.firstOrNull().orEmpty()
+                            if (next != l.text && (l.text.startsWith("ssh://") || parts.any { it.startsWith("ssh://") })) d.password = ""
+                            l.text = next
                             l.result = null
                             if (parts.size > 1) { d.lines.addAll(d.lines.indexOf(l) + 1, parts.drop(1).map(::AddressLine)) }
                         },
@@ -281,7 +293,12 @@ private fun Addresses(c: Controller, d: HostDraft, error: String?, refused: Int)
 
 @Composable
 private fun SshPart(c: Controller, d: HostDraft) {
-    fun edit(f: (SshOptions) -> SshOptions) { d.host = d.host.copy(ssh = f(d.host.ssh)) }
+    fun edit(f: (SshOptions) -> SshOptions) {
+        val before = d.host.ssh
+        val after = f(before)
+        if (before.proxy != after.proxy || before.proxyAddress != after.proxyAddress || before.proxyUser != after.proxyUser) d.proxyPassword = ""
+        d.host = d.host.copy(ssh = after)
+    }
     val ssh = d.host.ssh
     Group("SSH") {
         ToggleRow("Sign in with this device’s key", ssh.useKey, if (DeviceKey.exists() || c.graph.store.secret("ssh-key") != null) "Ready" else "No key yet") { v -> edit { it.copy(useKey = v) } }
@@ -301,11 +318,17 @@ private fun SshPart(c: Controller, d: HostDraft) {
 }
 
 @Composable
-private fun Forwards(d: HostDraft) = Group("Port forwarding", "Opens a port on this phone that leads to one on the server. Links to localhost do this on their own.", fluid = true) {
+private fun Forwards(d: HostDraft, refused: Int) = Group("Port forwarding", "Opens a port on this phone that leads to one on the server. Links to localhost do this on their own.", fluid = true) {
     d.host.forwards.forEachIndexed { i, f ->
         key(f.id) {
             if (i > 0) RowDivider()
-            ForwardRow(f, { n -> d.host = d.host.copy(forwards = d.host.forwards.map { if (it.id == f.id) n else it }) }) { d.host = d.host.copy(forwards = d.host.forwards.filterNot { it.id == f.id }) }
+            val view = remember { BringIntoViewRequester() }
+            LaunchedEffect(refused) {
+                if (refused > 0 && d.host.forwards.firstOrNull { it.localPort !in 1..65535 || it.remotePort !in 1..65535 }?.id == f.id) view.bringIntoView()
+            }
+            Box(Modifier.bringIntoViewRequester(view)) {
+                ForwardRow(f, { n -> d.host = d.host.copy(forwards = d.host.forwards.map { if (it.id == f.id) n else it }) }) { d.host = d.host.copy(forwards = d.host.forwards.filterNot { it.id == f.id }) }
+            }
         }
     }
     if (d.host.forwards.isNotEmpty()) RowDivider()
@@ -319,9 +342,10 @@ private fun ForwardRow(f: PortForward, onChange: (PortForward) -> Unit, onRemove
     var remote by remember(f.id) { mutableStateOf(if (f.remoteHost == "127.0.0.1") "${f.remotePort}" else "${f.remoteHost}:${f.remotePort}") }
     val bad = "1 to 65535"
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)) {
-        Row {
+        val stacked = LocalDensity.current.fontScale > 1.2f || roomWidth() < 380.dp
+        FlowRow(maxItemsInEachRow = if (stacked) 1 else 3, verticalArrangement = Arrangement.spacedBy(8.dp)) {
             RexField("This phone", local, { v -> local = v.filter(Char::isDigit).take(5); onChange(f.copy(localPort = local.toIntOrNull() ?: 0)) }, Modifier.weight(0.8f), error = bad.takeIf { f.localPort !in 1..65535 }, mono = true, keyboard = KeyboardType.Number, container = rx.control)
-            Box(Modifier.width(32.dp).height(58.dp), Alignment.Center) { Icon(Glyphs.ArrowRight, null, Modifier.size(16.dp), tint = rx.tertiary) }
+            if (!stacked) Box(Modifier.width(32.dp).height(58.dp), Alignment.Center) { Icon(Glyphs.ArrowRight, null, Modifier.size(16.dp), tint = rx.tertiary) }
             RexField(
                 "Server", remote,
                 { v ->

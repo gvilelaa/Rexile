@@ -65,6 +65,18 @@ class AlertTest {
         assertEquals(listOf("Yes", "No"), ask("Yes", "No", about = emptyList(), kind = "question").words)
     }
 
+    @Test fun includesTheTargetAndReasonAndNeverOffersSignInButtons() {
+        val target = "Environment: staging project with an exceptionally long name"
+        val reason = "Reason: Test this command"
+        val command = "$ printf test"
+        val details = listOf(target, reason, command)
+        assertEquals(details, ask("Yes", "No", about = details).about)
+        assertEquals(listOf(reason, command), ask("Yes", "No", about = listOf(reason, command)).about)
+        assertFalse(ask("Yes", "No", about = details).question.hasCommandHeading)
+        assertTrue(ask("Yes", "No").question.hasCommandHeading)
+        assertTrue(ask("Yes", "No", kind = "auth").buttons.isEmpty())
+    }
+
     /** A command can draw a line of its own to hide what's above it. */
     @Test fun aRuleInsideACommandHidesNothing() {
         val q = Question.read("""
@@ -100,6 +112,8 @@ class AlertTest {
         assertFalse(a.stands(listOf(status(ActivityState.Blocked, 1001)), ActivityState.Blocked))
         assertFalse(a.stands(listOf(status(ActivityState.Working, 1000)), ActivityState.Blocked))
         assertFalse(a.stands(listOf(status(ActivityState.Blocked, 1000, "sub")), ActivityState.Blocked))
+        assertFalse(a.stands(listOf(status(ActivityState.Blocked, 1000).copy(inferred = true)), ActivityState.Blocked))
+        assertFalse(a.stands(listOf(status(ActivityState.Blocked, 1000).copy(kind = "auth")), ActivityState.Blocked))
         assertFalse(a.stands(emptyList(), ActivityState.Blocked))
         // A server that doesn't say when can't tell them apart either.
         assertFalse(a.copy(at = 0).stands(listOf(status(ActivityState.Blocked, 0)), ActivityState.Blocked))

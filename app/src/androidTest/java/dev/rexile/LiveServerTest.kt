@@ -27,6 +27,7 @@ import dev.rexile.ui.Shortcuts
 import dev.rexile.core.LinkState
 import dev.rexile.core.PortForwarder
 import dev.rexile.core.StreamState
+import dev.rexile.core.TerminalRecipient
 import dev.rexile.core.TerminalSession
 import dev.rexile.core.UploadItem
 import dev.rexile.core.download
@@ -142,6 +143,7 @@ class LiveServerTest {
             hub.configure(hub.host.copy(addresses = listOf(proxy.url)))
             withTimeout(10_000) { hub.state.first { it.link == LinkState.Online && it.route?.contains("127.0.0.1") == true } }
             val t = open()
+            val previous = checkNotNull(hub.currentLink())
             proxy.cut()
             withTimeout(5_000) { hub.state.first { it.link != LinkState.Online } }
             t.type("echo typed-")
@@ -150,6 +152,9 @@ class LiveServerTest {
             proxy.up = true
             hub.nudge()
             waitFor(t, "\ntyped-while-away")
+            // Ordinary typing survives a brief outage, an approval against the previous connection does not.
+            assertTrue(!hub.callNow(emptyList(), link = previous))
+            assertTrue(hub.callNow(emptyList(), link = hub.currentLink()))
             t.close()
             closeTestSession()
         } finally {
@@ -574,6 +579,33 @@ class LiveServerTest {
         }
     }
 
+    @Test fun composedFilesAndReturnStayOnTheOriginalConnection() = runBlocking {
+        val t = open()
+        try {
+            withTimeout(5_000) { hub.state.first { it.blocks[t.blockId]?.process != null && it.findBlock(t.blockId) != null } }
+            val target = TerminalRecipient(hub, t.sessionId, t.blockId)
+            val body = "file".encodeToByteArray()
+            val files = listOf(UploadItem("file.bin", body.size.toLong()) { body.inputStream() })
+            hub.upload(t.sessionId, t.blockId, files, {}, target)
+            assertTrue(target.pathsMayBePresent)
+            waitFor(t, "file.bin")
+            t.key(KeyInput.parse("ctrl+u")!!)
+            dev.rexile.ui.Answers.say(target, "printf '%s%s' same- connection", enter = true, attachments = false)
+            waitFor(t, "same-connection")
+
+            val staged = TerminalRecipient(hub, t.sessionId, t.blockId)
+            hub.restart()
+            withTimeout(8_000) { hub.state.first { it.link == LinkState.Online } }
+            val upload = runCatching { hub.upload(t.sessionId, t.blockId, files, {}, staged) }
+            val enter = runCatching { dev.rexile.ui.Answers.say(staged, "", enter = true, attachments = true) }
+            assertTrue(upload.exceptionOrNull() is java.io.IOException)
+            assertTrue(!staged.pathsMayBePresent)
+            assertTrue(enter.exceptionOrNull() is java.io.IOException)
+        } finally {
+            t.close()
+        }
+    }
+
     @Test fun movesFilesBothWays() = runBlocking {
         val t = open()
         val body = ByteArray(300_000) { (it * 7).toByte() }
@@ -748,6 +780,95 @@ class LiveServerTest {
             waitFor(t, "background-output")
             // It went on where it stopped, instead of loading everything again.
             assertTrue(t.terminal.value === first)
+        } finally {
+            t.close()
+        }
+    }
+
+    /** No OSC 7501 until the very end. The foreground process owns the signals, never the shell. */
+    @Test fun followsAnAgentWithoutStatusReports() = runBlocking {
+        val t = open()
+        val alerts = java.util.concurrent.CopyOnWriteArrayList<dev.rexile.core.ActivityState>()
+        val watching = scope.launch {
+            hub.signals.collect {
+                if (it is dev.rexile.core.HubSignal.Status && it.blockId == t.blockId) alerts += it.status.state
+            }
+        }
+        try {
+            val script = """
+                read -rsn1 k
+                printf '\033]0;⠸ Print a test | work\007'
+                read -rsn1 k
+                printf '\033[2J\033[HWould you like to proceed?\n› 1. Yes (y)\n  2. No (esc)\n'
+                printf '\033]0;[ ! ] Action Required | Print a test | work\007'
+                read -rsn1 k
+                printf '\033]0;[ . ] Action Required | Print a test | work\007'
+                printf '\033]0;⠇ Print a test | work\007'
+                read -rsn1 k
+                printf '\033[2J\033[H• Tests passed.\n\n  Worked for 10s • 19:41\n'
+                printf '\033]0;Print a test | work\007'
+                read -rsn1 k
+                printf '\033]7501;state=idle:app=codex\007'
+                printf '\033]0;⠸ Print a test | work\007'
+                read -rsn1 k
+            """.trimIndent()
+            val encoded = android.util.Base64.encodeToString(script.toByteArray(), android.util.Base64.NO_WRAP)
+            t.type("(exec -a codex bash <(echo $encoded | base64 -d))\n")
+            withTimeout(8_000) { hub.state.first { it.blocks[t.blockId]?.program?.logo == "codex" } }
+            suspend fun step(state: dev.rexile.core.ActivityState) {
+                t.type("x")
+                withTimeout(5_000) { hub.state.first { it.blocks[t.blockId]?.status?.let { s -> s.inferred && s.state == state } == true } }
+            }
+            step(dev.rexile.core.ActivityState.Working)
+            step(dev.rexile.core.ActivityState.Blocked)
+            assertEquals(null, dev.rexile.ui.Answers.read(hub, t.sessionId, t.blockId))
+            step(dev.rexile.core.ActivityState.Working)
+            step(dev.rexile.core.ActivityState.Done)
+            t.type("x")
+            withTimeout(5_000) { hub.state.first { it.blocks[t.blockId]?.statuses?.get("")?.state == dev.rexile.core.ActivityState.Idle } }
+            delay(500)
+            assertEquals(null, hub.state.value.blocks[t.blockId]?.status)
+            assertEquals(listOf(dev.rexile.core.ActivityState.Blocked, dev.rexile.core.ActivityState.Done), alerts.toList())
+        } finally {
+            watching.cancel()
+            t.close()
+        }
+    }
+
+    /** OpenCode's idle record must survive the separate observation of the final reply. */
+    @Test fun followsOpenCodeThroughIdle() = runBlocking {
+        val t = open()
+        try {
+            val script = """
+                read -rsn1 k
+                printf '\033]7501;state=working:app=opencode\007'
+                read -rsn1 k
+                printf '\033[2J\033[HAll tests passed.\n\n Build · Test · 2.0s · 2.0s ttft\n\n  ┃\n  ┃\n  ┃\n  ┃  Build · Test\n'
+                printf '\033]7501;state=idle:app=opencode\007'
+                read -rsn1 k
+                printf '\033]7501;state=working:app=opencode\007'
+                read -rsn1 k
+                printf '\033[2J\033[HStopped.\n\n Build · Test · 1.0s · interrupted\n\n  ┃\n  ┃\n  ┃\n  ┃  Build · Test\n'
+                printf '\033]7501;state=idle:app=opencode\007'
+                read -rsn1 k
+            """.trimIndent()
+            val encoded = android.util.Base64.encodeToString(script.toByteArray(), android.util.Base64.NO_WRAP)
+            t.type("(exec -a opencode bash <(echo $encoded | base64 -d))\n")
+            withTimeout(8_000) { hub.state.first { it.blocks[t.blockId]?.program?.logo == "opencode" } }
+            suspend fun step(state: dev.rexile.core.ActivityState) {
+                t.type("x")
+                withTimeout(5_000) { hub.state.first { it.blocks[t.blockId]?.statuses?.get("")?.state == state } }
+            }
+            step(dev.rexile.core.ActivityState.Working)
+            step(dev.rexile.core.ActivityState.Idle)
+            val done = withTimeout(5_000) { hub.state.first { it.blocks[t.blockId]?.status?.inferred == true } }.blocks[t.blockId]!!
+            assertEquals(dev.rexile.core.ActivityState.Idle, done.statuses[""]?.state)
+            assertEquals(dev.rexile.core.ActivityState.Done, done.status?.state)
+            assertEquals("All tests passed.", done.status?.message)
+            step(dev.rexile.core.ActivityState.Working)
+            step(dev.rexile.core.ActivityState.Idle)
+            delay(600)
+            assertEquals(null, hub.state.value.blocks[t.blockId]?.status)
         } finally {
             t.close()
         }

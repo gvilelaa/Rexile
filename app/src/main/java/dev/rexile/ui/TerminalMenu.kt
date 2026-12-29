@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.*
 
 /** Something to do with the terminal on screen. */
@@ -80,14 +81,15 @@ internal fun MoreActions(c: Controller, hub: HostHub, st: HostState, at: Screen.
     }
     if (sheet && open) {
         val program = Programs.find(info)
-        val heading = st.findBlock(at.blockId)?.second?.let { TabRow(it, st, true, at.blockId).title } ?: program.name.ifEmpty { "Terminal" }
+        val heading = st.findBlock(at.blockId)?.second?.let { TabRow(it, st, c.graph.settings.value.generatedTitles, at.blockId).title } ?: program.name.ifEmpty { "Terminal" }
+        val columns = LocalConfiguration.current.run { if (screenWidthDp < 360 || fontScale > 1.25f) 3 else 4 }
         RexSheet({ open = false }, heading, listOfNotNull(s?.label?.ifEmpty { null }, info?.cwd).joinToString(" · ").ifEmpty { null }, lead = { ProgramTile(program, 38.dp, behind = rx.raised) }) {
             val hide = LocalSheet.current
             val all = acts(c, hub, pane, info, commandGlyph)
-            all.tiles.chunked(4).forEachIndexed { i, row ->
+            all.tiles.chunked(columns).forEachIndexed { i, row ->
                 Row(Modifier.fillMaxWidth().arrive(i).padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { a -> ActionTile(a.title, a.icon, Modifier.weight(1f)) { hide(a.run) } }
-                    repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
             all.rows.forEachIndexed { i, group ->
@@ -114,11 +116,14 @@ private fun SheetRow(a: Act, onClick: () -> Unit) {
 
 @Composable
 internal fun TabMenu(c: Controller, hub: HostHub, s: SessionView, tab: Tab, pane: Pane?, open: Boolean, onClose: () -> Unit) = Menu(open, onClose) {
+    val settings by c.graph.settings.collectAsStateWithLifecycle()
+    val pinned = settings.isPinned(hub.host.id, tab.id)
     tiles {
         tile("Rename", Glyphs.Pencil) { c.run("client.tab.rename") }
         tile("Copy link", Glyphs.Link) { c.run("session.copy_link") }
         tile("New window", Glyphs.External) { c.run("client.tab.move_to_new_window") }
     }
+    item(if (pinned) "Unpin tab" else "Pin tab", Glyphs.Pin) { c.pinTab(hub, tab, !pinned) }
     item("Mark as unread", Glyphs.Eye, note = "And go back to the list") { (tab.primary ?: pane)?.let { hub.markUnread(it.blockId) }; c.home() }
     item("Rename session…", Glyphs.Pencil, note = s.label.ifEmpty { null }) { c.run("session.rename") }
     line()

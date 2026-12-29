@@ -29,9 +29,11 @@ import androidx.compose.ui.unit.dp
 import dev.rexile.core.*
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.add
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
+import java.io.IOException
 
 /**
  * Answers a program without opening its terminal. The words of the answers come from its screen, and it's read again
@@ -45,13 +47,23 @@ internal object Answers {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Long>, Question>) = size > 24
     }
 
-    fun known(hub: HostHub, blockId: String, status: ProgramStatus?): Question? = status?.let { synchronized(known) { known["${hub.host.id}/$blockId" to it.updatedAt] } }
+    fun known(hub: HostHub, blockId: String, status: ProgramStatus?): Question? =
+        status?.takeIf { !it.inferred && it.kind != "auth" && it.updatedAt > 0 }?.let {
+            synchronized(known) { known["${hub.host.id}/$blockId" to it.updatedAt] }
+        }
 
     /** What the program there asks right now, if it's a question that a single key answers. */
-    suspend fun read(hub: HostHub, sessionId: String, blockId: String): Question? {
+    suspend fun read(hub: HostHub, sessionId: String, blockId: String, live: TerminalSession? = null): Question? {
         val status = hub.state.value.blocks[blockId]?.status
+        if (status?.kind == "auth") return null
+        if (status?.inferred == true && (live == null || live.hub !== hub || live.sessionId != sessionId || live.blockId != blockId ||
+            blockId !in hub.visibleBlocks.value)) return null
         val q = hub.previewEnd(sessionId, blockId, BYTES, "text")?.let(Question::read) ?: return null
-        if (status != null) synchronized(known) { known["${hub.host.id}/$blockId" to status.updatedAt] = q }
+        // The server's latest screen can differ from the mounted one during scrollback, a
+        // resize or a reconnect. A hint alone must never supply buttons for an unseen menu.
+        if (status?.inferred == true && live?.currentScreen()?.let(Question::read) != q) return null
+        if (status != hub.state.value.blocks[blockId]?.status) return null
+        if (status != null && !status.inferred && status.updatedAt > 0) synchronized(known) { known["${hub.host.id}/$blockId" to status.updatedAt] = q }
         return q
     }
 
@@ -69,23 +81,32 @@ internal object Answers {
         return List(kotlin.math.abs(by)) { Suggestion.Press(if (by > 0) "down" else "up") } + Suggestion.Press("enter")
     }
 
-    suspend fun give(hub: HostHub, sessionId: String, blockId: String, seen: Question, c: Choice): Outcome {
+    suspend fun give(hub: HostHub, sessionId: String, blockId: String, seen: Question, c: Choice, expected: ProgramStatus?, live: TerminalSession? = null): Outcome {
+        val link = hub.currentLink() ?: return Outcome.Away
         val st = hub.state.value
         if (st.link != LinkState.Online) return Outcome.Away
-        if (st.blocks[blockId]?.status?.state != ActivityState.Blocked) return Outcome.Changed
-        val now = read(hub, sessionId, blockId)
-        if (!seen.same(now)) return Outcome.Changed
+        val info = st.blocks[blockId] ?: return Outcome.Changed
+        val status = info.status ?: return Outcome.Changed
+        if (status != expected || status.state != ActivityState.Blocked || status.kind == "auth" || info.exited) return Outcome.Changed
+        val now = read(hub, sessionId, blockId, live)
+        val latest = hub.state.value
+        if (latest.connectedAt != st.connectedAt || latest.link != LinkState.Online) return Outcome.Away
+        val after = latest.blocks[blockId] ?: return Outcome.Changed
+        if (after.status != status || after.exited || after.process != info.process || now == null || !seen.same(now)) return Outcome.Changed
+        val choice = now.choices.singleOrNull { it.copy(selected = c.selected) == c } ?: return Outcome.Changed
+        if (status.inferred && blockId !in hub.visibleBlocks.value) return Outcome.Changed
         // Over the connection that the question was read on or not at all. What's typed can wait for the next one, and an
         // answer that waits could land on another question.
         return try {
-            if (hub.callNow(keys(sessionId, blockId, steps(now!!, c, st.blocks[blockId], st.os ?: hub.host.os ?: ServerOs.Mac)).map { "client.key" to it })) Outcome.Sent else Outcome.Away
+            val calls = keys(sessionId, blockId, steps(now, choice, info, st.os ?: hub.host.os ?: ServerOs.Mac)).map { "client.key" to it }
+            if (hub.callNow(calls, link = link)) Outcome.Sent else Outcome.Away
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
             Outcome.Unsure
         }
     }
 
-    private fun keys(sessionId: String, blockId: String, steps: List<Suggestion.Step>) = steps.mapNotNull { s ->
+    internal fun keys(sessionId: String, blockId: String, steps: List<Suggestion.Step>) = steps.mapNotNull { s ->
         when (s) {
             is Suggestion.Press -> KeyInput.parse(s.key)
             is Suggestion.Type -> KeyInput.text(s.text)
@@ -98,29 +119,50 @@ internal object Answers {
         }
     }
 
-    fun send(hub: HostHub, sessionId: String, blockId: String, steps: List<Suggestion.Step>) =
-        keys(sessionId, blockId, steps).forEach { key -> hub.type("client.key") { key.forEach { (k, v) -> put(k, v) } } }
+    /** An interrupt belongs to the running task that was on screen when Stop was tapped. */
+    fun stop(c: Controller, hub: HostHub, sessionId: String, blockId: String, seen: HostState, steps: List<Suggestion.Step>) {
+        val link = hub.currentLink() ?: return
+        c.attempt {
+            val now = hub.state.value
+            val expected = seen.blocks[blockId] ?: return@attempt
+            if (now.link != LinkState.Online || now.connectedAt != seen.connectedAt || now.findBlock(blockId)?.first?.id != sessionId ||
+                expected.status?.state != ActivityState.Working || expected.status.inferred ||
+                !Suggestions.current(expected, now.blocks[blockId])) return@attempt
+            hub.callNow(keys(sessionId, blockId, steps).map { "client.key" to it }, link = link)
+        }
+    }
 
-    /** Sends a message to a program that waits for one, as if it were pasted, and presses Return. */
-    suspend fun say(hub: HostHub, sessionId: String, blockId: String, text: String) {
-        if ((hub.state.value.apiRevision ?: 0) >= 69) {
-            hub.terminal(sessionId, blockId, "input") { message(text).forEach { (k, v) -> put(k, v) } }
+    /** A composed message belongs to the connection and foreground program seen when Send was tapped. */
+    suspend fun say(target: TerminalRecipient, text: String, enter: Boolean, attachments: Boolean) {
+        val hub = target.hub
+        val sessionId = target.sessionId
+        val blockId = target.blockId
+        suspend fun sendNow(method: String, args: JsonObject) {
+            if (!hub.callNow(listOf(method to args), timeoutMs = 15_000, link = target.checkedLink())) {
+                throw IOException("Connection changed. Check the terminal before sending again.")
+            }
+        }
+        if ((hub.state.value.apiRevision ?: 0) >= 69 && text.isNotEmpty()) {
+            // The server brackets the paste and submits it in a single ordered write.
+            sendNow("$TERMINAL.input", HostHub.blockArgs(sessionId, blockId, message(text, enter)))
             return
         }
-        // An older server only knows the two apart, and the program needs a moment to take the text.
-        hub.type("block.event") {
+        // Older servers accept the parts separately. Never queue a delayed Return for the next connection.
+        if (text.isNotEmpty()) sendNow("block.event", buildJsonObject {
             put("session_id", sessionId)
             put("block_id", blockId)
             put("event", buildJsonObject { put("type", "paste"); put("payload", buildJsonObject { put("text", text) }) })
+        })
+        if (enter) {
+            delay(if (text.length > 400 || attachments) 350 else 120)
+            sendNow("client.key", keys(sessionId, blockId, listOf(Suggestion.Press("enter"))).single())
         }
-        delay(if (text.length > 400) 350 else 120)
-        send(hub, sessionId, blockId, listOf(Suggestion.Press("enter")))
     }
 
-    internal fun message(text: String) = buildJsonObject {
+    internal fun message(text: String, enter: Boolean = true) = buildJsonObject {
         putJsonArray("parts") {
             add(buildJsonObject { put("paste", text) })
-            add(buildJsonObject { put("key", "enter") })
+            if (enter) add(buildJsonObject { put("key", "enter") })
         }
     }
 }
@@ -128,7 +170,7 @@ internal object Answers {
 /** The question that a waiting program shows, while this is in view. Null when it waits for something else. */
 @Composable
 internal fun rememberQuestion(hub: HostHub, sessionId: String, blockId: String, status: ProgramStatus?): Question? {
-    val asking = status?.state == ActivityState.Blocked
+    val asking = status?.state == ActivityState.Blocked && !status.inferred && status.kind != "auth"
     var q by remember(hub, blockId, status) { mutableStateOf(if (asking) Answers.known(hub, blockId, status) else null) }
     if (asking) VisibleEffect(hub, sessionId, blockId, status) {
         // The status can arrive ahead of the screen that goes with it.
@@ -143,7 +185,11 @@ internal fun rememberQuestion(hub: HostHub, sessionId: String, blockId: String, 
 
 /** Follows an answer from the tap until the program goes on. */
 @Stable
-internal class Answering(private val c: Controller, private val hub: HostHub, private val sessionId: String, private val blockId: String) {
+internal class Answering(
+    private val c: Controller, private val hub: HostHub, private val sessionId: String, private val blockId: String,
+    private val expected: ProgramStatus? = hub.state.value.blocks[blockId]?.status,
+    private val live: TerminalSession? = null,
+) {
     /** The answer that was given, until the program has taken it. */
     var given by mutableStateOf<Choice?>(null)
         private set
@@ -153,7 +199,7 @@ internal class Answering(private val c: Controller, private val hub: HostHub, pr
         given = choice
         feel(Feel.Confirm)
         c.attempt {
-            val out = runCatching { Answers.give(hub, sessionId, blockId, q, choice) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; Answers.Outcome.Away }
+            val out = runCatching { Answers.give(hub, sessionId, blockId, q, choice, expected, live) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; Answers.Outcome.Away }
             when (out) {
                 Answers.Outcome.Sent -> {
                     if (choice.writes) onWrite()
@@ -171,7 +217,7 @@ internal class Answering(private val c: Controller, private val hub: HostHub, pr
 
 @Composable
 internal fun rememberAnswering(c: Controller, hub: HostHub, sessionId: String, blockId: String, status: ProgramStatus?): Answering =
-    remember(hub, sessionId, blockId, status) { Answering(c, hub, sessionId, blockId) }
+    remember(hub, sessionId, blockId, status) { Answering(c, hub, sessionId, blockId, status) }
 
 /** Whether someone has all of what a question is about in front of them. Nobody should approve the half that shows. */
 @Stable
@@ -195,7 +241,7 @@ internal fun rememberReading(q: Question?): Reading = remember(q?.about) { Readi
 internal fun QuestionAbout(q: Question, modifier: Modifier = Modifier, lines: Int = 4, reading: Reading? = null) {
     if (q.about.isEmpty()) return
     // A heading such as "Bash command" says what kind of thing follows.
-    val head = q.about.first().takeIf { q.about.size > 1 }
+    val head = q.about.first().takeIf { q.hasCommandHeading }
     val rest = if (head != null) q.about.drop(1) else q.about
     Column(modifier.fillMaxWidth()) {
         if (head != null) Text(head, Modifier.padding(bottom = 5.dp), style = MaterialTheme.typography.labelMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)

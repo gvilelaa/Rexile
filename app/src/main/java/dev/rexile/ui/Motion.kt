@@ -50,7 +50,7 @@ internal object Motion {
     fun <T> settle() = spring<T>(0.86f, 420f)
 
     /** Something small that appears, with a little too much energy. */
-    fun <T> pop() = spring<T>(0.52f, 620f)
+    fun <T> pop() = spring<T>(0.68f, 680f)
 
     /** For what changes size. A bounce there would shake everything below it. */
     fun <T> size() = spring<T>(1f, 480f)
@@ -86,7 +86,10 @@ private class PressNode(var source: InteractionSource, var on: Boolean, draw: Gr
 
     fun watch() {
         watching?.cancel()
+        resting = true
+        if (!on || !isAttached) return
         watching = coroutineScope.launch {
+            at.snapTo(0f)
             var down: Job? = null
             var up: Job? = null
             source.interactions.collect { i ->
@@ -100,8 +103,8 @@ private class PressNode(var source: InteractionSource, var on: Boolean, draw: Gr
                         val going = down
                         up = launch {
                             // A quick tap is over before it shows, so it gets the time to be seen.
-                            withTimeoutOrNull(90) { going?.join() }
-                            at.animateTo(0f, spring(0.5f, 520f))
+                            withTimeoutOrNull(58) { going?.join() }
+                            at.animateTo(0f, spring(0.72f, 680f))
                             resting = true
                         }
                     }
@@ -117,8 +120,11 @@ private class PressElement(val source: InteractionSource, val on: Boolean, val k
     override fun create() = PressNode(source, on, draw)
     override fun update(node: PressNode) {
         node.draw = draw
-        node.on = on
-        if (node.source !== source) { node.source = source; node.watch() }
+        if (node.source !== source || node.on != on) {
+            node.on = on
+            node.source = source
+            node.watch()
+        }
     }
     // [key] says what the drawing depends on, since a lambda is a new one each time.
     override fun equals(other: Any?) = other is PressElement && other.source === source && other.on == on && other.key == key
@@ -140,7 +146,10 @@ fun Modifier.springy(source: InteractionSource, to: Float = 0.93f): Modifier = p
 
 /** Leans toward where a row leads while the row is pressed. */
 @Composable
-internal fun Modifier.leaning(source: InteractionSource): Modifier = pressed(source, "lean") { k -> translationX = 4.dp.toPx() * k }
+internal fun Modifier.leaning(source: InteractionSource): Modifier {
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    return pressed(source, rtl) { k -> translationX = 4.dp.toPx() * k * if (rtl) -1f else 1f }
+}
 
 private class PlayNode(var key: Any?, var spec: AnimationSpec<Float>, val first: Boolean, val after: Long, draw: GraphicsLayerScope.(Float) -> Unit) : MotionNode(draw) {
     private var playing: Job? = null
@@ -158,7 +167,12 @@ private class PlayNode(var key: Any?, var spec: AnimationSpec<Float>, val first:
         }
     }
 
-    override fun onDetach() { resting = true }
+    fun finish() {
+        playing?.cancel()
+        resting = true
+    }
+
+    override fun onDetach() = finish()
 }
 
 private class PlayElement(
@@ -168,7 +182,8 @@ private class PlayElement(
     override fun update(node: PlayNode) {
         node.draw = draw
         node.spec = spec
-        if (node.key != key) { node.key = key; if (on) node.play() }
+        if (!on) node.finish()
+        if (node.key != key) { node.key = key; if (on && node.isAttached) node.play() }
     }
     override fun equals(other: Any?) = other is PlayElement && other.key == key && other.on == on
     override fun hashCode() = key.hashCode()

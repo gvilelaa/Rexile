@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -46,41 +47,61 @@ internal fun HostsPage(c: Controller, go: (String) -> Unit) {
     val links = hubs.map { it.watch { s -> s.link }.value }
     val known = hubs.map { it.watch { s -> s.serverHostId }.value }.filterNotNull().toSet()
     val lists = hubs.map { it.watch { s -> s.hostsRevision }.value }
-    if (hubs.isEmpty()) EmptyState("No hosts yet", "A host is a computer that runs Rex. Scan the code it shows, or enter its address.") { BigButton("Connect to a host", { c.pairing = true }, icon = Glyphs.Plus) }
+    if (hubs.isEmpty()) EmptyState("No hosts yet", "A host is a computer that runs Rex. Scan the code it shows, or enter its address.") { BigButton("Add host", { c.pairing = true }, icon = Glyphs.Plus) }
     else {
-        ReorderColumn(hubs, { it.host.id }, { it.host.name }, { l -> val order = l.map { it.host.id }; c.graph.store.hosts.update { all -> all.sortedBy { order.indexOf(it.id) } } }, Modifier.cascade(), 10.dp) { h, _, handle, lifted -> HostCard(c, h, if (hubs.size > 1) handle else null, lifted) }
-        if (hubs.size > 1) Text("With several, the first one that knows your computer’s theme decides it.", Modifier.padding(start = 16.dp, end = 16.dp, top = 9.dp), style = MaterialTheme.typography.bodySmall, color = rx.tertiary)
-        BigButton("Connect to a host", { c.pairing = true }, Modifier.cascade().padding(top = 14.dp, bottom = 26.dp).fillMaxWidth(), Glyphs.Plus, main = false, quiet = rx.card)
+        val network by c.graph.network.collectAsStateWithLifecycle()
+        if (!network && hubs.any { it.host.enabled }) {
+            Note(Glyphs.WifiOff, "This device is offline. You can still edit your hosts.", Modifier.padding(bottom = 10.dp))
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val compact = maxWidth < 380.dp * LocalDensity.current.fontScale
+            ReorderColumn(hubs, { it.host.id }, { it.host.name }, { reordered ->
+                val order = reordered.map { it.host.id }
+                c.graph.store.hosts.update { all -> all.sortedBy { order.indexOf(it.id) } }
+            }, Modifier.cascade(), 10.dp) { h, _, handle, lifted ->
+                HostCard(c, h, if (hubs.size > 1) handle else null, lifted, compact)
+            }
+        }
+        if (hubs.size > 1) Text("Drag to reorder. When you match Rex’s theme, the first host with a theme takes priority.", Modifier.padding(start = 16.dp, end = 16.dp, top = 9.dp), style = MaterialTheme.typography.bodySmall, color = rx.tertiary)
+        BigButton("Add host", { c.pairing = true }, Modifier.cascade().padding(top = 14.dp, bottom = 26.dp).fillMaxWidth(), Glyphs.Plus, main = false, quiet = rx.card)
+    }
+    Group {
+        SettingRow("SSH Key", "Manage keys and trusted servers", { IconTile(Glyphs.KeyRound) }, onClick = { go("ssh") })
+        if (links.any { it == LinkState.Failed }) {
+            RowDivider(66.dp)
+            SettingRow("Diagnostics", "Review connection errors and reconnect", { IconTile(Glyphs.Activity) }, onClick = { go("diagnostics") })
+        }
     }
     val mine = hubs.flatMap { it.host.addresses }.map(::plainHost).toSet()
     hubs.forEachIndexed { i, h -> key(h.host.id) { ListedHosts(c, h, links[i], lists[i], known, mine) } }
-    Group { SettingRow("SSH Key", "The key for ssh:// hosts, and the servers you trust", { IconTile(Glyphs.KeyRound) }, onClick = { go("ssh") }) }
 }
 
 @Composable
-private fun HostCard(c: Controller, h: HostHub, handle: Modifier?, lifted: Boolean) {
-    val st by h.state.collectAsStateWithLifecycle()
+private fun HostCard(c: Controller, h: HostHub, handle: Modifier?, lifted: Boolean, compact: Boolean) {
+    // Terminal output and session edits don't change this card.
+    val (link, route, error) = h.watch { Triple(it.link, it.route, it.error) }.value
     val on = h.host.enabled
     val source = remember { MutableInteractionSource() }
     val back by animateColorAsState(if (lifted) rx.raised else rx.card, moving(Motion.tint()), label = "host")
-    val tone by animateColorAsState(linkTone(on, st.link), moving(Motion.tint()), label = "link")
+    val tone by animateColorAsState(linkTone(on, link), moving(Motion.tint()), label = "link")
     var ms by remember { mutableLongStateOf(h.rttMs) }
-    VisibleEffect(h) { while (true) { ms = h.rttMs; delay(2_000) } }
-    val online = on && st.link == LinkState.Online
+    val online = on && link == LinkState.Online
+    if (online) VisibleEffect(h) { while (true) { ms = h.rttMs; delay(2_000) } }
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(back).clickable(source, LocalIndication.current, onClickLabel = "Edit ${h.host.name}", role = Role.Button) { c.push(Screen.HostEditor(h.host.id)) }.padding(start = if (handle != null) 2.dp else 16.dp, end = 12.dp, top = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         if (handle != null) Grip(handle)
-        Box(Modifier.springy(source, 0.9f).size(46.dp).border(1.75.dp, tone, CircleShape).padding(4.dp).clip(CircleShape).background(rx.control), Alignment.Center) {
-            if (on && (st.link == LinkState.Connecting || st.link == LinkState.Reconnecting)) Spinner(Modifier.fillMaxSize().padding(1.dp), rx.accent, 1.5.dp)
+        if (!compact || handle == null) Box(Modifier.springy(source, 0.9f).size(46.dp).border(1.75.dp, tone, CircleShape).padding(4.dp).clip(CircleShape).background(rx.control), Alignment.Center) {
+            if (on && (link == LinkState.Connecting || link == LinkState.Reconnecting)) Spinner(Modifier.fillMaxSize().padding(1.dp), rx.accent, 1.5.dp)
             Icon(h.host.icon.vector(), null, Modifier.size(20.dp), tint = if (on) rx.content else rx.tertiary)
         }
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(h.host.name, style = MaterialTheme.typography.titleMedium, color = if (on) rx.content else rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(start = if (compact && handle != null) 4.dp else 14.dp, end = 10.dp)) {
+            Text(h.host.name, style = MaterialTheme.typography.titleMedium, color = if (on) rx.content else rx.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
-                listOfNotNull(linkWord(on, st.link), st.route?.substringBefore(" · ").takeIf { online }, "$ms ms".takeIf { online && ms > 0 }).joinToString(" · "), Modifier.padding(top = 1.dp),
-                style = MaterialTheme.typography.bodySmall, color = if (on && st.link == LinkState.Failed) rx.danger else rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                listOfNotNull(linkWord(on, link), route?.substringBefore(" · ").takeIf { online }, "$ms ms".takeIf { online && ms > 0 }).joinToString(" · "), Modifier.padding(top = 1.dp),
+                style = MaterialTheme.typography.bodySmall, color = if (on && link == LinkState.Failed) rx.danger else rx.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
-            val more = if (on && !online && st.error != null) st.error else (st.route?.substringAfter(" · ").takeIf { online } ?: h.host.addresses.firstOrNull())
-            if (more != null) Text(more, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium.copy(fontFamily = if (more === st.error) null else LocalMono.current), color = rx.tertiary, maxLines = if (more === st.error) 3 else 1, overflow = TextOverflow.Ellipsis)
+            val problem = error?.takeIf { on && !online }
+            val more = problem ?: route?.substringAfter(" · ", "")?.takeIf { online && it.isNotEmpty() } ?: h.host.addresses.firstOrNull()
+            if (more != null) Text(more, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.labelMedium.copy(fontFamily = if (problem != null) null else LocalMono.current), color = rx.tertiary, maxLines = if (problem != null) 3 else 1, overflow = TextOverflow.Ellipsis)
         }
         Toggle(on, { v -> c.graph.store.putHost(h.host.copy(enabled = v)) }, Modifier.semantics { contentDescription = "Connect to ${h.host.name}" })
     }
@@ -88,7 +109,7 @@ private fun HostCard(c: Controller, h: HostHub, handle: Modifier?, lifted: Boole
 
 private fun plainHost(a: String) = a.trim().trimEnd('/').substringAfter("://").substringBefore(':').lowercase()
 
-/** The servers that a connected one knows about and this phone doesn't, such as those its init.lua declares. */
+/** The servers that a connected one knows about and this device doesn't, such as those its init.lua declares. */
 @Composable
 private fun ListedHosts(c: Controller, hub: HostHub, link: LinkState, revision: Long, ids: Set<String>, mine: Set<String>) {
     var listed by remember { mutableStateOf<List<HostHub.ListedHost>>(emptyList()) }
@@ -139,7 +160,7 @@ private fun KeyFace(blob: ByteArray, title: String, icon: ImageVector = Glyphs.K
 @Composable
 internal fun SshPage(c: Controller) {
     val store = c.graph.store
-    var version by remember { mutableStateOf(0) }
+    var version by remember { mutableIntStateOf(0) }
     val device = remember(version) { DeviceKey.exists() }
     val known by store.knownHosts.flow.collectAsStateWithLifecycle()
     var pem by remember { mutableStateOf("") }
@@ -150,7 +171,7 @@ internal fun SshPage(c: Controller) {
     Group("This device’s key", "Android Keystore holds the private key. P-384 is available on devices that support it.", fluid = true) {
         if (device) {
             val line = remember(version) { DeviceKey.publicLine() }
-            blobOf(line)?.let { KeyFace(it, "Made on this phone") }
+            blobOf(line)?.let { KeyFace(it, "Made on this device") }
             RowDivider()
             CopyRow("Copy public key", "Add it to ~/.ssh/authorized_keys on the server") { c.copy(line) }
             RowDivider()
@@ -161,7 +182,7 @@ internal fun SshPage(c: Controller) {
                 }
             })
         } else {
-            Text("A key is safer than a password. It’s made on this phone and can’t leave it.", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
+            Text("A key is safer than a password. It’s made on this device and can’t leave it.", Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
             SegmentRow("Key type", DeviceKey.Curve.entries.map { it to "ECDSA P-${it.bits}" }, curve) { curve = it }
             BigButton(if (creating) "Creating" else "Create a key", {
                 creating = true
@@ -178,7 +199,7 @@ internal fun SshPage(c: Controller) {
         }
     }
     val imported = remember(version) { store.secret("ssh-key") }
-    if (imported != null) Group("Imported key", "Encrypted on this phone.") {
+    if (imported != null) Group("Imported key", "Encrypted on this device.", Modifier.spotted("Import a private key")) {
         val line = remember(version) { runCatching { SshLink.inspectKey(imported, store.secret("ssh-passphrase")) }.getOrNull() }
         if (line != null) {
             blobOf(line)?.let { KeyFace(it, "Imported") }
@@ -187,7 +208,7 @@ internal fun SshPage(c: Controller) {
             RowDivider()
         }
         SettingRow("Remove imported key", chevron = false, danger = true, onClick = {
-            c.confirm = Confirm("Remove the imported key?", "Make sure you have a copy before removing it from this phone.", "Remove") {
+            c.confirm = Confirm("Remove the imported key?", "Make sure you have a copy before removing it from this device.", "Remove") {
                 store.setSecret("ssh-key", null)
                 store.setSecret("ssh-passphrase", null)
                 version++
@@ -279,12 +300,12 @@ internal fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Setti
                 )
                 Text(
                     when {
-                        !on -> "Reach your tailnet from Rexile alone, with no other app and no VPN."
+                        !on -> "Reach computers on your tailnet directly from Rexile."
                         ts.error != null -> ts.error.orEmpty()
                         ts.connected -> listOf(status.ip, status.tailnet.ifEmpty { status.user }).filter { it.isNotEmpty() }.joinToString(" · ").ifEmpty { "On your tailnet" }
-                        url != null -> "Sign in to add this phone to your tailnet."
-                        ts.backend == "NeedsMachineAuth" -> "This phone signed in, but the tailnet hasn’t let it join yet."
-                        slow -> if (!network) "The phone has no internet connection." else "This is taking a while. ${ts.log.lastOrNull() ?: "Tailscale hasn’t said why."}"
+                        url != null -> "Sign in to add this device to your tailnet."
+                        ts.backend == "NeedsMachineAuth" -> "This device signed in, but the tailnet hasn’t let it join yet."
+                        slow -> if (!network) "This device is offline." else "This is taking a while. ${ts.log.lastOrNull() ?: "Tailscale hasn’t said why."}"
                         else -> "This takes a few seconds."
                     },
                     Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 5, overflow = TextOverflow.Ellipsis,
@@ -303,7 +324,7 @@ internal fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Setti
     }
     Text(
         if (on && ts.backend == "NeedsMachineAuth") "An admin of the tailnet approves new devices in the Tailscale admin console. Rexile connects on its own after that."
-        else "Rexile joins your tailnet on its own, without the Tailscale app and without a VPN. Only Rexile’s connections use it. If the Tailscale app already runs on this phone, you don’t need this.",
+        else "Only Rexile uses this connection. If you already use the Tailscale app on this device, you can leave this off.",
         Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp), style = MaterialTheme.typography.bodySmall, color = rx.tertiary,
     )
     if (on && ts.connected) {
@@ -333,7 +354,7 @@ internal fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Setti
             if (peers.size > 40) Note(Glyphs.Info, "And ${count(peers.size - 40, "more device")}. Add them by address.", Modifier.padding(vertical = 6.dp))
         }
         Group { SettingRow("Sign out", chevron = false, danger = true, onClick = {
-            c.confirm = Confirm("Sign out of Tailscale?", "This phone leaves your tailnet. Hosts on it can’t be reached until you sign in again.", "Sign out") { c.attempt { c.graph.tailscale.logout(); set { it.copy(tailscaleEnabled = false) } } }
+            c.confirm = Confirm("Sign out of Tailscale?", "This device leaves your tailnet. Hosts on it can’t be reached until you sign in again.", "Sign out") { c.attempt { c.graph.tailscale.logout(); set { it.copy(tailscaleEnabled = false) } } }
         }) }
     }
     Column(Modifier.cascade()) {

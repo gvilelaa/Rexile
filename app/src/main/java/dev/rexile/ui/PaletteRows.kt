@@ -7,9 +7,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -21,12 +22,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
@@ -49,37 +52,72 @@ internal class PaletteEntry(
     val key: String, val title: String, val detail: String = "", val words: String = "", val section: String = "", val note: String? = null,
     val program: Program? = null, val others: List<Program> = emptyList(), val icon: PaletteSign? = null, val tint: Color? = null, val theme: TermTheme? = null, val state: ActivityState? = null, val progress: Int? = null,
     val value: String? = null, val keys: List<String>? = null, val chosen: Boolean = false, val danger: Boolean = false, val leads: Boolean = false, val stay: Boolean = false, val short: String = title,
-    val boost: Int = 0, val extras: List<PaletteExtra> = emptyList(), val look: (() -> Unit)? = null, val run: () -> Unit,
+    val boost: Int = 0, val extras: List<PaletteExtra> = emptyList(), val look: (() -> Unit)? = null,
+    val bindings: List<List<String>> = emptyList(), val run: () -> Unit,
 )
 
 /** An entry that fits a search, with the letters to point out. */
-internal class PaletteHit(val entry: PaletteEntry, val score: Int, val title: IntArray, val detail: IntArray)
+internal class PaletteHit(val entry: PaletteEntry, val score: Int, val title: IntArray, val detail: IntArray, val shortcut: List<String>? = null)
 
 private val nowhere = IntArray(0)
 
-/** What's in the name counts most, then what's beside it, then the words that it's also found by. */
-internal fun PaletteEntry.hit(query: String): PaletteHit? {
-    match(query, title)?.let { return PaletteHit(this, it.score * 2 + boost - title.length / 10, it.at, nowhere) }
-    var score = 0
-    val inTitle = ArrayList<Int>()
-    val inDetail = ArrayList<Int>()
-    val parts = query.trim().split(' ').filter { it.isNotEmpty() }
-    for (w in parts) {
-        val name = match(w, title)
-        if (name != null) { score += name.score * 2; inTitle += name.at.asList(); continue }
-        val side = if (detail.isEmpty()) null else match(w, detail)
-        if (side != null) { score += side.score; inDetail += side.at.asList(); continue }
-        // In a long row of words, only one that starts like this says anything.
-        val rest = "$words $section"
-        val other = match(w, rest)?.takeIf { starts(rest, it.at[0]) && it.at.last() - it.at[0] == w.length - 1 } ?: return null
-        score += other.score * 3 / 4
+/** A trailing separator asks for completions. A finished key such as Ctrl+D must not suggest Ctrl+Down. */
+private class PaletteShortcut(val spec: String, val prefix: Boolean) {
+    fun matches(keys: List<String>): Boolean {
+        val binding = keys.joinToString(">")
+        return if (prefix) binding.startsWith(spec, ignoreCase = true) else binding.equals(spec, ignoreCase = true)
     }
-    return PaletteHit(this, score / parts.size + boost - title.length / 10, inTitle.sorted().toIntArray(), inDetail.sorted().toIntArray())
+}
+
+/** Accept Rex sequences like ctrl+b>c and the way keycaps read, as in Ctrl Shift T. */
+private fun SearchQuery.shortcut(): PaletteShortcut? {
+    val spec = when {
+        text.startsWith('⌘') -> "cmd+" + text.drop(1).trimStart()
+        '+' in text || '>' in text -> text
+        words.size > 1 -> words.joinToString("+")
+        else -> return null
+    }
+    if (spec.endsWith('>') || spec.endsWith('+') && !spec.endsWith("++")) return PaletteShortcut(spec.replace(" ", ""), true)
+    val chords = spec.split('>').map { KeySpec.normalize(it) ?: return null }
+    return PaletteShortcut(chords.joinToString(">"), false)
+}
+
+/** What's in the name counts most, then what's beside it, then the words that it's also found by. */
+private fun PaletteEntry.hit(query: SearchQuery, shortcut: PaletteShortcut?): PaletteHit? {
+    if (shortcut != null) {
+        val found = keys?.takeIf(shortcut::matches) ?: bindings.firstOrNull(shortcut::matches)
+        if (found != null) return PaletteHit(this, (if (shortcut.prefix) 2400 else 3600) + boost, nowhere, nowhere, found)
+    }
+    val name = query.find(title)
+    if (name != null) return PaletteHit(this, name.score * 2 + boost - title.length / 10, name.at, nowhere)
+    if (query.words.size == 1) {
+        val w = query.words.first()
+        val side = if (detail.isEmpty()) null else matchWord(w, detail)
+        val alias = maxOf(prefixScore(w, words), prefixScore(w, section)) * 3 / 4
+        val score = maxOf(side?.score ?: 0, alias)
+        return if (score == 0) null else PaletteHit(this, score + boost - title.length / 10, nowhere, side?.at ?: nowhere)
+    }
+    var score = 0
+    val inTitle = mutableSetOf<Int>()
+    val inDetail = mutableSetOf<Int>()
+    for (w in query.words) {
+        val part = matchWord(w, title)
+        if (part != null) { score += part.score * 2; inTitle += part.at.asList(); continue }
+        val side = if (detail.isEmpty()) null else matchWord(w, detail)
+        if (side != null) { score += side.score; inDetail += side.at.asList(); continue }
+        val other = maxOf(prefixScore(w, words), prefixScore(w, section))
+        if (other == 0) return null
+        score += other * 3 / 4
+    }
+    return PaletteHit(this, score / query.words.size + boost - title.length / 10, inTitle.sorted().toIntArray(), inDetail.sorted().toIntArray())
 }
 
 /** The entries that fit, the best first. When some fit well, those that hardly do would only be in the way. */
 internal fun List<PaletteEntry>.search(query: String): List<PaletteHit> {
-    val hits = mapNotNull { it.hit(query) }.sortedByDescending { it.score }
+    if (query.isBlank()) return map { PaletteHit(it, 1, nowhere, nowhere) }
+    val q = SearchQuery(query)
+    val shortcut = q.shortcut()
+    val hits = mapNotNull { it.hit(q, shortcut) }.sortedByDescending { it.score }
     val least = (hits.firstOrNull()?.score ?: 0) * 2 / 5
     return hits.filter { it.score >= least }
 }
@@ -248,10 +286,16 @@ private fun Lead(e: PaletteEntry, on: Boolean, source: MutableInteractionSource)
 /** One line of the palette. What else can be done with it opens under it, by its button or by holding it. */
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-internal fun EntryRow(e: PaletteEntry, hit: PaletteHit?, on: Boolean, caps: Boolean, opened: Boolean, onOpen: (() -> Unit)?, onExtra: (PaletteExtra) -> Unit, onClick: () -> Unit) {
+internal fun EntryRow(e: PaletteEntry, hit: PaletteHit?, on: Boolean, caps: Boolean, roomy: Boolean, opened: Boolean, onOpen: (() -> Unit)?, onExtra: (PaletteExtra) -> Unit, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val feel = LocalFeel.current
-    val back by animateColorAsState(if (on || opened) rx.control.copy(alpha = if (rx.isDark) 0.7f else 0.9f) else rx.control.copy(alpha = 0f), moving(Motion.tint()), label = "row")
+    val back by animateColorAsState(when {
+        on -> rx.accentSoft
+        opened -> rx.control
+        else -> rx.control.copy(alpha = 0f)
+    }, moving(Motion.tint()), label = "row")
+    val keys = hit?.shortcut ?: e.keys?.takeIf { caps }
+    val stacked = !roomy || (keys?.size ?: 0) > 1
     val name = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp)
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(back)) {
         Row(
@@ -264,15 +308,18 @@ internal fun EntryRow(e: PaletteEntry, hit: PaletteHit?, on: Boolean, caps: Bool
             Lead(e, on, source)
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(marked(e.title, hit?.title ?: nowhere, rx.accent), Modifier.weight(1f, fill = false), style = name, color = if (e.danger) rx.danger else rx.content, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (e.detail.isNotEmpty()) Text(marked(e.detail, hit?.detail ?: nowhere, rx.accent), Modifier.weight(0.6f, fill = false).padding(start = 7.dp), style = name.copy(fontSize = 14.sp), color = rx.secondary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                    Text(marked(e.title, hit?.title ?: nowhere, rx.accent), Modifier.weight(1f, fill = false), style = name, color = if (e.danger) rx.danger else rx.content, maxLines = if (roomy) 1 else 2, overflow = TextOverflow.Ellipsis)
+                    if (roomy && e.detail.isNotEmpty()) Text(marked(e.detail, hit?.detail ?: nowhere, rx.accent), Modifier.weight(0.6f, fill = false).padding(start = 7.dp), style = name.copy(fontSize = 14.sp), color = rx.secondary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 }
+                if (!roomy && e.detail.isNotEmpty()) Text(marked(e.detail, hit?.detail ?: nowhere, rx.accent), style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 // Among results, where something belongs has to be said for each of them.
                 val under = e.note ?: e.section.takeIf { hit != null && it.isNotEmpty() }
                 if (under != null) Text(under, Modifier.padding(top = 1.dp), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Normal), color = if (e.state == ActivityState.Blocked && e.key.startsWith("tab:")) rx.warning else rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (stacked && keys != null) Keycaps(keys, Modifier.padding(top = 4.dp).horizontalScroll(rememberScrollState()))
+                if (stacked && e.value != null) SettingValue(e.value, Modifier.padding(top = 2.dp))
             }
-            if (e.value != null) Swap(e.value, Modifier.padding(start = 10.dp), 0.9f) { Text(it, style = MaterialTheme.typography.bodyMedium, color = if (it == "On") rx.accent else rx.secondary, maxLines = 1) }
-            if (caps && e.keys != null) Keycaps(e.keys, Modifier.padding(start = 10.dp))
+            if (!stacked && e.value != null) SettingValue(e.value, Modifier.padding(start = 10.dp).widthIn(max = 160.dp))
+            if (!stacked && keys != null) Keycaps(keys, Modifier.padding(start = 10.dp).widthIn(max = 220.dp).horizontalScroll(rememberScrollState()))
             if (e.state != null && e.state != ActivityState.Idle) StatusMark(e.state, Modifier.padding(start = 10.dp), e.progress)
             if (e.chosen) Tick(true, 18.dp, modifier = Modifier.padding(start = 10.dp))
             if (e.leads) Icon(Glyphs.ChevronRight, null, Modifier.leaning(source).padding(start = 8.dp).size(16.dp), tint = rx.tertiary)
@@ -283,12 +330,19 @@ internal fun EntryRow(e: PaletteEntry, hit: PaletteHit?, on: Boolean, caps: Bool
 }
 
 @Composable
-internal fun ExtraTiles(extras: List<PaletteExtra>, modifier: Modifier = Modifier, onExtra: (PaletteExtra) -> Unit) = Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    val across = if (extras.size == 4) 2 else 3
-    extras.chunked(across).forEach { line ->
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            line.forEach { x -> ExtraTile(x, Modifier.weight(1f)) { onExtra(x) } }
-            repeat(across - line.size) { Spacer(Modifier.weight(1f)) }
+private fun SettingValue(value: String, modifier: Modifier) = Swap(value, modifier, 0.9f) {
+    Text(it, style = MaterialTheme.typography.bodyMedium, color = if (it == "On") rx.accent else rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+}
+
+@Composable
+private fun ExtraTiles(extras: List<PaletteExtra>, modifier: Modifier, onExtra: (PaletteExtra) -> Unit) = BoxWithConstraints(modifier.fillMaxWidth()) {
+    val width = maxWidth.value / LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val across = (width / 138).toInt().coerceIn(1, if (extras.size == 4) 2 else 3)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        extras.chunked(across).forEach { line ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                line.forEach { x -> ExtraTile(x, Modifier.weight(1f)) { onExtra(x) } }
+            }
         }
     }
 }
@@ -299,7 +353,7 @@ private fun ExtraTile(x: PaletteExtra, modifier: Modifier, onClick: () -> Unit) 
     val ink = if (x.danger) rx.danger else rx.content
     Row(
         modifier.springy(source, 0.95f).clip(RoundedCornerShape(13.dp)).background(if (x.danger) rx.dangerSoft else rx.pressed).clickable(source, LocalIndication.current, x.enabled, role = Role.Button, onClick = onClick)
-            .graphicsLayer { alpha = if (x.enabled) 1f else 0.4f }.heightIn(min = 46.dp).padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
+            .graphicsLayer { alpha = if (x.enabled) 1f else 0.4f }.heightIn(min = 48.dp).padding(horizontal = 11.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(x.icon, null, Modifier.padding(end = 9.dp).size(16.dp), tint = ink)
         Text(x.title, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -314,7 +368,7 @@ internal fun TabTile(e: PaletteEntry, on: Boolean, onClick: () -> Unit) {
     val edge by animateColorAsState(if (on) rx.accent else Color.Transparent, moving(Motion.tint()), label = "card")
     val shape = RoundedCornerShape(18.dp)
     Column(
-        Modifier.width(148.dp).springy(source, 0.95f).clip(shape).background(if (waits) rx.warningSoft else rx.control).border(1.5.dp, edge, shape)
+        Modifier.width(148.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)).springy(source, 0.95f).clip(shape).background(if (waits) rx.warningSoft else rx.control).border(1.5.dp, edge, shape)
             .clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick).semantics { selected = on }.padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -339,7 +393,7 @@ internal fun ActionSquare(e: PaletteEntry, on: Boolean, modifier: Modifier, onCl
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         e.icon?.let { SignIcon(it, ink, 20.dp) }
-        Text(e.short, Modifier.padding(top = 7.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(e.short, Modifier.padding(top = 7.dp).clearAndSetSemantics {}, style = MaterialTheme.typography.labelMedium, color = ink, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

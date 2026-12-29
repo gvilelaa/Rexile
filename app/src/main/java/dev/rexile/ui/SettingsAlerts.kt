@@ -1,7 +1,5 @@
 package dev.rexile.ui
 
-import android.content.Intent
-import android.provider.Settings as AndroidSettings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -29,13 +27,31 @@ import dev.rexile.core.ActivityState
 import dev.rexile.core.Programs
 import dev.rexile.data.Settings
 
+/** Reflect both the kinds Rexile sends and Android's per-channel switches. */
+internal class AlertSummary(val enabled: Boolean, val blocked: Boolean, val summary: String)
+
+internal fun alertSummary(s: Settings, access: NotificationAccess): AlertSummary {
+    val active = buildMap {
+        if (s.notifies(ActivityState.Blocked)) put(Notifier.WAITING, "Needs You")
+        if (s.notifies(ActivityState.Error)) put(Notifier.FAILED, "Failed")
+        if (s.notifies(ActivityState.Done)) put(Notifier.DONE, "Finished")
+        if (s.notifyTerminal) put(Notifier.MESSAGES, "Terminal")
+    }
+    val blocked = active.keys.count { !access.enabled || it in access.off }
+    val summary = when {
+        active.isEmpty() -> "Off"
+        blocked == active.size -> "Blocked by Android"
+        blocked > 0 -> "Some alerts blocked by Android"
+        active.size == 4 -> "All alerts"
+        else -> active.values.joinToString(", ")
+    }
+    return AlertSummary(active.isNotEmpty(), blocked > 0, summary)
+}
+
 @Composable
 internal fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     val access = rememberNotificationAccess(c)
     fun ask(on: Boolean) { if (on && !access.enabled) access.request() }
-    fun openChannel(id: String) = c.context.startActivity(
-        Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, c.context.packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID, id),
-    )
     // Changed in Android's settings, so it's looked at again on the way back.
     var silent by remember { mutableStateOf(emptySet<String>()) }
     LifecycleResumeEffect(Unit) {
@@ -47,11 +63,20 @@ internal fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> S
         ToggleRow(title, on, detail, change)
         Reveal(on) {
             picture()
-            if (access.enabled && channel in silent) SettingRow("$title doesn’t pop up", "Turn on pop-ups for it in Android’s settings", { Icon(Glyphs.BellOff, null, Modifier.size(20.dp), tint = rx.warning) }, onClick = { openChannel(channel) })
+            if (access.enabled && (channel in access.off || channel in silent)) {
+                val blocked = channel in access.off
+                SettingRow(
+                    if (blocked) "$title is blocked" else "$title doesn’t pop up",
+                    if (blocked) "Allow these alerts in Android settings" else "Turn on pop-ups in Android settings",
+                    { Icon(Glyphs.BellOff, null, Modifier.size(20.dp), tint = rx.warning) },
+                    onClick = { access.openChannel(channel) },
+                )
+            }
         }
     }
-    Group("Agents and programs", footer = "Sent while Rexile is in the background. A tap opens the program’s tab.") {
+    Group("Agents and programs", footer = "When you’re away from a program, tap its alert to open the tab.") {
         ToggleRow("Activity Notifications", s.notifyActivity, "When a program reports its status") { v -> set { it.copy(notifyActivity = v) }; ask(v) }
+        SearchHint(s.notifyActivity, "Activity Notifications", "Needs You", "Failed", "Finished")
         Reveal(s.notifyActivity) {
             RowDivider()
             kind("Needs You", "It has a question or needs approval", s.notifyBlocked, Notifier.WAITING, { v -> set { it.copy(notifyBlocked = v) } }) { AlertPicture("Claude Code", ActivityState.Blocked, "Claude Code needs you", "Run the database migration?") }
@@ -65,54 +90,65 @@ internal fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> S
         kind("Terminal Notifications", "Let programs send their own, with OSC 9 or OSC 777", s.notifyTerminal, Notifier.MESSAGES, { v -> set { it.copy(notifyTerminal = v) }; ask(v) }) { AlertPicture(null, null, "Terminal", "Backup finished in 4 min") }
     }
     Group("While you’re away") {
-        ToggleRow("Keep Connected", s.keepConnected, "Needed for notifications while you’re away. Uses more battery.") { v -> set { it.copy(keepConnected = v) } }
+        ToggleRow("Keep Connected", s.keepConnected, "Keep host connections open in the background") { v -> set { it.copy(keepConnected = v) } }
         Swap(s.keepConnected, Modifier.fillMaxWidth(), 1f) { on ->
             Column(Modifier.padding(top = 2.dp, bottom = 12.dp)) {
                 if (on) {
-                    Note(Glyphs.BellRing, "Alerts arrive for as long as your computer is on and this phone has a network.")
-                    Note(Glyphs.BatteryLow, "It costs battery, because the connection stays open all day.")
+                    Note(Glyphs.BellRing, "Your computer and this device both need to stay online.")
+                    Note(Glyphs.BatteryLow, "Keeping connections open uses more battery.")
                     Note(Glyphs.Info, "Android requires a notice while Rexile stays connected. You can hide it, and the others still arrive.")
                 } else {
                     Note(Glyphs.BellOff, "Without Keep Connected, notifications stop 20 seconds after you leave Rexile.")
-                    Note(Glyphs.BatteryLow, "It costs no battery in the background.")
                 }
             }
         }
+        SearchHint(s.keepConnected, "Keep Connected", "Hide the connection notice")
         Reveal(s.keepConnected) {
             RowDivider()
-            SettingRow("Hide the connection notice", "Turn off the Connection category in Android’s settings", onClick = { openChannel(Notifier.CONNECTION) })
+            SettingRow("Hide the connection notice", "Turn off the Connection category in Android’s settings", onClick = { access.openChannel(Notifier.CONNECTION) })
         }
     }
     Group {
-        SettingRow("Sounds and pop-ups", "In Android’s settings, for each kind", onClick = access.openSettings)
+        SettingRow("Sounds and pop-ups", "Choose sounds and pop-ups for each alert in Android settings", onClick = access.openSettings)
     }
 }
 
 /** Whether alerts can arrive at all, and what to do if they can't. */
 @Composable
 private fun AccessCard(access: NotificationAccess, s: Settings, onTest: () -> Unit) {
-    val wanted = s.notifyActivity || s.notifyTerminal
+    val alerts = alertSummary(s, access)
     val on = access.enabled
+    val warning = !on || alerts.blocked
     var sent by remember { mutableIntStateOf(0) }
-    val back by animateColorAsState(if (!on) rx.warningSoft else rx.card, moving(Motion.tint()), label = "access")
-    val icon = if (!on || !wanted) Glyphs.BellOff else Glyphs.BellRing
-    Column(Modifier.cascade().padding(bottom = 24.dp).fillMaxWidth().spotted("Alerts on this phone").clip(RoundedCornerShape(26.dp)).background(back).padding(18.dp)) {
+    val back by animateColorAsState(if (warning) rx.warningSoft else rx.card, moving(Motion.tint()), label = "access")
+    val icon = if (warning || !alerts.enabled) Glyphs.BellOff else Glyphs.BellRing
+    Column(Modifier.cascade().padding(bottom = 24.dp).fillMaxWidth().spotted("Alerts on this device").clip(RoundedCornerShape(26.dp)).background(back).padding(18.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.ring(sent, sent > 0)) { Badge(icon, if (!on) rx.warning else if (wanted) rx.success else rx.secondary, if (!on) rx.card else if (wanted) rx.successSoft else rx.control, 48.dp) }
+            Box(Modifier.ring(sent, sent > 0)) { Badge(icon, if (warning) rx.warning else if (alerts.enabled) rx.success else rx.secondary, if (warning) rx.card else if (alerts.enabled) rx.successSoft else rx.control, 48.dp) }
             Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(if (!on) "Android blocks Rexile’s alerts" else if (wanted) "Alerts can reach you" else "All alerts are off", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                Text(if (!on) "Android blocks Rexile’s alerts" else if (alerts.blocked) alerts.summary else if (alerts.enabled) "Alerts are on" else "All alerts are off", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    if (!on) "An agent that waits for you can’t say so." else if (!wanted) "Turn on a kind below." else if (s.keepConnected) "Also while Rexile is closed." else "Up to 20 seconds after you leave Rexile.",
+                    when {
+                        !on -> "Allow notifications to see when an agent needs you."
+                        alerts.blocked -> "Open a blocked category below to allow its alerts."
+                        !alerts.enabled -> "Choose which alerts to receive below."
+                        s.keepConnected -> "Rexile stays connected in the background."
+                        else -> "Alerts stop 20 seconds after you leave Rexile."
+                    },
                     Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary,
                 )
             }
         }
-        Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (on) BigButton("Send a test alert", { sent++; onTest() }, Modifier.weight(1f), Glyphs.Bell, main = false, height = 46.dp)
-            else {
-                BigButton("Allow notifications", access.request, Modifier.weight(1f), height = 46.dp)
-                BigButton("Settings", access.openSettings, main = false, height = 46.dp, quiet = rx.card)
+        val action = Modifier.padding(top = 16.dp).fillMaxWidth()
+        when {
+            !on -> BigButton("Allow alerts", access.request, action, height = 48.dp)
+            Notifier.WAITING in access.off -> {
+                Spacer(Modifier.height(12.dp))
+                RowDivider(0.dp)
+                SettingRow("Test alert unavailable", "Allow the Needs You category in Android settings to send a test alert.",
+                    onClick = { access.openChannel(Notifier.WAITING) })
             }
+            else -> BigButton("Send test alert", { sent++; onTest() }, action, Glyphs.Bell, main = false, height = 48.dp)
         }
     }
 }

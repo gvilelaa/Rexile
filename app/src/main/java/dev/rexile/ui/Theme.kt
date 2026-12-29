@@ -44,47 +44,62 @@ class Tokens(t: TermTheme) {
 
     val isDark = t.isDark
 
+    // A highly saturated mid-tone terminal (for instance bright red) can leave no readable
+    // foreground across all UI layers. Adjust only those layers, never the terminal palette.
+    private fun layer(color: Color) = c(legible(color.toArgb(), 5.0, if (isDark) Color.White.toArgb() else Color.Black.toArgb()))
+
     /** Behind everything. */
-    val page = if (isDark) c(blend(bg, 0xFF000000.toInt(), 0.26)) else mix(0.075)
+    val page = layer(if (isDark) c(blend(bg, 0xFF000000.toInt(), 0.26)) else mix(0.075))
 
     /** The terminal's own background. */
     val surface = c(bg)
 
     /** Groups of rows on the page. */
-    val card = if (isDark) mix(0.032) else c(blend(bg, 0xFFFFFFFF.toInt(), 0.7))
+    val card = layer(if (isDark) mix(0.032) else c(blend(bg, 0xFFFFFFFF.toInt(), 0.7)))
 
     /** What floats over other things: bars, buttons, menus and sheets. */
-    val raised = if (isDark) mix(0.078) else c(blend(bg, 0xFFFFFFFF.toInt(), 0.85))
+    val raised = layer(if (isDark) mix(0.078) else c(blend(bg, 0xFFFFFFFF.toInt(), 0.85)))
     /** Sunk into what's around it: code, and tracks that something runs along. */
     val well = if (isDark) c(blend(bg, 0xFF000000.toInt(), 0.34)) else mix(0.045)
 
     /** The hairline on the edge of what floats, which catches the light. */
     val sheen = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.055f)
-    val control = pick(0.125, 0.055)
+    val control = layer(pick(0.125, 0.055))
     val pressed = pick(0.19, 0.125)
     val strokeSubtle = pick(0.115, 0.1)
     val stroke = pick(0.245, 0.2)
 
     // A theme is made for a terminal, so some of its colors don't read as text on the surfaces made from it.
-    private val under = intArrayOf(page.toArgb(), card.toArgb(), raised.toArgb())
+    private val under = intArrayOf(page.toArgb(), card.toArgb(), raised.toArgb(), control.toArgb())
     private fun ink(v: Int, min: Double) = legible(v, min, *under)
     private val text = ink(fg, 7.0.coerceAtMost(contrast(fg, bg).coerceAtLeast(4.5)))
     val content = c(text)
-    val secondary = c(ink(blend(bg, text, if (isDark) 0.6 else 0.68), 3.5))
-    val tertiary = c(ink(blend(bg, text, if (isDark) 0.42 else 0.52), 2.3))
-    private val main = ink(t.accent, 3.0)
+    val secondary = c(ink(blend(bg, text, if (isDark) 0.6 else 0.68), 4.5))
+    val tertiary = c(ink(blend(bg, text, if (isDark) 0.42 else 0.52), 3.3))
+    // A colored button needs a readable foreground in either mode, even on imported palettes.
+    private fun onFill(fill: Int): Color {
+        val white = Color.White.toArgb()
+        val dark = 0xFF0D1117.toInt()
+        return when {
+            contrast(white, fill) >= 4.5 -> Color.White
+            contrast(dark, fill) >= 4.5 -> Color(dark)
+            else -> Color.Black
+        }
+    }
+    private val main = ink(t.accent, 4.5)
     val accent = c(main)
-    val onAccent = if (contrast(0xFFFFFFFF.toInt(), main) >= 3) Color.White else Color(0xFF0D1117)
+    val onAccent = onFill(main)
     val accentSoft = c(blend(bg, main, if (isDark) 0.2 else 0.12))
-    private val red = ink(t.ansi[1], 3.0)
+    private val red = ink(t.ansi[1], 4.5)
     val danger = c(red)
     val dangerSoft = c(blend(bg, red, if (isDark) 0.17 else 0.11))
-    val onDanger = if (contrast(0xFFFFFFFF.toInt(), red) >= 3) Color.White else Color(0xFF0D1117)
-    private val green = ink(t.ansi[2], 2.5)
+    val onDanger = onFill(red)
+    private val green = ink(t.ansi[2], 4.5)
     val success = c(green)
     val successSoft = c(blend(bg, green, if (isDark) 0.17 else 0.13))
-    private val yellow = ink(t.ansi[3], 2.5)
+    private val yellow = ink(t.ansi[3], 4.5)
     val warning = c(yellow)
+    val onWarning = onFill(yellow)
     val warningSoft = c(blend(bg, yellow, if (isDark) 0.17 else 0.13))
 }
 

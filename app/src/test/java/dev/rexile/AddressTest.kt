@@ -39,6 +39,17 @@ class AddressTest {
         listOf("", "   ", "ftp://x", "https://").forEach { s -> assertThrows(s, Exception::class.java) { Address.candidates(s) } }
     }
 
+    @Test fun refusesPastedPasswordsAndInvalidPortsWithoutShowingSecrets() {
+        for (value in listOf("https://jane:secret@box", "ssh://jane:secret@box", "ssh://jane%3Asecret@box",
+            "https://jane:secret@bad address", "box:0", "http://box:65536", "ssh://jane@box:65536", "ssh://jane@box:/run/rex")) {
+            val error = assertThrows(IllegalArgumentException::class.java) { Address.candidates(value) }
+            assertFalse(error.message.orEmpty().contains("secret"))
+        }
+        assertNull(RexLink.parse("rex://pair?url=ssh%3A%2F%2Fjane%3Asecret%40box"))
+        assertEquals("ssh://ana@studio:2222", Address.fromLogin("ssh -p 2222 ana@studio"))
+        assertThrows(IllegalArgumentException::class.java) { Address.fromLogin("ssh -p 0 ana@studio") }
+    }
+
     @Test fun knowsTailnets() {
         assertTrue(Address.isTailnet("a.tail1.ts.net"))
         assertTrue(Address.isTailnet("100.101.1.2"))

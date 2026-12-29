@@ -2,11 +2,14 @@ package dev.rexile
 
 import dev.rexile.core.ActivityState
 import dev.rexile.core.BlockInfo
+import dev.rexile.core.HostState
 import dev.rexile.core.KeyInput
+import dev.rexile.core.LinkState
 import dev.rexile.core.ProcessInfo
 import dev.rexile.core.ProgramStatus
 import dev.rexile.core.Programs
 import dev.rexile.core.ServerOs
+import dev.rexile.core.StreamState
 import dev.rexile.data.EVERY_PROGRAM
 import dev.rexile.data.ShortcutItem
 import dev.rexile.ui.Suggestion
@@ -41,6 +44,42 @@ class SuggestionTest {
         assertEquals(listOf("^J", "⇧⇥", "/", "@"), row("claude").take(4))
         assertEquals(listOf("y", "esc", "a"), row("codex", state = ActivityState.Blocked).take(3))
         assertEquals(listOf("1", "2", "3"), row("claude", state = ActivityState.Blocked).take(3))
+    }
+
+    @Test fun inferredAndAuthenticationPromptsHaveNoFallbackAnswerKeys() {
+        val own = mapOf(EVERY_PROGRAM to listOf(ShortcutItem("Always", "2", text = true)))
+        for (name in listOf("codex", "claude", "zsh")) {
+            val verified = pane(name, state = ActivityState.Blocked)
+            val prompt = verified.status!!
+            val inferred = verified.copy(statuses = emptyMap(), observed = prompt.copy(inferred = true))
+            val auth = verified.copy(statuses = mapOf("" to prompt.copy(kind = "auth")))
+            for (info in listOf(inferred, auth)) {
+                assertTrue(Suggestions.of(info).isEmpty())
+                assertTrue(Suggestions.of(info, ServerOs.Linux, own).isEmpty())
+                assertFalse(Suggestions.current(info, info))
+                assertFalse(Suggestions.current(verified, info))
+            }
+        }
+    }
+
+    @Test fun aChangingPromptOrProcessInvalidatesAPendingTap() {
+        val seen = pane("claude", state = ActivityState.Blocked)
+        assertTrue(Suggestions.current(seen, seen))
+        assertFalse(Suggestions.current(seen, seen.copy(exited = true)))
+        assertFalse(Suggestions.current(seen, seen.copy(process = seen.process!!.copy(pid = 11))))
+        assertFalse(Suggestions.current(seen, seen.copy(statuses = mapOf("" to seen.status!!.copy(updatedAt = 1)))))
+        assertFalse(Suggestions.current(seen, null))
+    }
+
+    @Test fun anAnswerCannotSurviveAReconnectionEvenIfThePromptLooksTheSame() {
+        val seen = pane("codex", state = ActivityState.Blocked)
+        val now = HostState(link = LinkState.Online, blocks = mapOf("pane" to seen), connectedAt = 24)
+        fun allowed(state: HostState, stream: StreamState = StreamState.Live) =
+            Suggestions.canAnswer(seen, "pane", 24, state, stream)
+        assertTrue(allowed(now))
+        assertFalse(allowed(now, StreamState.Reconnecting))
+        assertFalse(allowed(now.copy(link = LinkState.Reconnecting)))
+        assertFalse(allowed(now.copy(connectedAt = 25)))
     }
 
     /** Writing a longer message is common, so its key shows without scrolling. */
