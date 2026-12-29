@@ -122,6 +122,8 @@ The terminal's menu lists the ports that its programs have open, and opens one o
 
 ## Themes and looks
 
+<img src="images/themes.webp" width="260" alt="The Themes page, with Catppuccin Mocha selected">
+
 **Settings > Themes** has 824 themes and an editor, and imports Ghostty and iTerm themes.
 
 With **Match Rex on Your Computer** on, Rexile takes the theme of Rex on your computer each time it connects or comes back
@@ -136,6 +138,8 @@ to the front, light or dark mode included.
 You can also import fonts, pick one of nine cursor trails, add home screen shortcuts and change the app's icon.
 
 ## Key bindings, the palette and remote control
+
+<img src="images/palette.webp" width="260" alt="The command palette, with the shortcut for each action">
 
 Rexile's actions have the names that Rex uses, so `rex.bind` in the server's `init.lua` works here too: sequences such as
 `ctrl+b>c`, key modes and Lua functions, on hardware keyboards and on the screen's. Your `rex.action`s are in the command
