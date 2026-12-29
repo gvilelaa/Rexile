@@ -647,6 +647,39 @@ class LiveServerTest {
         }
     }
 
+    /** Opt in as for the test below. */
+    @Test fun openAppPostsAlertsForPanesOffScreen() = runBlocking {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("testAlerts") == "true")
+        val graph = context.graph
+        assumeTrue(graph.store.hosts.value.isEmpty())
+        val original = graph.settings.value
+        val manager = context.getSystemService(android.app.NotificationManager::class.java)
+        assertTrue(manager.areNotificationsEnabled())
+        val t = open()
+        val host = hub.host.copy(addresses = listOf(server))
+        val activity = InstrumentationRegistry.getInstrumentation().startActivitySync(
+            android.content.Intent(context, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        fun alerts(channel: String) = manager.activeNotifications.any { it.tag == "${host.id}/${t.blockId}" && it.notification.channelId == channel }
+        try {
+            graph.store.updateSettings { it.copy(notifyActivity = true) }
+            graph.store.hosts.update { listOf(host) }
+            val observer = withTimeout(5_000) { graph.hubs.first { it.isNotEmpty() }.first() }
+            withTimeout(10_000) { observer.state.first { it.link == LinkState.Online } }
+            assertTrue(graph.foreground.value)
+            t.type("printf '\\033]7501;state=blocked:kind=permission:app=claude\\033\\\\'\n")
+            withTimeout(5_000) { while (!alerts(Notifier.WAITING)) delay(50) }
+            t.type("printf '\\033]7501;state=done:app=claude:msg=RG9uZQ==\\033\\\\'\n")
+            withTimeout(5_000) { while (!alerts(Notifier.DONE)) delay(50) }
+        } finally {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { activity.finish() }
+            graph.store.hosts.update { emptyList() }
+            graph.store.updateSettings { original }
+            manager.cancel("${host.id}/${t.blockId}", 0)
+            t.close()
+        }
+    }
+
     /** Opt in only on an empty test install with notification permission. */
     @Test fun backgroundServicePostsAgentAlert() = runBlocking {
         assumeTrue(InstrumentationRegistry.getArguments().getString("testAlerts") == "true")

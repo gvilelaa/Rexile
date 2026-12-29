@@ -34,7 +34,7 @@ import dev.rexile.ui.generatedLabel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
-/** Tells you when an agent needs you, while the app is away. */
+/** Tells you when an agent needs you, unless you're looking at it. */
 class Notifier(private val app: Context) {
     private val manager = app.getSystemService(NotificationManager::class.java)
     private val shown = HashSet<String>()

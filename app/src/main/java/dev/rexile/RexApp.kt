@@ -347,9 +347,9 @@ class Graph(private val app: Application) {
             hub.signals.collect { s ->
                 when (s) {
                     is HubSignal.Status -> {
-                        if (!foreground.value && settings.value.notifies(s.status.state)) launch { announce(hub, s) }
+                        if (!watching(hub, s.blockId) && settings.value.notifies(s.status.state)) launch { announce(hub, s) }
                     }
-                    is HubSignal.Notification -> if (settings.value.notifyTerminal && !(foreground.value && s.blockId in hub.visibleBlocks.value)) notifier.message(hub, s)
+                    is HubSignal.Notification -> if (settings.value.notifyTerminal && !watching(hub, s.blockId)) notifier.message(hub, s)
                     is HubSignal.Clipboard -> if (canCopy(hub, s)) {
                         clipboardRead?.cancel()
                         clipboardRead = launch { receiveClipboard(hub, s) }
@@ -362,10 +362,13 @@ class Graph(private val app: Application) {
         }
     }
 
+    /** Whether the pane is on screen. Anything else can go unnoticed, even with the app open. */
+    private fun watching(hub: HostHub, blockId: String) = foreground.value && blockId in hub.visibleBlocks.value
+
     private suspend fun announce(hub: HostHub, s: HubSignal.Status) {
         val agent = Programs.find(hub.state.value.blocks[s.blockId]).agent
         if (s.status.state != ActivityState.Done || s.status.message != null || !agent) return notifier.status(hub, s)
-        fun current() = !foreground.value && hub.state.value.blocks[s.blockId]?.main == s.status
+        fun current() = !watching(hub, s.blockId) && hub.state.value.blocks[s.blockId]?.main == s.status
         val said = withTimeoutOrNull(4_000) {
             // The status can arrive just ahead of the last lines.
             delay(300)
