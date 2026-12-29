@@ -608,8 +608,9 @@ private fun places(c: Controller): List<Place> {
     val generated = settings.generatedTitles
     return hubs.flatMap { h ->
         key(h) {
-            val rows by h.watch(generated) { st -> st.sessions.flatMap { s -> s.tabs.map { s to TabRow(it, st, generated) } } }
-            remember(rows) { rows.filter { it.second.pane != null }.map { (s, r) -> Place(h, s, r) } }
+            val cache = remember(generated) { RowCache(generated) }
+            val rows by h.watch(cache) { cache.rows(it) }
+            remember(rows) { rows.flatMap { (s, tabs) -> tabs.mapNotNull { r -> if (r.pane == null) null else Place(h, s, r) } } }
         }
     }
 }

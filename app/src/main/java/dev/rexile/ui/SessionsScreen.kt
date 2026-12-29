@@ -102,7 +102,17 @@ class TabRow(val tab: Tab, st: HostState, private val generated: Boolean, privat
         else -> detail
     }
 
-    override fun equals(other: Any?) = other is TabRow && other.tab == tab && other.infos == infos && other.generated == generated
+    /** Host snapshots share unmodified tabs and blocks. Check every pane, including those behind the lead. */
+    internal fun unchanged(current: Tab, state: HostState): Boolean {
+        if (tab !== current || onlyPane != null) return false
+        for (i in infos.indices) {
+            val (pane, info) = infos[i]
+            if (state.blocks[pane.blockId] !== info) return false
+        }
+        return true
+    }
+
+    override fun equals(other: Any?) = this === other || other is TabRow && other.tab == tab && other.infos == infos && other.generated == generated
     override fun hashCode() = tab.hashCode() * 31 + infos.hashCode()
 
     fun matches(q: String, session: String) = q.isBlank() || listOf(title, detail, session, status?.message.orEmpty(), status?.title.orEmpty(), status?.app.orEmpty(), info?.title.orEmpty(), pane?.label.orEmpty()).any { it.contains(q.trim(), ignoreCase = true) }
@@ -126,18 +136,32 @@ fun rememberNow(): Long {
 
 internal data class SessionRows(val hub: HostHub, val state: HostState, val sessions: List<Pair<SessionView, List<TabRow>>>)
 
-/** Every host with its sessions and their rows. Rows that still say the same stay the same objects, so that Compose passes over them. */
+/** Keep only the last set of rows for this host. A title or progress update normally changes one tab. */
+internal class RowCache(private val generated: Boolean) {
+    private val last = HashMap<String, List<TabRow>>()
+
+    fun rows(state: HostState): List<Pair<SessionView, List<TabRow>>> {
+        last.keys.retainAll(state.views.keys)
+        return state.sessions.map { session ->
+            val tabs = session.tabs
+            val before = last[session.id].orEmpty()
+            val rows = if (before.size == tabs.size && tabs.indices.all { before[it].unchanged(tabs[it], state) }) {
+                before
+            } else tabs.mapIndexed { i, tab ->
+                before.getOrNull(i)?.takeIf { it.unchanged(tab, state) } ?: TabRow(tab, state, generated)
+            }
+            last[session.id] = rows
+            session to rows
+        }
+    }
+}
+
 @Composable
 internal fun rememberRows(hubs: List<HostHub>, generated: Boolean): List<SessionRows> = hubs.map { hub ->
     key(hub) {
         val state by hub.state.collectAsStateWithLifecycle()
-        val before = remember(generated) { HashMap<String, List<TabRow>>() }
-        remember(state, generated) {
-            SessionRows(hub, state, state.sessions.map { session ->
-                val rows = session.tabs.map { TabRow(it, state, generated) }
-                session to (before[session.id]?.takeIf { it == rows } ?: rows.also { before[session.id] = it })
-            }).also { before.keys.retainAll(state.views.keys) }
-        }
+        val cache = remember(generated) { RowCache(generated) }
+        remember(state, cache) { SessionRows(hub, state, cache.rows(state)) }
     }
 }
 
