@@ -159,8 +159,9 @@ private fun PageRow(title: String, state: String, on: Boolean?, dot: Color? = nu
     val source = remember { MutableInteractionSource() }
     val back by animateColorAsState(if (on == true) rx.accentSoft else rx.accentSoft.copy(alpha = 0f), moving(Motion.tint()), label = "page")
     Row(
-        Modifier.fillMaxWidth().background(back).then(if (on == null) Modifier.clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick) else Modifier.selectable(on, source, LocalIndication.current, role = Role.Tab, onClick = onClick))
-            .heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        // Beside its page the mark lies inside the card, and what's in the row stays where it was.
+        Modifier.fillMaxWidth().then(if (on == null) Modifier else Modifier.padding(horizontal = 6.dp, vertical = 3.dp).clip(RoundedCornerShape(16.dp))).background(back).then(if (on == null) Modifier.clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick) else Modifier.selectable(on, source, LocalIndication.current, role = Role.Tab, onClick = onClick))
+            .heightIn(min = if (on == null) 64.dp else 58.dp).padding(horizontal = if (on == null) 16.dp else 10.dp, vertical = if (on == null) 10.dp else 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.springy(source, 0.88f)) {
@@ -209,7 +210,7 @@ private fun Head(c: Controller, s: Settings, hubs: List<HostHub>, links: List<Li
         val go = { if (beside) c.turnTo(Screen.Settings("hosts")); c.push(Screen.HostEditor(h.host.id)) }
         guard.ask?.invoke(go) ?: go()
     }
-    Column(Modifier.fillMaxWidth().background(back).clickable(source, LocalIndication.current, onClickLabel = "General", role = Role.Button, onClick = onOpen).semantics { selected = on }.padding(start = 16.dp, end = 12.dp, top = 18.dp, bottom = 16.dp)) {
+    Column(Modifier.padding(6.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(back).clickable(source, LocalIndication.current, onClickLabel = "General", role = Role.Button, onClick = onOpen).semantics { selected = on }.padding(start = 10.dp, end = 6.dp, top = 12.dp, bottom = 10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             AppIcon(s.appIcon, 62.dp, Modifier.springy(source, 0.92f))
             val tall = 40.dp
