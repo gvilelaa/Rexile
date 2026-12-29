@@ -164,7 +164,7 @@ You can also import fonts, pick one of nine cursor trails, add home screen short
 
 ## Key bindings, the palette and remote control
 
-<img src="images/palette.webp" width="260" alt="The command palette, with the shortcut for each action">
+<img src="images/palette.webp" width="260" alt="The command palette over the keyboard, with recent tabs and actions for the pane">
 
 The **palette** stands on the keyboard, with the best match next to it. With nothing typed it has the agent that waits,
 your recent tabs and what suits the pane on screen. The chips narrow it to tabs, actions, files, themes or settings, and

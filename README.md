@@ -21,7 +21,7 @@ and picks up where you left off when the network drops.
 [Documentation](docs/README.md) ·
 [Changelog](CHANGELOG.md)
 
-<img src="docs/images/tablet.webp" width="900" alt="Rexile on a tablet: the sessions list beside a tab split into three panes, with a coding agent waiting for approval">
+<img src="docs/images/tablet.webp" width="900" alt="Rexile on a tablet: a coding agent’s question with its answers, beside a tab split into three panes">
 
 </div>
 
@@ -29,13 +29,13 @@ and picks up where you left off when the network drops.
 
 <table>
   <tr>
-    <td width="25%"><img src="docs/images/agent.webp" alt="An agent asks to run a command, with keys to answer it above the key bar"></td>
-    <td width="25%"><img src="docs/images/activity.webp" alt="Agents grouped into waiting on you, working and done"></td>
+    <td width="25%"><img src="docs/images/agent.webp" alt="An agent asks to run a command, with its answers as buttons over the terminal"></td>
+    <td width="25%"><img src="docs/images/activity.webp" alt="The home screen, with an agent’s question and its answers above the sessions"></td>
     <td width="25%"><img src="docs/images/shell.webp" alt="A shell with a colored Git log, in the Catppuccin Mocha theme"></td>
-    <td width="25%"><img src="docs/images/light.webp" alt="The sessions list in light mode"></td>
+    <td width="25%"><img src="docs/images/light.webp" alt="The home screen in light mode"></td>
   </tr>
   <tr>
-    <td align="center"><b>Answer an agent</b><br>with keys that fit its question</td>
+    <td align="center"><b>Answer an agent</b><br>in its own words</td>
     <td align="center"><b>See who needs you</b><br>across every session</td>
     <td align="center"><b>Use a real terminal</b><br>built on Ghostty's core</td>
     <td align="center"><b>Make it yours</b><br>with 824 themes, light and dark</td>
@@ -65,6 +65,7 @@ Rexile brings it to your phone, with the keys to answer it.
 
 ### Agents
 
+- **Answers as buttons**, in the agent’s own words: on the home screen, over the terminal and in the notification.
 - **Alerts** when a program needs you, fails or finishes, with its own icon. For Claude Code and Codex, a finished alert
   has the last reply.
 - **Activity view** that groups agents into waiting on you, working and done, across every host.
