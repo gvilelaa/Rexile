@@ -179,6 +179,8 @@ class OnboardingTest {
                     }
                     val second = graph.activeWindow.first { it != null && it !== first }!!
                     try {
+                        // The keyboard stays up from the file search, and half a screen then has no room for the header.
+                        click("Hide keyboard")
                         find("More actions")
                         captureWorkspace("window")
                         instrumentation.runOnMainSync {
