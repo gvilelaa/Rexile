@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInRoot
@@ -22,7 +23,7 @@ import dev.rexile.core.Program
  */
 @Stable
 internal class Flight {
-    private class Trip(val program: Program, val others: List<Program>, val keys: Set<String>, val from: Offset, val to: LayoutCoordinates)
+    private class Trip(val program: Program, val others: List<Program>, val keys: Set<String>, val from: Offset, val wide: Int, val to: LayoutCoordinates)
 
     // Only read when a flight starts, so placing a row costs one write to a map.
     private val places = HashMap<String, LayoutCoordinates>()
@@ -35,19 +36,24 @@ internal class Flight {
     /** Whether the tile there is in the air right now. */
     fun away(key: String) = trip?.keys?.contains(key) == true
 
+    private fun seen(key: String) = places[key]?.takeIf { it.isAttached && !it.boundsInRoot().isEmpty }
+
     suspend fun go(from: String, to: String, program: Program, others: List<Program>) {
-        val start = places[from]?.takeIf { it.isAttached && !it.boundsInRoot().isEmpty }?.positionInRoot() ?: return
+        // An agent that waits has a card over the list too, and that's the likelier one to have been touched.
+        val here = seen(card(from)) ?: seen(from) ?: return
+        val start = here.positionInRoot()
+        val wide = here.size.width
         // The next screen takes a frame or two to be laid out. A row that's scrolled out of sight never is.
         var end: LayoutCoordinates? = null
         repeat(4) {
             if (end == null) {
                 withFrameNanos { }
-                end = places[to]?.takeIf { it.isAttached && !it.boundsInRoot().isEmpty }
+                end = seen(card(to)) ?: seen(to)
             }
         }
         try {
             at.snapTo(0f)
-            trip = Trip(program, others, setOf(from, to), start, end ?: return)
+            trip = Trip(program, others, setOf(from, to, card(from), card(to)), start, wide, end ?: return)
             at.animateTo(1f, spring(0.84f, 340f))
         } finally {
             trip = null
@@ -66,8 +72,11 @@ internal class Flight {
                 translationX = t.from.x + (end.x - t.from.x) * k
                 translationY = t.from.y + (end.y - t.from.y) * k
                 val lift = 1f + 0.16f * (4f * k * (1f - k)).coerceIn(0f, 1f)
-                scaleX = lift
-                scaleY = lift
+                // The two ends don't have it in the same size.
+                val to = if (t.to.isAttached) t.to.size.width else t.wide
+                transformOrigin = TransformOrigin(0f, 0f)
+                scaleX = lift * (t.wide + (to - t.wide) * k) / size.width
+                scaleY = scaleX
             },
         )
     }
@@ -75,6 +84,9 @@ internal class Flight {
     companion object {
         const val HEADER = "header"
         fun row(blockId: String) = "row:$blockId"
+
+        /** The place of the same program on its card, by the one in its [row]. */
+        private fun card(row: String) = "card:" + row.removePrefix("row:")
     }
 }
 
