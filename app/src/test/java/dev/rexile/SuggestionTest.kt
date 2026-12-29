@@ -1,0 +1,77 @@
+package dev.rexile
+
+import dev.rexile.core.ActivityState
+import dev.rexile.core.BlockInfo
+import dev.rexile.core.KeyInput
+import dev.rexile.core.ProcessInfo
+import dev.rexile.core.ProgramStatus
+import dev.rexile.core.Programs
+import dev.rexile.core.ServerOs
+import dev.rexile.ui.Suggestion
+import dev.rexile.ui.Suggestions
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class SuggestionTest {
+    private fun pane(name: String, script: String? = null, argv0: String? = null, state: ActivityState? = null) = BlockInfo(
+        process = ProcessInfo(name, name, argv0, script, null),
+        statuses = state?.let { mapOf("" to ProgramStatus("", it, null, null, null, null, null, 0)) }.orEmpty(),
+    )
+
+    private fun row(name: String, script: String? = null, argv0: String? = null, state: ActivityState? = null, os: ServerOs = ServerOs.Mac) =
+        Suggestions.of(pane(name, script, argv0, state), os).map { it.label }
+
+    @Test fun programsThatShareANameKeepTheirOwnKeys() {
+        assertTrue("^B c" in row("tmux"))
+        assertTrue("^A c" in row("screen"))
+        assertTrue("^P" in row("zellij"))
+        assertTrue("P" in row("lazygit"))
+        assertFalse("P" in row("git"))
+        assertTrue("y" in row("git"))
+    }
+
+    @Test fun agentsFollowWhatTheyAreDoing() {
+        assertEquals("esc", row("claude", state = ActivityState.Working).first())
+        assertEquals("^C", row("grok", state = ActivityState.Working).first())
+        assertEquals("⇧⇥", row("claude").first())
+        assertEquals(listOf("y", "a", "p", "d"), row("codex", state = ActivityState.Blocked).take(4))
+        assertEquals(listOf("1", "2", "3"), row("claude", state = ActivityState.Blocked).take(3))
+    }
+
+    @Test fun replsAndScriptsDiffer() {
+        assertTrue("⇥4" in row("python3"))
+        assertFalse("⇥4" in row("python3", script = "/srv/app.py"))
+    }
+
+    @Test fun devServersAndTestsFromThePackageScript() {
+        assertEquals("^C", row("node", argv0 = "npm run dev").first())
+        assertEquals("a", row("node", argv0 = "npm test").first())
+    }
+
+    @Test fun onlyAShellAtItsPromptOffersToRunAgain() {
+        assertTrue("↑↵" in row("zsh"))
+        assertFalse("↑↵" in row("bash", script = "/tmp/build.sh"))
+        assertFalse("↑↵" in row("ssh"))
+    }
+
+    /** Every key in every row has to be one that the terminal can be sent. */
+    @Test fun everyKeyParses() {
+        val names = listOf(
+                "claude", "codex", "gemini", "qwen", "agy", "copilot", "opencode", "cursor-agent", "amp", "grok", "crush", "droid", "devin", "goose", "aider", "hermes",
+                "pi", "omp", "cline", "kiro-cli", "junie", "vibe", "mastracode", "pool", "prime-agent", "openclaw", "zsh", "git", "lazygit", "tig", "gitui", "gh", "vim", "hx", "nano", "emacs",
+                "micro", "less", "yazi", "ranger", "nnn", "htop", "btop", "top", "nvtop", "k9s", "docker", "lazydocker", "tmux", "screen", "zellij", "ssh", "psql", "sqlite3", "mysql",
+                "redis-cli", "mongosh", "python3", "ipython", "node", "irb", "iex", "ghci", "julia", "ollama", "vite", "jest", "flutter", "expo", "wrangler", "npm", "terraform", "sleep",
+        )
+        for (name in names) {
+            assertNotNull(name, Programs.find(pane(name)))
+            for (os in ServerOs.entries) for (state in listOf(null, ActivityState.Working, ActivityState.Blocked)) {
+                val keys = Suggestions.of(pane(name, state = state), os)
+                assertTrue(name, keys.isNotEmpty())
+                keys.flatMap { it.steps }.filterIsInstance<Suggestion.Press>().forEach { assertNotNull("$name: ${it.key}", KeyInput.parse(it.key)) }
+            }
+        }
+    }
+}

@@ -128,7 +128,9 @@ fun KeyBar(
 
     Column(Modifier.fillMaxWidth()) {
         AnimatedVisibility(settings.suggestedKeys && panel == null && (keyboardUp || asking != null), enter = expandVertically(tween(180)) + fadeIn(), exit = shrinkVertically(tween(160)) + fadeOut(tween(100))) {
-            Row(Modifier.fillMaxWidth().fadeEnds(ink.back).horizontalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Another program's row starts from its first key.
+            val row = remember(suggestions) { ScrollState(0) }
+            Row(Modifier.fillMaxWidth().fadeEnds(ink.back).horizontalScroll(row).padding(horizontal = 10.dp).padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (asking != null) Row(Modifier.padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Glyphs.Hand, "Waiting on you", Modifier.size(15.dp), tint = rx.warning)
                     Text(asking, Modifier.padding(start = 6.dp).heightIn(max = 40.dp), color = ink.text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)

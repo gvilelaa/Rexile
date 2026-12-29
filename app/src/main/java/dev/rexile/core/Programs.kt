@@ -241,6 +241,23 @@ object Programs {
 
     fun find(info: BlockInfo?): Program = info?.program ?: shell
 
+    /**
+     * The executable behind [BlockInfo.program], such as lazygit or zellij, which share a program with git and tmux.
+     * Null when the program is known only from what it reported.
+     */
+    fun command(info: BlockInfo?): String? {
+        val p = info?.process ?: return null
+        val logo = info.program.logo
+        val found = listOfNotNull(p.script, p.argv0, p.invokedPath, p.name, p.path).firstOrNull { c -> lookup(c)?.logo == logo } ?: p.name
+        return found.trim().lowercase().replace('\\', '/').substringAfterLast('/').removePrefix("-").substringBefore(' ').replace(scriptExtension, "").ifEmpty { null }
+    }
+
+    /** The package script that npm and its peers name themselves after, such as dev in "npm run dev". */
+    fun task(info: BlockInfo?): String? {
+        val p = info?.process ?: return null
+        return listOfNotNull(p.argv0, p.name).firstNotNullOfOrNull { packageTask.find(it)?.groupValues?.get(1)?.lowercase() }
+    }
+
     internal fun match(info: BlockInfo): Program {
         // Rex uses the green prompt for shell panes even when the catalog has a shell-specific tile.
         val program = resolve(info)
@@ -276,6 +293,7 @@ object Programs {
     private val containers = setOf("tmux", "neovim", "vim", "emacs", "helix")
     private val interpreters = setOf("node", "bun", "deno", "python")
     private val npmTask = Regex("""^npm(?:\.cmd)?\s+(?:run(?:-script)?|start|test)(?:\s|$)""", RegexOption.IGNORE_CASE)
+    private val packageTask = Regex("""^(?:npm|pnpm|yarn|bun)(?:\.cmd)?\s+(?:run(?:-script)?\s+)?(dev|start|serve|preview|watch|test)(?=$|[\s:])""", RegexOption.IGNORE_CASE)
     private val scriptExtension = Regex("""\.(exe|cmd|bat|js|cjs|mjs|py)$""")
     private val nativeAgent = Regex("""^(codex|claude|opencode|pi)-(?:x86_64|aarch64|arm64|x64|darwin|linux|windows)(?:-.*)?$""")
     private val packageName = Regex("""(?:^|/)node_modules/(?:@[^/]+/)?([^/]+)""")

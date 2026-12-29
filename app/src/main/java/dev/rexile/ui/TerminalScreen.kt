@@ -231,7 +231,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         }
         val info = st.blocks[at.blockId]
         KeyBar(
-            active?.takeIf { it.session()?.blockId == at.blockId }, settings, keyboardUp, ink, Suggestions.of(Programs.find(info), info?.status, LocalServerOs.current), info?.status, composing = composer != null,
+            active?.takeIf { it.session()?.blockId == at.blockId }, settings, keyboardUp, ink, Suggestions.of(info, LocalServerOs.current), info?.status, composing = composer != null,
             blockActions = !shell,
             onBlockActions = { c.run("client.block.shortcuts") },
             onComposer = { if (composer == null) composer = "" else { composer = null; active?.showKeyboard() } }, onPalette = { c.palette = PalettePage.Commands },
