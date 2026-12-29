@@ -162,7 +162,7 @@ internal fun KeyBar(
 
 /** The keys that someone chose for the bar, in their order. A new [tick] redraws the latches after a key used them up. */
 @Composable
-private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, panel: BarKey?, @Suppress("UNUSED_PARAMETER") tick: Int, onPanel: (BarKey) -> Unit) {
+private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, panel: BarKey?, tick: Int, onPanel: (BarKey) -> Unit) {
     val os = LocalServerOs.current
     val feel = LocalFeel.current
     settings.barKeys.mapNotNull(BarKey::of).forEach { k -> key(k) {
@@ -177,7 +177,7 @@ private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: Key
                     BarKey.Alt -> StickyMods.ALT
                     else -> StickyMods.SHIFT
                 }
-                val hold = view?.mods?.get(which) ?: StickyMods.Hold.Off
+                val hold = remember(view, tick) { view?.mods?.get(which) ?: StickyMods.Hold.Off }
                 var last by remember { mutableStateOf(0L) }
                 Key(label, k.title, ink, echo, icon = icon, held = when (hold) { StickyMods.Hold.Off -> Held.No; StickyMods.Hold.Once -> Held.Once; StickyMods.Hold.Locked -> Held.Locked }, onTap = {
                     val now = System.currentTimeMillis()
