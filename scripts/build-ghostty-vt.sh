@@ -34,6 +34,6 @@ for abi in arm64-v8a x86_64; do
   mkdir -p "$out/lib/$abi"
   cp -L "$root/.cache/vt-$abi/lib/libghostty-vt.a" "$out/lib/$abi/"
 done
-cp -r "$root/.cache/vt-arm64-v8a/include" "$out/include"
+cp -R "$root/.cache/vt-arm64-v8a/include" "$out/include"
 cp "$src/LICENSE" "$out/LICENSE"
 ls -lh "$out"/lib/*/
