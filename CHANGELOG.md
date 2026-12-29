@@ -1,238 +1,260 @@
 # Changelog
 
-What each release of Rexile changes for the person using it. The numbers follow the table in the [README](README.md#versions). APKs and checksums are on each release’s page. [Releasing](docs/releasing.md) has the alpha, beta and release candidate channels.
+What each release of Rexile changes for the person using it, newest first.
 
-All releases were cut again from the history on 2026-12-29, pre-releases included. Until then, what is now 0.6.1, 0.7.0 and 0.8.0 had been published as a single 0.6.1.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the numbers follow
+[Semantic Versioning](https://semver.org). [Releasing](docs/releasing.md) explains the numbers and the alpha, beta and
+release candidate channels. APKs and checksums are on the [releases page](https://github.com/gvilelaa/Rexile/releases).
+
+> [!NOTE]
+> All releases were cut again from the history on 2026-12-29, pre-releases included. Until then, what is now 0.6.1, 0.7.0
+> and 0.8.0 had been published as a single 0.6.1.
 
 ## [Unreleased]
 
 ## [0.8.0] - 2026-12-29
 
-**Motion on every screen.** Screens, lists and controls move together.
+Every screen now moves as one. Things travel from where they were to where they’re going, so you can follow a tab, a theme or a terminal with your eyes.
 
 ### ✨ What’s new
 
-- **Motion.** A program’s tile flies between its row and the header of its terminal, a new theme opens from under your finger, and the back gesture shows the screen below. Switches, keys and other controls respond to touch. Animations stop with **Remove animations** and in Battery Saver.
-- **Sessions list.** A tab slides from its session to the group it belongs in when the view, a filter or its status changes.
-- **Your phone’s name on the tailnet.** The built-in Tailscale now names the phone after its name in Android’s settings instead of its model code.
+- **One motion system.** A program’s tile flies between its row and the header of its terminal, a new theme opens from under your finger, and the back gesture shows the screen below before you commit to it. Switches, keys and other controls respond to touch.
+- **Motion that knows when to stop.** Animations turn off with Android’s **Remove animations** and in Battery Saver.
+- **A sessions list you can follow.** When the view, a filter or a tab’s status changes, the tab slides from its session to the group it belongs in.
+- **A readable name on your tailnet.** The built-in Tailscale names the phone after its name in Android’s settings, instead of a model code such as `sm-s938b`.
 
 ### ⚡ Faster and steadier
 
-- Coming back to the sessions list is quicker, and screen changes are shorter.
+- Going back to the sessions list is quicker, because the list stays ready under other screens.
+- Screen changes are shorter.
 
 ### 🔧 Fixes
 
-- Terminals of a session that was closed and restored show up again.
+- Terminals of a session that was closed and brought back with Undo open again, without waiting for a reconnect.
 - The **Opening…** notice no longer flashes each time a terminal opens.
-- Tailscale settings show the real default hostname.
+- Tailscale settings show the hostname that the phone really gets by default.
 
-### 📲 Installing
+### 📲 Updating
 
-Updates earlier versions in place. If you left **Preferred hostname** empty, the phone’s name on your tailnet changes the next time Tailscale starts.
+Install it over any earlier version. Hosts and settings stay. If you left **Preferred hostname** empty, the phone’s name on your tailnet changes the next time Tailscale starts, so update any access rule or bookmark that uses the old one.
 
 ### 🧪 Pre-releases
 
-- [0.8.0-rc.1]: Tailscale settings show the real default hostname.
-- [0.8.0-beta.1]: Tabs slide to their group in the sessions list, which stays ready under other screens. Restored sessions show their terminals again. The phone is named on the tailnet after its device name.
+- [0.8.0-rc.1]: The real default hostname in Tailscale settings.
+- [0.8.0-beta.1]: Tabs that slide between groups, restored sessions that open again, and the phone’s own name on the tailnet.
 - [0.8.0-alpha.1]: One motion system for every screen.
 
 ## [0.7.0] - 2026-12-28
 
-**Keys that fit what’s running.** The suggested row now follows the program on screen and the computer it runs on.
+The right keys are already there. The suggested row now follows the program on screen, what it’s doing and the computer it runs on.
 
 ### ✨ What’s new
 
-- **Every coding agent has its own row**, which changes while it works or waits for an answer. Shells, git tools, editors, multiplexers, monitors, databases, REPLs and dev servers get rows too.
-- **Model and effort keys** are suggested for each agent. Agents with no key for a picker get the command typed, with Return left to you.
-- **The most used keys come first**, and dangerous toggles go last.
-- **Your own keys.** Tap **+** at the end of the row to add a key, keys in a row such as `ctrl+x m`, or quoted text, for the program on screen or for all.
-- **Shortcut keys follow each server:** PC keys for Windows, including PowerShell’s, and Mac keys for macOS.
+- **A row for each coding agent**, which changes while it works or waits for an answer.
+- **Rows for your other tools:** shells, git tools, editors, multiplexers, monitors, databases, REPLs and dev servers.
+- **Model and effort keys** for each agent. Where an agent has no key for its picker, Rexile types the command and leaves Return to you.
+- **The most used keys first.** New line, mode and prefixes lead the row, and dangerous toggles go last.
+- **Your own keys.** Tap **+** at the end of the row to add a key, several in a row such as `ctrl+x m`, or text in quotes. Keep it for the program on screen or show it for all.
+- **Keys that match the server.** Windows servers get PC keys, with the ones that PowerShell binds, and Macs keep theirs. Rexile remembers each server’s system while it’s away.
 
 ### 🔧 Fixes
 
 - Kiro, Vibe, Mastra Code and Poolside are recognized.
-- lazygit, zellij and screen no longer get the keys of git and tmux.
+- lazygit, zellij and screen have rows of their own, instead of the keys of git and tmux.
 
-### 📲 Installing
+### 📲 Updating
 
-Updates earlier versions in place.
+Install it over any earlier version. Hosts and settings stay.
 
 ### 🧪 Pre-releases
 
 - [0.7.0-beta.1]: Your own keys in the suggested row. The app is the same as in 0.7.0.
-- [0.7.0-alpha.2]: A row of suggested keys for each agent and command-line program, the most used first. Model and effort keys for each agent.
-- [0.7.0-alpha.1]: Shortcut keys that follow each server, including PowerShell’s on Windows.
+- [0.7.0-alpha.2]: A row for each agent and command-line program, with model and effort keys.
+- [0.7.0-alpha.1]: Shortcut keys that follow each server, PowerShell’s included.
 
 ## [0.6.1] - 2026-12-28
 
-**Alerts and tab names.** Fixes for alerts, tab names and the app’s wording.
+Alerts you were missing, and tab names that say what’s going on.
 
 ### 🔧 Fixes
 
-- Alerts arrive for panes that are off screen while the app is open.
-- Agent titles show even with generated titles preferred, the terminal header shows the tab’s name, and an idle shell is named after its folder.
-- Plurals, setting names and error messages are corrected.
+- **Alerts while the app is open.** Only a pane that’s on screen counts as seen, so the others alert you even when you’re in Rexile.
+- **Tab names.** An agent’s own title shows even with **Prefer Generated Titles** on, the terminal’s header shows the tab’s name, and an idle shell is named after its folder.
+- **Wording.** Plurals are right, each setting has the same name in search and on screen, and error messages say what to do next.
 
-### 📲 Installing
+### 📲 Updating
 
-Updates earlier versions in place.
+Install it over any earlier version. Hosts and settings stay.
 
 ## [0.6.0] - 2026-12-28
 
-**Windows, files, themes and setup.** Open a second window to keep a shell in sight while you browse files. When you switch to another app, Rexile pauses terminal output and can still let you know when an agent needs you.
+A bigger workspace. Open Rexile in more than one window, browse the server’s files, dress it like your computer, and get alerts that say who’s calling.
 
 ### ✨ What’s new
 
-- **Windows and panes.** Pick **New Window** in the command palette or **Move tab to new window** in a tab menu. Each window remembers its own drafts, and closing it leaves your shells running. The activity view gives each agent its own row, and **Pane details** shows the working directory, terminal size, child programs and available resume records.
-- **Files.** Choose **Browse files** in the terminal menu to search a directory, reveal hidden files, insert a path at the prompt or save a whole folder to Downloads as a tar archive. You can also drag a file from another Android app onto a shell. With Rex 1.1.0-preview.4, open local files and folders in a split and use **Block shortcuts** for the current view. Browsing and downloading from a shell also work with Rex 1.0.1.
-- **Notifications.** Alerts show the program’s icon and follow the main agent. When Claude Code or Codex finishes, the alert can include its last reply. Settings has a switch for each kind, and a test alert.
-- **Setup guide.** It walks you through connecting, choosing alerts and styling the terminal. Scan a Rex pairing code to connect directly, or type an SSH login like `you@host`. Replay it from Settings.
-- **Themes.** Match Rex on your computer or pick from 824 bundled themes.
-- **Smooth Terminal Resizing** previews how shell text will wrap as the keyboard opens.
-- **SSH keys** in Android Keystore can be P-384 as well as P-256.
-- The mascot blinks and looks at things, and the app opens with a shorter wave of color.
+- **Windows.** **New Window** in the command palette and **Move tab to new window** in a tab’s menu open another Android window. Each keeps its own drafts, and closing one leaves your shells running.
+- **Files.** **Browse files** in the terminal’s menu searches a directory, shows hidden files, inserts a path at the prompt and saves a file or a whole folder to Downloads. You can also drag a file from another app onto a shell.
+- **Files in a split.** On Rex 1.1.0-preview.4, open a folder or a file beside your shell and use **Block shortcuts** for its controls. Browsing and downloading from a shell also work with Rex 1.0.1.
+- **Alerts with a face.** They pop up with the program’s icon, and a finished Claude Code or Codex can show its last reply. Settings has a switch for each kind and a test alert.
+- **Setup guide.** A short demo, then the connection, alerts and the look of the terminal. A pairing code from Rex connects right away, and SSH takes a login the way you’d type it, such as `you@host`. Replay it from Settings.
+- **Themes.** Rexile can wear the theme of Rex on your computer, light or dark mode included, or one of 824 bundled themes.
+- **Pane details** show the working directory, the terminal’s size, child programs and any resume records. The activity view gives each agent its own row.
+- **Smooth Terminal Resizing**, which is optional, previews how a shell’s text will wrap as the keyboard opens.
+- **P-384 SSH keys** in Android Keystore, next to P-256.
+- **A livelier dinosaur.** It blinks and looks at things, and the opening is shorter.
 
 ### ⚡ Faster and steadier
 
-- In a five-run emulator benchmark with 21,120 matches, the median time to find and scroll 40 lines fell from 4.38 seconds to 23 milliseconds. This measures the terminal engine on a dense search.
-- Off screen, terminal streams and previews pause immediately. Return shortly afterward and Rexile usually fetches just the missing output. Connection checks pause when Android reports no network.
+- **Find** stays smooth with thousands of matches. In a five-run emulator benchmark with 21,120 of them, the median time to search and scroll 40 lines fell from 4.38 seconds to 23 milliseconds. That measures the terminal engine alone.
+- Off screen, terminal output and previews pause at once. If you come back soon, Rexile usually fetches only what’s missing.
+- Connection checks pause while Android reports no network.
 
 ### 🔧 Fixes
 
-- Subagents no longer withdraw their agent’s alert or send one for it.
+- Subagents no longer withdraw their agent’s alert or send one in its name.
 - An agent’s alert stays when it also sends a message.
-- Terminal contrast, app colors, Android’s bars and large labels adapt better to every theme.
+- Text, app colors, Android’s bars and large labels stay readable in every theme.
 
-### 📲 Installing
+### 📲 Updating
 
-Updates earlier versions in place.
+Install it over any earlier version. Hosts and settings stay.
 
 ### 🧪 Pre-releases
 
-- [0.6.0-rc.1]: The performance work joins in: faster Find, batched host updates and less work while hidden.
-- [0.6.0-beta.1]: The setup guide, a livelier mascot and a shorter opening. Alerts with the program’s own icon, sorted settings and a test alert. Android windows, file browsing, preview blocks and pane details.
-- [0.6.0-alpha.1]: Notifications like those of Rex on the Mac, with the last reply when an agent finishes. Themes that follow Rex on your computer, and 824 bundled themes.
+- [0.6.0-rc.1]: Faster Find, batched host updates and less work while hidden.
+- [0.6.0-beta.1]: The setup guide, windows, files, pane details and alerts with the program’s icon.
+- [0.6.0-alpha.1]: Alerts like those of Rex on the Mac, themes that follow your computer, and 824 bundled themes.
 
 ## [0.5.3] - 2026-12-28
 
-**Clearer Tailscale errors.** Rexile now says why the built-in Tailscale couldn’t reach a server.
+When the built-in Tailscale can’t reach a server, Rexile now says why.
 
 ### 🔧 Fixes
 
-- **Access rules.** The built-in Tailscale joins your tailnet as a device of its own, apart from the Tailscale app. If your tailnet’s access rules don’t let it in, the error now says so, with the device’s name, its address and the port to allow. **Access rules** opens the page to change them. Tailnets with Tailscale’s default rules don’t need this.
-- A server that blocks incoming connections in its own Tailscale settings and one that doesn’t answer now have messages of their own.
+- **Access rules.** If your tailnet’s rules keep the phone out, the error names the device, its address and the port to allow, and **Access rules** opens the page to change them. The built-in Tailscale is a device of its own, apart from the Tailscale app. Tailnets with the default rules don’t need any change.
+- **Servers that don’t take connections.** One that blocks them in its own Tailscale settings and one that doesn’t answer now have messages of their own.
 
-### 📲 Installing
+### 📲 Updating
 
-Updates earlier versions in place.
+Install it over any earlier version. Hosts and settings stay.
 
 ## [0.5.2] - 2026-12-28
 
-**Faster and steadier.** The same Rexile, faster and steadier, above all on bad networks and in the background.
+The same Rexile, faster and steadier, above all on bad networks and in the background.
 
 ### ⚡ Faster and steadier
 
-- **Connection.** Opening a terminal and coming back from a drop take fewer trips to the server. On a test network with 300 ms of delay, a terminal opened in 2.0 s instead of 5.1 s, and a dropped connection was back in 1.7 s instead of 4.9 s.
-- Rexile follows changes of network, notices a connection that went silent within about half a minute, and picks a terminal up where it was if you return within about a minute. What you type during an outage of a few seconds is sent afterwards.
-- An unreachable host still shows as offline, but Rexile keeps trying, further and further apart, instead of waiting for you.
-- Terminal output over SSH is compressed.
-- **Background.** With **Keep Connected** on, only what needs you does any work. While the phone sleeps, Rexile checks the connection about every 15 minutes.
-- **Screen.** Heavy output no longer holds up drawing. High frame rates are saved for motion, and a terminal left alone draws nothing. The cursor stops blinking 20 seconds after the last key.
+- **Quicker connections.** Opening a terminal and coming back from a drop take fewer trips to the server. On a test network with 300 ms of delay, a terminal opened in 2.0 s instead of 5.1 s, and a dropped connection was back in 1.7 s instead of 4.9 s.
+- **Better recovery.** Rexile follows changes of network and notices a silent connection within about half a minute. If you return within about a minute, a terminal goes on where it was.
+- **Typing through a drop.** What you type during an outage of a few seconds is sent afterwards.
+- **No giving up.** An unreachable host still shows as offline, but Rexile keeps trying, further and further apart.
+- **Less data over SSH.** Terminal output is compressed.
+- **Lighter in the background.** With **Keep Connected** on, only what needs you does any work. While the phone sleeps, Rexile checks the connection about every 15 minutes.
+- **Lighter on screen.** Heavy output no longer holds up drawing, a terminal left alone draws nothing, and the cursor stops blinking 20 seconds after the last key.
 
-### 📲 Installing
+### 📲 Updating
 
-Updates earlier versions in place.
+Install it over any earlier version. Hosts and settings stay.
 
 ## [0.5.1] - 2026-12-28
 
-**A release script.** The app is the same as 0.5.0. This version added the script that tests, builds, signs and checksums a release.
+A release about releases. The app is the same as 0.5.0.
 
-### 📲 Installing
+### 🏗️ Under the hood
 
-Updates earlier versions in place.
+- A script now tests, builds, signs and checksums each release.
+
+### 📲 Updating
+
+Install it over any earlier version. If you have 0.5.0, there’s nothing new to use.
 
 ## [0.5.0] - 2026-12-28
 
-**Actions and settings.** Configure keyboard shortcuts and run actions from the command palette.
+Use custom keyboard shortcuts, display inline images and select text with a mouse or trackpad.
 
 ### ✨ What’s new
 
-- **Remote Control.** With it on, `rex actions` lists every action with its arguments.
-- **In the terminal:** inline images and animations, selection with a mouse or trackpad, pasted pictures that upload themselves, progress reports and Rex’s nine cursor shaders.
-- **Scripts and logins.** Lua functions in `init.lua` work from the phone’s keys, and `rex.ui` prompts show their icons. SSH hosts can ask for a code or send a link to approve the login.
+- **Pictures in the terminal.** Inline images and animations are drawn in place. Paste a picture and it’s uploaded, with its path typed for you.
+- **Mouse and trackpad.** Drag to select, by word, line or rectangle, and right-click for a menu. Programs that use the mouse get it.
+- **Remote Control.** With it on, `rex actions` lists everything the app can do, with its arguments, and your computer can run it.
+- **Your scripts.** Lua functions in `init.lua` work from the phone’s keys, and `rex.ui` prompts show their icons.
+- **More SSH logins.** Servers can ask for a code or send a link to approve the login.
 - **Careful links.** Rexile asks before it opens a link whose text names another site.
-- **Undo** brings back closes one after another, sessions included.
-- **Sessions.** Mark tabs unread, confirm before closing a session, and add hosts that a server suggests. The app returns to the last terminal after a restart.
-- An alert goes away once it’s answered on another device.
-- Program icons follow the Superlogical catalog, and terminal colors come from the first enabled Rex host.
+- **Undo** brings back closes one after another, whole sessions included.
+- **Progress and cursors.** Progress reports show up in the app, and Rex’s nine cursor shaders are here.
+- **Sessions.** Mark tabs unread, confirm before closing a session, and add hosts that a server suggests. After a restart, the app returns to the last terminal.
+- **Familiar looks.** Program icons follow the Superlogical catalog, and terminal colors come from the first enabled Rex host.
 
 ### 🔧 Fixes
 
+- An alert goes away once it’s answered on another device.
 - Panes no longer freeze or shrink after a split on tablets.
-- No more crash when a tab closes under the pane map.
-- History under the composer can be reached.
+- Closing a tab under the pane map no longer crashes the app, and opens the tab next to it.
+- The oldest rows can be reached under the composer.
 - Highlights no longer spread while scrolling.
 - Keyboard corrections apply, and lowercase commands stay lowercase.
 - The phone takes its terminal size back after another client opens it.
-- Closing a tab opens the one next to it.
 - Offline hosts are retried twice, then wait for you.
 
-### 📲 Installing
+### 📲 Updating
 
-Updates earlier versions in place.
+Install it over any earlier version. Hosts and settings stay.
 
 ### 🧪 Pre-releases
 
-- [0.5.0-rc.1]: The documentation catches up with the new features. The app is the same as in beta.1.
-- [0.5.0-beta.1]: Configurable actions and key bindings, Lua functions and `rex.ui` prompts. Undo, progress reports, careful links and SSH logins that ask for a code or an approval. Inline images, mouse and trackpad selection, pasted pictures and cursor shaders. Fixes for panes after a split, the pane map and history under the composer.
-- [0.5.0-alpha.1]: Program icons that follow the Superlogical catalog. Terminal colors from the first enabled Rex host. Fixes for scrolling highlights, automatic retries, the phone’s terminal size and keyboard corrections.
+- [0.5.0-rc.1]: Documentation for the new features. The app is the same as in beta.1.
+- [0.5.0-beta.1]: Configurable actions and key bindings, images, mouse support, Undo, careful links and more SSH logins.
+- [0.5.0-alpha.1]: Icons from the Superlogical catalog, colors from your Rex host, and fixes for scrolling, sizes and corrections.
 
 ## [0.4.0] - 2026-12-28
 
-**Agent alerts from the start.** Set up agent alerts while you’re getting started, with less work in the background.
+Agent alerts from the first minute, with less work in the background.
 
 ### ✨ What’s new
 
-- **Setup.** Set up agent alerts and background connectivity during onboarding, or revisit them in General settings. You can skip it, and go on if Android refuses the permission.
+- **Alerts in the setup.** Turn on agent alerts and the background connection while you get started, or later in General settings. You can skip them, and go on if Android refuses the permission.
 
 ### ⚡ Faster and steadier
 
-- Terminal streams pause off screen while **Keep Connected** listens for agent events. Rexile checks for missed status changes when reconnecting.
-- Queued terminal data is limited, rendering repeats less and idle screens aren’t polled.
-- Connection failures that repeat are retried further apart.
+- **Quiet when hidden.** Terminals pause off screen, while **Keep Connected** goes on listening for agents. After reconnecting, Rexile checks for changes it missed.
+- **Limited queues.** A flood of output no longer piles up in memory.
+- **Less drawing.** Rendering repeats less, and idle screens aren’t polled.
+- Failed connections are retried further and further apart.
 
-### 📲 Installing
+### 📲 Updating
 
-Updates earlier versions in place.
+Install it over any earlier version. Hosts and settings stay.
 
 ### 🧪 Pre-releases
 
-- [0.4.0-rc.1]: Setup for agent alerts and background connectivity. Hidden terminals pause while agent alerts stay live, and queued data is limited.
+- [0.4.0-rc.1]: The app as in 0.4.0, before its version number was set.
 
 ## [0.3.0] - 2026-12-28
 
-**Touch controls and navigation.** A floating composer, new gestures for tabs and agents, and a dinosaur.
+Compose messages over the terminal, swipe between panes and drag to create tabs.
 
 ### ✨ What’s new
 
-- **Composer.** It floats over the terminal, stays open after sending and folds to one line, without resizing the program.
+- **A floating composer.** It stays open after sending and folds to one line, without resizing the program below.
 - **Add to message** with recent photos, the camera, the photo library and files.
 - **Agents at a glance.** The eye groups them into waiting, working and done.
 - **New tabs by dragging.** The **+** opens a menu, and can be dragged onto a session for a new tab there.
-- **Keys and panes.** The key bar has three groups with symbols, the tab overview is black, and a map of the split shows while you swipe.
-- **Find, key bindings and pane layout.** Search the terminal’s history, use your `rex.bind` keys, and arrange a tab’s panes.
-- **Mascot.** The Rexile dinosaur is in the app and on its icons.
+- **A clearer key bar**, in three groups with symbols.
+- **Panes.** A map of the split shows while you swipe, and you can arrange a tab’s panes.
+- **Find** in the terminal’s history.
+- **Your key bindings.** `rex.bind` keys work on the phone.
+- **The Rexile dinosaur**, in the app and on its icons.
 
 ### 🔧 Fixes
 
 - Autocorrect works on Gboard again, and no row of numbers is pinned over the letters.
-- Password prompts, as the server reports them, turn suggestions and learning off.
+- Suggestions and learning turn off at the password prompts that the server reports.
 - Large attachments no longer run the app out of memory.
 - Rows above a shortened terminal no longer go blank.
 
-### 📲 Installing
+### 📲 Updating
 
-Updates earlier versions in place.
+Install it over any earlier version. Hosts and settings stay.
 
 ### 🧪 Pre-releases
 
@@ -240,29 +262,29 @@ Updates earlier versions in place.
 
 ## [0.1.0] - 2026-12-28
 
-**First release.** A native Android client for Rex servers. Your sessions run on your Mac, PC or server, and Rexile shows them on your phone.
+The first Rexile. Your sessions run on your Mac, PC or server, and now they’re on your Android phone too.
 
 ### ✨ What’s new
 
-- **Real terminal.** The engine is `libghostty-vt`, the core of Ghostty: true color, reflow, graphemes, hyperlinks, selection, scrollback and pixel-smooth scrolling.
-- **Sessions from every host** in one list, with search, filters and an activity view: working, waiting on you, done.
-- **Notifications** when an agent needs approval or finishes. A tap opens that pane.
-- **Connections that survive.** After a drop, streams resume where they stopped or reload from the server’s snapshot.
-- **Input for phones.** A key bar you can rearrange, an arrow joystick, shortcut groups, sticky modifiers, a composer for long prompts with photo and file uploads, and hardware keyboard support.
+- **A real terminal**, on `libghostty-vt`, the core of Ghostty: true color, reflow, graphemes, hyperlinks, selection, scrollback and pixel-smooth scrolling.
+- **Sessions from every host** in one list, with search, filters and a view of what agents are doing.
+- **Alerts** when an agent needs approval or finishes. A tap opens that pane.
+- **Connections that survive.** After a drop, streams go on where they stopped or reload from the server’s snapshot.
+- **Input made for phones:** a key bar you can rearrange, an arrow joystick, shortcut groups, sticky modifiers, and a composer for long prompts with photos and files. Hardware keyboards work too.
 - **Tabs, splits and floating panes.** Phones show one pane at a time and swipe between them. Tablets show the desktop’s layout.
-- **Ways in:** HTTPS or HTTP, built-in Tailscale, or SSH with jump hosts, SOCKS5 and HTTP proxies, imported keys and a key held in the phone’s secure hardware.
-- **Port forwarding**, including links to `localhost` in a terminal, which open on the phone.
+- **Three ways in:** HTTPS or HTTP, built-in Tailscale, or SSH with jump hosts, SOCKS5 and HTTP proxies, imported keys and a key held in the phone’s secure hardware.
+- **Port forwarding.** Links to `localhost` in a terminal open on the phone.
 - **Command palette and remote control**, Ghostty and iTerm theme import, a theme editor, custom fonts, home screen shortcuts and alternate icons.
 
 ### 📲 Installing
 
-Signed with the release key, like every release.
+Needs Android 10 or later and a Rex server on another machine.
 
 ### 🧪 Pre-releases
 
-- [0.1.0-rc.1]: A new connection is kept when an old one finishes closing. Links open only when tapped on the phone or sent by `rex open`. Menus follow the host’s state as it changes. Two hosts that lead to the same server work.
-- [0.1.0-beta.1]: Tests for the protocol, addresses, themes, SSH routes and streams that resume after a drop. The README and protocol notes.
-- [0.1.0-alpha.1]: The terminal engine on `libghostty-vt`, with touch, keyboard and hardware keyboard input. The Rex protocol over direct, Tailscale and SSH routes. Sessions, terminal, overview, palette, composer and settings screens.
+- [0.1.0-rc.1]: Fixes for reconnecting, links, menus and two hosts that lead to the same server.
+- [0.1.0-beta.1]: Tests for the protocol, addresses, themes, SSH and recovery after a drop.
+- [0.1.0-alpha.1]: The terminal, the Rex protocol, three routes and the main screens.
 
 [Unreleased]: https://github.com/gvilelaa/Rexile/compare/v0.8.0...HEAD
 [0.8.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.8.0
