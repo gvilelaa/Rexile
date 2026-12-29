@@ -78,7 +78,7 @@ class ConnectionService : Service() {
     private fun build(g: Glance): Notification {
         val first = g.first
         val tap = if (first == null || first.sessionId.isEmpty()) Notifier.home(this) else Notifier.open(this, first.hostId, first.sessionId, first.blockId)
-        val b = NotificationCompat.Builder(this, Notifier.CONNECTION)
+        val b = graph.notifier.connection()
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle(g.title)
             .setContentText(g.text)

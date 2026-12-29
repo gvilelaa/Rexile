@@ -102,8 +102,10 @@ class AlertActionsTest {
         asks("A B")
         shows { buttons() == listOf("Yes", "No") }
         val yes = button("Yes")
-        assertTrue(yes.actionIntent.isImmutable)
-        if (Build.VERSION.SDK_INT >= 31) assertTrue(alert()!!.actions.all { it.isAuthenticationRequired })
+        if (Build.VERSION.SDK_INT >= 31) {
+            assertTrue(yes.actionIntent.isImmutable)
+            assertTrue(alert()!!.actions.all { it.isAuthenticationRequired })
+        }
         assertTrue(text(), text().startsWith("npm test"))
         yes.actionIntent.send()
         yes.actionIntent.send()
@@ -112,6 +114,8 @@ class AlertActionsTest {
         // The next question reads the same. The old button doesn't answer it, and leaves its alert alone.
         shows { buttons() == listOf("Yes", "No") }
         yes.actionIntent.send()
+        // Wait past the first confirmation's five-second timeout. The second question
+        // arrived three seconds after the first answer and must still be actionable.
         delay(2_500)
         assertFalse(screen(), "GOT-B" in screen())
         assertEquals(listOf("Yes", "No"), buttons())

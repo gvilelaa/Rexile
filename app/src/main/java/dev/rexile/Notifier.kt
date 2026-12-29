@@ -40,7 +40,13 @@ class Notifier(private val app: Context) {
      * An alert in the shade. [state] is what it was about, so that it can go once that's no longer true. It's null for a
      * message and for what became of an answer, which says so for a moment and then goes by itself.
      */
-    private class Shown(val state: ActivityState?, val name: String, val line: String, val at: Long, val agent: Boolean, val stamp: Long = 0)
+    private class Shown(
+        val state: ActivityState?, val name: String, val line: String, val at: Long, val agent: Boolean, val stamp: Long = 0,
+        val timeout: Long = 0,
+        // Android 10 can fire an earlier timeout even after cancel and repost under the same
+        // tag and ID. An expiring confirmation must never dismiss the next question.
+        val notificationId: Int = if (timeout > 0) 1 else 0,
+    )
 
     /** By host and block. Alerts outlive the app's process, so what an earlier one left behind counts too. */
     private val shown: HashMap<String, Shown> by lazy {
@@ -49,7 +55,10 @@ class Notifier(private val app: Context) {
             val e = n.notification.extras
             val name = e.getString(NAME) ?: return@forEach
             restored += n.tag ?: return@forEach
-            left[n.tag] = Shown(ActivityState.entries.firstOrNull { it.name == e.getString(STATE) }, name, e.getString(LINE).orEmpty(), n.notification.`when`, e.getBoolean(AGENT), e.getLong(STAMP))
+            left[n.tag] = Shown(
+                ActivityState.entries.firstOrNull { it.name == e.getString(STATE) }, name, e.getString(LINE).orEmpty(),
+                n.notification.`when`, e.getBoolean(AGENT), e.getLong(STAMP), notificationId = n.id,
+            )
         }
         left
     }
@@ -81,6 +90,9 @@ class Notifier(private val app: Context) {
     }
 
     private fun NotificationChannel.about(group: String, what: String) = apply { this.group = group; description = what }
+
+    /** Going through this instance ensures channels are ready even on a cold service start. */
+    fun connection() = NotificationCompat.Builder(app, CONNECTION)
 
     /** Whether alerts of this kind show up over other apps. The person decides that in Android's settings. */
     fun popsUp(channel: String) = (manager.getNotificationChannel(channel)?.importance ?: 0) >= NotificationManager.IMPORTANCE_HIGH
@@ -230,8 +242,6 @@ class Notifier(private val app: Context) {
         val text = SpannableStringBuilder(r.text)
         if (r.about.isNotEmpty()) text.append("\n").append(r.about)
         val actions = listOfNotNull(r.retry?.let { action("Try again", it).build() }, if (r.open && a.hostId.isNotEmpty()) opens(a) else null)
-        // As a new one, because Android counts each change of a conversation as another unread message.
-        if (a.question != null) manager.cancel(a.id, 0)
         outcome(a, listOf(Said(text, System.currentTimeMillis(), false)), actions, r.lasts, quiet = false)
     }
 
@@ -256,7 +266,10 @@ class Notifier(private val app: Context) {
 
     private fun outcome(a: Asked, talk: List<Said>, actions: List<NotificationCompat.Action>, lasts: Long, quiet: Boolean) {
         val line = shown[a.id]?.line ?: a.program
-        post(a, ANSWERS, Shown(null, a.program, line, System.currentTimeMillis(), true), program(a), a.program, talk, actions, quiet, lasts)
+        val what = Shown(null, a.program, line, System.currentTimeMillis(), true, timeout = lasts)
+        // Start a new notification for the result of a choice. Android counts each update as
+        // another unread message in the conversation.
+        post(a, ANSWERS, what, program(a), a.program, talk, actions, quiet, fresh = !quiet && a.question != null)
     }
 
     /** By its name, because that's all that an alert from before a restart still has. */
@@ -283,12 +296,13 @@ class Notifier(private val app: Context) {
     // ---- The shade ----
 
     private fun post(
-        a: Asked, channel: String, what: Shown, program: Program, title: String, talk: List<Said>, actions: List<NotificationCompat.Action>, quiet: Boolean = false, lasts: Long = 0,
+        a: Asked, channel: String, what: Shown, program: Program, title: String, talk: List<Said>, actions: List<NotificationCompat.Action>, quiet: Boolean = false, fresh: Boolean = false,
     ) {
         if (!allowed()) return
         val id = a.id
         if (what.state != null) answering -= id
-        shown[id] = what
+        val previous = shown.put(id, what)
+        if (previous != null && (fresh || previous.notificationId != what.notificationId)) manager.cancel(id, previous.notificationId)
         // A program can change its state as fast as it can write. The news still shows, but only the first makes a sound.
         val now = android.os.SystemClock.elapsedRealtime()
         alerted.values.removeAll { now - it > 60_000 }
@@ -329,11 +343,11 @@ class Notifier(private val app: Context) {
             .setPublicVersion(plain(channel, color).build())
         actions.forEach(b::addAction)
         if (a.hostId.isNotEmpty()) b.setGroup(a.hostId).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN)
-        if (lasts > 0) {
-            b.setTimeoutAfter(lasts)
-            main.postDelayed({ if (shown[id] === what) gone(id) }, lasts)
+        if (what.timeout > 0) {
+            b.setTimeoutAfter(what.timeout)
+            main.postDelayed({ if (shown[id] === what) gone(id) }, what.timeout)
         }
-        manager.notify(id, 0, b.build())
+        manager.notify(id, what.notificationId, b.build())
         group(a.hostId)
     }
 
@@ -383,7 +397,7 @@ class Notifier(private val app: Context) {
     }
 
     private fun drop(id: String) {
-        manager.cancel(id, 0)
+        manager.cancel(id, shown[id]?.notificationId ?: 0)
         gone(id)
     }
 
@@ -414,10 +428,14 @@ class Notifier(private val app: Context) {
         }.getOrNull()
     }
 
-    private val faces = HashMap<String, Bitmap>()
+    private val faces = object : android.util.LruCache<String, Bitmap>(4 shl 20) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+
+    fun trim() = faces.evictAll()
 
     /** A program's tile, filling the round frame that Android gives a sender. */
-    private fun face(p: Program): Bitmap = faces.getOrPut(p.name) {
+    private fun face(p: Program): Bitmap = faces.get(p.name) ?: run {
         val side = (108 * app.resources.displayMetrics.density).toInt()
         val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(out)
@@ -443,7 +461,7 @@ class Notifier(private val app: Context) {
             paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
             canvas.drawText(p.name.take(1).ifEmpty { ">" }, side / 2f, side / 2f - (paint.ascent() + paint.descent()) / 2, paint)
         }
-        out
+        out.also { faces.put(p.name, it) }
     }
 
     /** Takes back what someone has dealt with elsewhere, such as an approval given on the computer. */
