@@ -56,6 +56,15 @@ class OnboardingTest {
         error("Missing $text in $labels")
     }
 
+    /** Goes down the page on screen until [text] is in view. */
+    private fun scrollTo(text: String): Unit = repeat(6) {
+        SystemClock.sleep(400)
+        val root = automation.rootInActiveWindow ?: return@repeat
+        if (match(root, text, exact = true) != null) return
+        fun page(n: AccessibilityNodeInfo): AccessibilityNodeInfo? = if (n.isScrollable) n else (0 until n.childCount).firstNotNullOfOrNull { n.getChild(it)?.let(::page) }
+        page(root)?.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+    }
+
     private fun click(text: String) {
         SystemClock.sleep(400)
         var node = find(text)
@@ -152,18 +161,18 @@ class OnboardingTest {
                     instrumentation.runOnMainSync { first.open(hub, sid, bid) }
                     click("More actions")
                     click("Pane details…")
-                    find("Copy block ID")
+                    find("Block ID")
                     captureWorkspace("details")
                     click("Close")
                     click("More actions")
-                    click("Browse files…")
-                    find("bin/")
+                    click("Files")
+                    find("bin")
                     captureWorkspace("files")
                     type("/usr/bi")
-                    find("bin/")
-                    click("Actions for bin/")
+                    find("bin")
+                    click("Actions for bin")
                     click("Copy path")
-                    find("bin/")
+                    find("bin")
                     instrumentation.runOnMainSync {
                         first.palette = null
                         first.run("client.tab.move_to_new_window")
@@ -258,6 +267,7 @@ class OnboardingTest {
         fresh(Settings(defaults = 3, onboardingComplete = true, setupFinished = true)) {
             open()
             click("Settings")
+            scrollTo("Setup Guide")
             click("Setup Guide")
             click("Get started")
             click("Continue")

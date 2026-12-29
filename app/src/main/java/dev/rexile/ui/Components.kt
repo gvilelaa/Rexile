@@ -368,8 +368,8 @@ fun RowDivider(inset: Dp = 16.dp) = HorizontalDivider(Modifier.padding(start = i
 @Composable
 fun SettingRow(
     title: String, subtitle: String? = null, icon: @Composable (() -> Unit)? = null, value: String? = null, onClick: (() -> Unit)? = null,
-    chevron: Boolean = onClick != null, danger: Boolean = false, source: MutableInteractionSource = remember { MutableInteractionSource() }, trailing: @Composable (RowScope.() -> Unit)? = null,
-) = RowBody(title, subtitle, icon, value, if (onClick != null) Modifier.clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick) else Modifier, chevron, danger, source, trailing)
+    chevron: Boolean = onClick != null, danger: Boolean = false, source: MutableInteractionSource = remember { MutableInteractionSource() }, action: String? = null, trailing: @Composable (RowScope.() -> Unit)? = null,
+) = RowBody(title, subtitle, icon, value, if (onClick != null) Modifier.clickable(source, LocalIndication.current, role = Role.Button, onClickLabel = action, onClick = onClick) else Modifier, chevron, danger, source, trailing)
 
 @Composable
 private fun RowBody(title: String, subtitle: String?, icon: @Composable (() -> Unit)?, value: String?, press: Modifier, chevron: Boolean, danger: Boolean, source: MutableInteractionSource, trailing: @Composable (RowScope.() -> Unit)?) = Row(
@@ -453,7 +453,7 @@ fun CopyRow(title: String, subtitle: String? = null, onCopy: () -> Unit) {
     var done by remember { mutableStateOf(false) }
     val tap = LocalTap.current
     LaunchedEffect(times) { if (times > 0) { done = true; kotlinx.coroutines.delay(1_500); done = false } }
-    SettingRow(title, subtitle, chevron = false, onClick = { tap(false); onCopy(); times++ }) {
+    SettingRow(title, subtitle, chevron = false, action = "Copy", onClick = { tap(false); onCopy(); times++ }) {
         SwapIcon(if (done) Glyphs.Check else Glyphs.Copy, if (done) rx.success else rx.secondary, Modifier.padding(start = 12.dp).size(19.dp))
     }
 }

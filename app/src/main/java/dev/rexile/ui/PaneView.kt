@@ -283,7 +283,9 @@ fun PaneView(
         val split = small || LocalConfiguration.current.screenHeightDp < 560
         Box(Modifier.layout { m, limits -> val p = m.measure(limits); foot[0] = p.height; layout(p.width, p.height) { p.place(0, 0) } }) {
             val status = st.status.takeIf { stream == StreamState.Live && st.link == LinkState.Online }
-            val keys = if (status?.state == ActivityState.Blocked) Suggestions.of(hub.state.value.blocks[blockId], LocalServerOs.current, settings.ownKeys) else emptyList()
+            // Only while it asks, because it changes with every title that a program sets.
+            val info by hub.watch(blockId) { s -> s.blocks[blockId]?.takeIf { it.status?.state == ActivityState.Blocked } }
+            val keys = if (status?.state == ActivityState.Blocked) Suggestions.of(info, LocalServerOs.current, settings.ownKeys) else emptyList()
             AskFoot(c, session, status, keys, tight = split || imeTarget(), cramped = LocalConfiguration.current.screenHeightDp < 480 && imeTarget(), hidden = taken, onRoom = { view.hideKeyboard() }, press = { it.send(view) }) { calls.onWrite(blockId) }
         }
     }

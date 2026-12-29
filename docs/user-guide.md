@@ -29,6 +29,7 @@ The first screen lists the sessions of every host, with search and filters.
 The engine is `libghostty-vt`, the core of Ghostty. It has true color, reflow, graphemes, hyperlinks, scrollback, and
 inline images and animations (Kitty graphics).
 
+- **A question** from the program shows as a card with its answers. Swipe the card down to fold it away.
 - **Find** searches the whole history. You can also jump between shell prompts and drag the scroll bar.
 - **Pinch** changes the text size, or opens the tab overview if you choose that in **Settings > Terminal**.
 - **Links** are checked. Rexile asks before it opens one whose text names another site, or one that opens another app.
@@ -47,14 +48,14 @@ it. Leave the terminal or put Rexile in the background to give the computer cont
 ## Typing on a phone
 
 - **The key bar** can be rearranged in **Settings > Keyboard > Key Bar Layout**. It has an arrow joystick, modifiers that
-  lock on a double tap, and second keys on a slide up.
+  lock on a double tap, and second keys on a slide up, which are written over the key.
 - **Suggested keys** follow the program on screen and what it's doing: approve and reject while an agent asks, model and
   effort keys while it's idle, the right keys for git tools, editors, databases and shells. They match the server's
   system, PowerShell included.
 - **Your own keys.** Tap **+** at the end of the suggested row. Write a key, several in a row such as `ctrl+x m`, or text
   in quotes.
 - **The composer** floats over the terminal for long prompts and stays open after sending. It takes recent photos, the
-  camera and files.
+  camera and files, and brings back messages that you sent from the same pane. Hold the send button to leave out Return.
 - **Paste a picture** and it's uploaded, with its path typed for you. On a split screen, drag a file from another app
   onto a shell.
 - **Autocorrect** can fix recently typed text on the same line. For that, Rexile keeps up to 512 UTF-16 units in memory.
@@ -164,6 +165,10 @@ You can also import fonts, pick one of nine cursor trails, add home screen short
 ## Key bindings, the palette and remote control
 
 <img src="images/palette.webp" width="260" alt="The command palette, with the shortcut for each action">
+
+The **palette** stands on the keyboard, with the best match next to it. With nothing typed it has the agent that waits,
+your recent tabs and what suits the pane on screen. The chips narrow it to tabs, actions, files, themes or settings, and
+with a hardware keyboard so do `@`, `>`, `/` and `:` as the first letter.
 
 Rexile's actions have the names that Rex uses, so `rex.bind` in the server's `init.lua` works here too: sequences such as
 `ctrl+b>c`, key modes and Lua functions, on hardware keyboards and on the screen's. Your `rex.action`s are in the command

@@ -19,7 +19,8 @@ Rexile has no account, no analytics, no ads and no crash reporting. Its develope
 - Passwords, passphrases and imported private keys, encrypted with a key in Android Keystore
 - The state of the built-in Tailscale node, if you use it
 
-Composer drafts stay in memory and go when the window closes. Android's backups and device transfers leave the app's data
+Composer drafts, and the last 20 messages sent from each pane, stay in memory and go when the window closes. Messages
+aren’t remembered at a prompt that hides what’s typed, or with Incognito Keyboard on. Android's backups and device transfers leave the app's data
 out. Uninstalling deletes it. Files you save to Downloads stay there.
 
 ## Permissions

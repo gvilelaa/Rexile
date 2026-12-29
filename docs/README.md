@@ -12,6 +12,7 @@
 
 - **[Building](building.md)**: tools, native libraries, signing and scripts
 - **[Architecture](architecture.md)**: how the parts fit together, and why
+- **[Design](design.md)**: what comes first on a screen, the shared parts, motion and haptics
 - **[Testing](testing.md)**: unit, connected, SSH and cost tests
 - **[Protocol notes](protocol.md)**: what the Rex server's own guide leaves out
 - **[Performance](performance.md)**: benchmarks and how to repeat them

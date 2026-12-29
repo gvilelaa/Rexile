@@ -55,7 +55,7 @@ internal fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings
     val customs by c.graph.store.themes.flow.collectAsStateWithLifecycle()
     val desk = c.desk
     val fresh = LocalCascade.current != null
-    remember { if (fresh) { desk.themes = LazyGridState(); desk.themeQuery = ""; desk.themeDark = null } }
+    remember { if (fresh) { desk.themes = LazyGridState(); desk.themeQuery = ""; desk.themeDark = null }; fresh }
     val grid = desk.themes
     val now = c.graph.isDark(s)
     val dark = desk.themeDark ?: now

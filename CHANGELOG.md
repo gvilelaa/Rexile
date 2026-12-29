@@ -12,6 +12,26 @@ release candidate channels. APKs and checksums are on the [releases page](https:
 
 ## [Unreleased]
 
+Answer your agents from anywhere. When one has a question, its own answers are buttons: on the home screen, over the terminal, in the palette and in the notification. Every other screen is new around that.
+
+### ✨ What’s new
+
+- **Answers in the agent’s own words.** Rexile reads the question from the agent’s screen and shows the command it’s about and the real answers, such as “Yes, and don’t ask again”. It reads the screen again right before it answers, and sends nothing if the question changed.
+- **Notifications you can answer.** Up to three answers as buttons, and a reply for an agent that’s done. The phone has to be unlocked. A long command that doesn’t fit only gets **No** and **Open**, so nobody approves what they can’t read.
+- **A home screen that starts with who needs you**, with a summary line, one bar within the thumb’s reach, and gestures: swipe right to mark as read, pull down to check the connection.
+- **A new terminal screen.** A question card, keys that say what they are, a menu at the foot of the screen, find near the thumb, and a dock that names the pane you’re in.
+- **A command palette that stands on the keyboard**, with the best match next to your thumb. It suggests tabs and actions, tries themes on live, and browses files.
+- **A better composer:** thumbnails, progress on the send button, messages you sent before, and a taller mode for long prompts.
+- **Settings you can see:** a live terminal over the terminal settings, a gallery of themes, a color picker in the theme editor, the key bar as you arrange it, and a test for a host’s address.
+- **Tablets:** a dashboard where there was an empty pane, and settings with two panes.
+- **A connection notice worth having:** who needs you and who works on what, with progress.
+- **A livelier start:** a dinosaur with springs for antennae, a setup that shows each stage of the connection, and a scanner that takes hold of the code.
+
+### 🔧 Fixes
+
+- The message on a tablet with no tab open sat at the top edge, cut off.
+- On a small phone with large text, the address step of the setup lost its focus when the keyboard opened.
+
 ## [0.8.0] - 2026-12-29
 
 Every screen now moves as one. Things travel from where they were to where they’re going, so you can follow a tab, a theme or a terminal with your eyes.

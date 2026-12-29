@@ -16,7 +16,7 @@ By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Security 
 ## Set up
 
 1. Follow [Building](docs/building.md) to install the tools and build the native libraries once.
-2. Read [Architecture](docs/architecture.md) for where things live.
+2. Read [Architecture](docs/architecture.md) for where things live, and [Design](docs/design.md) before you change a screen.
 3. Run the unit tests: `./gradlew :app:testDebugUnitTest`.
 
 The debug build installs next to the release as `dev.rexile.debug`, so it never touches your own hosts and settings.

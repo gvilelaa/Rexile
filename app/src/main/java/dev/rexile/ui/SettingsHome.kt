@@ -192,8 +192,8 @@ private fun PromptTile(t: TermTheme) = Row(
 
 @Composable
 internal fun AppIcon(id: String, size: Dp, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val image = remember(id) { context.getDrawable((icons.firstOrNull { it.first == id } ?: icons[0]).second.second)!!.toBitmap(288, 288).asImageBitmap() }
+    val resources = androidx.compose.ui.platform.LocalResources.current
+    val image = remember(id, resources) { resources.getDrawable((icons.firstOrNull { it.first == id } ?: icons[0]).second.second, null).toBitmap(288, 288).asImageBitmap() }
     Image(image, null, modifier.size(size))
 }
 

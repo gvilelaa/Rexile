@@ -392,15 +392,15 @@ private fun Transfer(c: Controller) {
     if (now != null) last = now
     FromTop(now != null) {
         val (label, share) = last ?: return@FromTop
-        // Progress arrives in lumps, and the bar goes evenly.
-        val f = animateFloatAsState(share, if (share == 0f) androidx.compose.animation.core.snap() else moving(tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing)), label = "transfer")
         Floating(Modifier.padding(bottom = 6.dp).fillMaxWidth(), MaterialTheme.shapes.large, elevation = 14.dp) {
-            Column(Modifier.padding(16.dp)) {
+            Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                    IconTap(Glyphs.Close, "Cancel transfer", c::cancelTransfer)
+                    Badge(if (label.startsWith("Upload") || label.startsWith("Send")) Glyphs.ArrowUp else Glyphs.ArrowDown, size = 34.dp)
+                    Text(label, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                    if (share > 0f) Text("${(share * 100).toInt()}%", style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMono.current), color = rx.secondary)
+                    IconTap(Glyphs.Close, "Cancel transfer", c::cancelTransfer, size = 17.dp)
                 }
-                LinearProgressIndicator({ f.value }, Modifier.padding(top = 10.dp).fillMaxWidth())
+                ProgressLine(share.takeIf { it > 0f }, Modifier.padding(top = 8.dp, end = 8.dp))
             }
         }
     }
