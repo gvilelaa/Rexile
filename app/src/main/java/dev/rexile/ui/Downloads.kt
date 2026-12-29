@@ -4,10 +4,10 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.provider.MediaStore
 import android.view.DragEvent
-import androidx.core.graphics.drawable.toDrawable
 import dev.rexile.core.Downloaded
 import dev.rexile.core.TERMINAL
 import dev.rexile.core.plainText
@@ -73,7 +73,10 @@ internal fun TerminalView.acceptFileDrops(c: Controller) {
                 t.hub.state.value.findBlock(t.blockId)?.third?.creator == TERMINAL
             }
             DragEvent.ACTION_DRAG_ENTERED -> {
-                view.foreground = 0x4084B6FF.toDrawable()
+                // An edge in the theme's own color around the pane that would take the files.
+                val accent = c.graph.theme(c.graph.settings.value).accent
+                val d = view.resources.displayMetrics.density
+                view.foreground = GradientDrawable().apply { setColor(accent and 0xFFFFFF or 0x2E000000); setStroke((2.5f * d).toInt(), accent); cornerRadius = 12 * d }
                 true
             }
             DragEvent.ACTION_DRAG_EXITED, DragEvent.ACTION_DRAG_ENDED -> {
