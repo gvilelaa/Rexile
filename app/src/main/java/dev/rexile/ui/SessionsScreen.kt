@@ -1,6 +1,15 @@
 package dev.rexile.ui
 
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.*
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -23,13 +32,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
@@ -168,7 +175,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
                     item(key = "g:${group.name}") { ActivityBlock(c, group.label, rows, settings, now, selected, hubs.size > 1, Modifier.animateItem()) }
                 }
                 if (!any) item(key = "none") {
-                    Text(if (query.isNotBlank()) "Nothing matches “$query”." else "No agent has anything to report.", Modifier.fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
+                    Text(if (query.isNotBlank()) "Nothing matches “$query”." else "No agent has anything to report.", Modifier.animateItem().fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
                 }
             } else {
                 for ((hub, st, sessions) in states) {
@@ -192,7 +199,7 @@ fun SessionsScreen(c: Controller, selected: String? = null, modifier: Modifier =
                     }
                 }
                 if (!any && (query.isNotBlank() || show != Show.All)) item(key = "none") {
-                    Text(if (query.isNotBlank()) "Nothing matches “$query”." else "Nothing here right now.", Modifier.fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
+                    Text(if (query.isNotBlank()) "Nothing matches “$query”." else "Nothing here right now.", Modifier.animateItem().fillMaxWidth().padding(40.dp), color = rx.tertiary, textAlign = TextAlign.Center)
                 }
             }
         }
@@ -222,13 +229,13 @@ private fun ActivityBlock(c: Controller, title: String, rows: List<Agent>, setti
     val key = "group:$title"
     val collapsed = key in settings.collapsed
     fun toggle() = c.graph.store.updateSettings { it.copy(collapsed = if (key in it.collapsed) it.collapsed - key else it.collapsed + key) }
-    val turn = animateFloatAsState(if (collapsed) -90f else 0f, label = "chevron")
+    val turn = animateFloatAsState(if (collapsed) -90f else 0f, moving(spring(0.7f, 420f)), label = "chevron")
     Column(modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().padding(top = 6.dp).clip(MaterialTheme.shapes.small).clickable(onClick = ::toggle).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = rx.secondary)
             IconTap(Glyphs.ChevronDown, if (collapsed) "Expand" else "Collapse", ::toggle, Modifier.graphicsLayer { rotationZ = turn.value }, size = 18.dp, reach = 42.dp)
         }
-        AnimatedVisibility(!collapsed, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Reveal(!collapsed) {
             Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card)) {
                 rows.forEachIndexed { i, a ->
                     if (i > 0) RowDivider(62.dp)
@@ -248,15 +255,32 @@ private fun ActivityBlock(c: Controller, title: String, rows: List<Agent>, setti
 @Composable
 private fun HostHeader(c: Controller, hub: HostHub, st: HostState, modifier: Modifier, targeted: Boolean) {
     var menu by remember { mutableStateOf(false) }
-    Row(modifier.fillMaxWidth().padding(top = 14.dp).clip(MaterialTheme.shapes.small).background(if (targeted) rx.accentSoft else Color.Transparent), verticalAlignment = Alignment.CenterVertically) {
+    val lit = animateFloatAsState(if (targeted) 1f else 0f, moving(Motion.tint()), label = "target")
+    val glow = rx.accentSoft
+    // Coming online is worth a word, for someone who saw it wait.
+    var arrived by remember { mutableStateOf(false) }
+    val was = remember { arrayOf(st.link) }
+    LaunchedEffect(st.link) {
+        val waited = was[0] != LinkState.Online
+        was[0] = st.link
+        arrived = st.link == LinkState.Online && waited
+        if (arrived) { delay(1_600); arrived = false }
+    }
+    Row(modifier.fillMaxWidth().padding(top = 14.dp).clip(MaterialTheme.shapes.small).drawBehind { drawRect(glow, alpha = lit.value) }, verticalAlignment = Alignment.CenterVertically) {
         Icon(hub.host.icon.vector(), null, Modifier.padding(start = 14.dp).size(23.dp), tint = rx.secondary)
         Text(hub.host.name, Modifier.padding(start = 16.dp).widthIn(max = 220.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Box(Modifier.padding(start = 10.dp)) {
-            when (st.link) {
-                LinkState.Connecting, LinkState.Reconnecting -> Spinner(Modifier.size(13.dp), rx.tertiary, 1.8.dp)
-                LinkState.Failed -> Pill("Offline", rx.danger, rx.dangerSoft)
-                LinkState.Off -> Pill(if (hub.host.enabled) "Paused" else "Off", rx.secondary)
-                LinkState.Online -> {}
+            Swap(st.link to arrived, from = 0.6f) { (link, fresh) ->
+                when (link) {
+                    LinkState.Connecting, LinkState.Reconnecting -> Spinner(Modifier.size(13.dp), rx.tertiary, 1.8.dp)
+                    LinkState.Failed -> Pill("Offline", rx.danger, rx.dangerSoft)
+                    LinkState.Off -> Pill(if (hub.host.enabled) "Paused" else "Off", rx.secondary)
+                    LinkState.Online -> if (fresh) {
+                        var drawn by remember { mutableStateOf(false) }
+                        LaunchedEffect(Unit) { drawn = true }
+                        Tick(drawn, 16.dp, rx.success)
+                    }
+                }
             }
         }
         Spacer(Modifier.weight(1f))
@@ -277,12 +301,12 @@ private fun HostHeader(c: Controller, hub: HostHub, st: HostState, modifier: Mod
 @Composable
 private fun NoHosts(c: Controller) = Box(Modifier.fillMaxSize().safeDrawingPadding()) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 72.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-        Mascot(132.dp, lively = true)
-        Text("No computers yet", Modifier.padding(top = 22.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-        Text("Connect one that runs Rex, and its sessions show up here.", Modifier.padding(top = 6.dp).widthIn(max = 320.dp), color = rx.secondary, textAlign = TextAlign.Center)
-        BigButton("Connect a computer", { c.openSetup(SetupStep.Connect) }, Modifier.padding(top = 24.dp))
+        Pet(132.dp, Modifier.arrive(0))
+        Text("No computers yet", Modifier.arrive(2).padding(top = 22.dp).semantics { heading() }, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        Text("Connect one that runs Rex, and its sessions show up here.", Modifier.arrive(3).padding(top = 6.dp).widthIn(max = 320.dp), color = rx.secondary, textAlign = TextAlign.Center)
+        BigButton("Connect a computer", { c.openSetup(SetupStep.Connect) }, Modifier.arrive(4).padding(top = 24.dp))
     }
-    RoundButton(Glyphs.Settings, "Settings", { c.push(Screen.Settings()) }, Modifier.align(Alignment.BottomStart).padding(16.dp), size = 50.dp, elevation = 6.dp)
+    Gear({ c.push(Screen.Settings()) }, Modifier.align(Alignment.BottomStart).padding(16.dp))
 }
 
 @Composable
@@ -326,19 +350,27 @@ private fun SessionBlock(c: Controller, hub: HostHub, st: HostState, s: SessionV
     val collapsed = s.id in settings.collapsed && !forceOpen
     var menu by remember { mutableStateOf(false) }
     fun toggle() = c.graph.store.updateSettings { it.copy(collapsed = if (s.id in it.collapsed) it.collapsed - s.id else it.collapsed + s.id) }
-    val turn = animateFloatAsState(if (collapsed) -90f else 0f, label = "chevron")
+    val turn = animateFloatAsState(if (collapsed) -90f else 0f, moving(spring(0.7f, 420f)), label = "chevron")
+    val lit = animateFloatAsState(if (targeted) 1f else 0f, moving(Motion.tint()), label = "target")
+    val glow = rx.accentSoft
+    val edge = rx.accent
     Box(modifier.fillMaxWidth()) {
     Column(
         // The session under a carried tab lights up as a whole.
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(if (targeted) rx.accentSoft else Color.Transparent)
-            .border(1.5.dp, if (targeted) rx.accent else Color.Transparent, MaterialTheme.shapes.large),
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).drawWithContent {
+            if (lit.value == 0f) return@drawWithContent drawContent()
+            drawRect(glow, alpha = lit.value)
+            drawContent()
+            val w = 1.5.dp.toPx()
+            drawRoundRect(edge, Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(22.dp.toPx() - w / 2), Stroke(w), lit.value)
+        },
     ) {
         Row(
             Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small).combinedClickable(onLongClick = { menu = true }, onClick = ::toggle).padding(start = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(s.label.ifEmpty { "Session" }, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (collapsed && rows.any { it.unread || it.state == ActivityState.Blocked }) Box(Modifier.size(8.dp).clip(CircleShape).background(rx.accent))
+            if (collapsed && rows.any { it.unread || it.state == ActivityState.Blocked }) Box(Modifier.popIn().size(8.dp).clip(CircleShape).background(rx.accent))
             IconTap(Glyphs.PlusCircle, "New tab in ${s.label}", { c.newTab(hub, s.id, rows.firstOrNull()?.info?.process?.cwd) }, size = 19.dp, reach = 42.dp)
             IconTap(Glyphs.ChevronDown, if (collapsed) "Expand" else "Collapse", ::toggle, Modifier.graphicsLayer { rotationZ = turn.value }, size = 18.dp, reach = 42.dp)
             Menu(menu, { menu = false }) {
@@ -358,7 +390,7 @@ private fun SessionBlock(c: Controller, hub: HostHub, st: HostState, s: SessionV
             Text("No tabs", Modifier.weight(1f), color = rx.secondary)
             BigButton("New tab", { c.newTab(hub, s.id) }, height = 38.dp, main = false)
         }
-        AnimatedVisibility(!collapsed && rows.isNotEmpty(), enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Reveal(!collapsed && rows.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card)) {
                 rows.forEachIndexed { i, r ->
                     if (i > 0) RowDivider(62.dp)
@@ -369,7 +401,7 @@ private fun SessionBlock(c: Controller, hub: HostHub, st: HostState, s: SessionV
             }
         }
     }
-    if (targeted) Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 14.dp).size(30.dp).clip(CircleShape).background(rx.accent), contentAlignment = Alignment.Center) {
+    if (targeted) Box(Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 14.dp).popIn().size(30.dp).clip(CircleShape).background(rx.accent), contentAlignment = Alignment.Center) {
         Icon(Glyphs.Plus, null, Modifier.size(18.dp), tint = rx.onAccent)
     }
     }
@@ -389,12 +421,13 @@ private fun SwipeRow(onClose: () -> Unit, content: @Composable () -> Unit) {
     val haptics = androidx.compose.ui.platform.LocalView.current
     val armed = state.targetValue == SwipeToDismissBoxValue.EndToStart
     LaunchedEffect(armed) { if (armed) haptics.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) }
-    val grow = animateFloatAsState(if (armed) 1.15f else 0.85f, label = "arm")
+    val grow = animateFloatAsState(if (armed) 1.2f else 0.8f, moving(Motion.pop()), label = "arm")
+    val back = animateColorAsState(if (armed) rx.danger else rx.dangerSoft, moving(tween(120)), label = "arm back")
     SwipeToDismissBox(
         state, enableDismissFromStartToEnd = false,
         backgroundContent = {
-            Row(Modifier.fillMaxSize().background(if (armed) rx.danger else rx.dangerSoft).padding(horizontal = 22.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
-                Icon(Glyphs.Close, "Close", Modifier.size(20.dp).graphicsLayer { scaleX = grow.value; scaleY = grow.value }, tint = if (armed) rx.page else rx.danger)
+            Row(Modifier.fillMaxSize().drawBehind { drawRect(back.value) }.padding(horizontal = 22.dp), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                Icon(Glyphs.Close, "Close", Modifier.size(20.dp).graphicsLayer { scaleX = grow.value; scaleY = grow.value; rotationZ = (grow.value - 0.8f) * 225f }, tint = if (armed) rx.page else rx.danger)
             }
         },
     ) { content() }
@@ -406,13 +439,14 @@ private fun SwipeRow(onClose: () -> Unit, content: @Composable () -> Unit) {
 private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, under: String?, now: Long, selected: Boolean) {
     var menu by remember { mutableStateOf(false) }
     val back = if (selected) rx.accentSoft else rx.card
+    val source = remember { MutableInteractionSource() }
     Box {
         Row(
-            Modifier.fillMaxWidth().background(back).combinedClickable(onLongClick = { menu = true }) { r.pane?.let { c.open(hub, s.id, it.blockId) } }
+            Modifier.fillMaxWidth().background(back).combinedClickable(source, LocalIndication.current, onLongClick = { menu = true }) { r.pane?.let { c.open(hub, s.id, it.blockId) } }
                 .heightIn(min = 54.dp).padding(start = 16.dp, end = 14.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ProgramTile(r.program, 31.dp, r.others, r.unread || r.state == ActivityState.Blocked, behind = back)
+            ProgramTile(r.program, 31.dp, r.others, r.unread || r.state == ActivityState.Blocked, Modifier.springy(source, 0.88f).landing(r.pane?.let { Flight.row(it.blockId) }), back)
             // What it's asking for matters more than where it is.
             val asking = r.status?.takeIf { r.state == ActivityState.Blocked || r.state == ActivityState.Error }?.let { it.message ?: it.title ?: activityLabel(it.state, it.kind) }
             Column(Modifier.padding(start = 15.dp).weight(1f)) {
@@ -432,7 +466,7 @@ private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, u
                     },
                 )
             }
-            Column(Modifier.padding(start = 10.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.pop(r.state).padding(start = 10.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when (r.state) {
                     ActivityState.Blocked -> Pill("Needs you", rx.warning, rx.warningSoft)
                     ActivityState.Error -> Pill("Failed", rx.danger, rx.dangerSoft)
@@ -441,7 +475,7 @@ private fun TabRowView(c: Controller, hub: HostHub, s: SessionView, r: TabRow, u
                 }
                 if (under != null && r.status != null && r.state != ActivityState.Blocked) Text(ago(r.status.updatedAt, now), style = MaterialTheme.typography.labelSmall, color = rx.tertiary)
             }
-            Icon(Glyphs.ChevronRight, null, Modifier.padding(start = 8.dp).size(17.dp), tint = rx.tertiary)
+            Icon(Glyphs.ChevronRight, null, Modifier.leaning(source).padding(start = 8.dp).size(17.dp), tint = rx.tertiary)
         }
         Menu(menu, { menu = false }) {
             val live by hub.state.collectAsStateWithLifecycle()
@@ -481,9 +515,12 @@ private fun BottomBar(
 ) {
     var filters by rememberSaveable { mutableStateOf(false) }
     val filtered = show != Show.All || onlyHost != null
-    Column(modifier.fillMaxWidth().imePadding().navigationBarsPadding().padding(horizontal = 18.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        AnimatedVisibility(filters, enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(), exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()) {
-            Floating(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, elevation = 10.dp) {
+    // What fades has its margins inside, so that its shadow has room there and isn't cut off.
+    Column(modifier.fillMaxWidth().imePadding().navigationBarsPadding()) {
+        AnimatedVisibility(
+            filters, enter = scaleIn(moving(spring(0.74f, 480f)), 0.9f, TransformOrigin(0.62f, 1f)) + fadeIn(moving(tween(120))), exit = scaleOut(moving(tween(130)), 0.94f, TransformOrigin(0.62f, 1f)) + fadeOut(moving(tween(110))),
+        ) {
+            Floating(Modifier.padding(horizontal = 18.dp).padding(top = 12.dp).fillMaxWidth(), MaterialTheme.shapes.large, elevation = 10.dp) {
                 Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Show.entries.forEach { Chip(it.label, show == it, { onShow(it) }) }
@@ -495,10 +532,20 @@ private fun BottomBar(
                 }
             }
         }
-        if (searching) {
+        val still = !animated()
+        AnimatedContent(
+            searching, contentAlignment = Alignment.BottomCenter, label = "bar",
+            transitionSpec = {
+                // The field opens out of the button that asked for it, and folds back into it.
+                val from = TransformOrigin(0.6f, 0.5f)
+                if (still) EnterTransition.None togetherWith ExitTransition.None
+                else (fadeIn(tween(150, 40)) + scaleIn(spring(0.8f, 460f), if (targetState) 0.7f else 0.94f, from)) togetherWith (fadeOut(tween(100)) + scaleOut(tween(160), if (targetState) 0.94f else 0.7f, from)) using SizeTransform(clip = false)
+            },
+        ) { search ->
+        if (search) {
             val focus = remember { FocusRequester() }
             LaunchedEffect(Unit) { focus.requestFocus() }
-            Floating(Modifier.fillMaxWidth(), elevation = 10.dp) {
+            Floating(Modifier.padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 12.dp).fillMaxWidth(), elevation = 10.dp) {
                 Row(Modifier.height(52.dp).padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Glyphs.Search, null, Modifier.size(19.dp), tint = rx.secondary)
                     BasicTextField(
@@ -511,20 +558,17 @@ private fun BottomBar(
             }
         } else {
             var adding by remember { mutableStateOf(false) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(horizontal = 18.dp).padding(top = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 // While a tab is being carried, this end takes it for a session of its own.
                 val carrying = drag.at != null
                 val target = states.mapNotNull { (hub, st) -> hub.takeIf { st.link == LinkState.Online } }.let { up -> up.singleOrNull { it.host.id == onlyHost } ?: up.firstOrNull() }
-                RoundButton(
-                    if (carrying) Glyphs.NewTab else Glyphs.Settings, if (carrying) "New session" else "Settings", { c.push(Screen.Settings()) },
-                    Modifier.dropTarget(drag, NewDrag.GEAR) { target?.let { c.newSessionOn = it } }, size = 50.dp, elevation = 6.dp,
-                    container = if (drag.over == NewDrag.GEAR) rx.accent else rx.raised, tint = if (drag.over == NewDrag.GEAR) rx.onAccent else rx.content,
-                )
+                Gear({ c.push(Screen.Settings()) }, Modifier.dropTarget(drag, NewDrag.GEAR) { target?.let { c.newSessionOn = it } }, carrying, drag.over == NewDrag.GEAR)
                 Spacer(Modifier.weight(1f))
                 Floating {
                     Row {
                         IconTap(Glyphs.Search, "Search", { onSearch(true) }, tint = rx.content, size = 21.dp, reach = 50.dp)
-                        IconTap(Glyphs.Filter, "Filter", { filters = !filters }, tint = if (filtered || filters) rx.accent else rx.content, size = 21.dp, reach = 50.dp)
+                        val on by animateColorAsState(if (filtered || filters) rx.accent else rx.content, moving(Motion.tint()), label = "filter")
+                        IconTap(Glyphs.Filter, "Filter", { filters = !filters }, tint = on, size = 21.dp, reach = 50.dp)
                     }
                 }
                 Spacer(Modifier.width(10.dp))
@@ -535,7 +579,7 @@ private fun BottomBar(
                     val waiting = unread || states.any { it.state.blocks.values.any { block -> block.status?.state == ActivityState.Blocked } }
                     RoundButton(
                         Glyphs.Eye, if (on) "Show by session. Hold for options" else "Show agent activity. Hold for options", { c.graph.store.updateSettings { it.copy(activityView = !on) } }, size = 50.dp, elevation = 6.dp,
-                        container = if (on) rx.accent else rx.raised, tint = if (on) rx.onAccent else rx.content, onLongClick = { options = true }, badge = waiting && !on,
+                        container = if (on) rx.accent else rx.raised, tint = if (on) rx.onAccent else rx.content, onLongClick = { options = true }, badge = waiting && !on, iconModifier = Modifier.blink(on),
                     )
                     Menu(options, { options = false }) {
                         item("Next waiting agent", Glyphs.Hand) { c.run("client.activity.next") }
@@ -544,10 +588,22 @@ private fun BottomBar(
                 }
                 Spacer(Modifier.width(10.dp))
                 Box {
-                    AddButton(drag) { adding = true }
+                    AddButton(drag, adding) { adding = true }
                     NewMenu(c, hubs, onlyHost, adding) { adding = false }
                 }
             }
         }
+        }
     }
+}
+
+/** The way to the settings, whose gear turns with the finger. While a tab is [carrying] it takes it for a session of its own. */
+@Composable
+private fun Gear(onClick: () -> Unit, modifier: Modifier, carrying: Boolean = false, over: Boolean = false) {
+    val source = remember { MutableInteractionSource() }
+    val grow = animateFloatAsState(if (over) 1.14f else 1f, moving(Motion.pop()), label = "gear")
+    RoundButton(
+        if (carrying) Glyphs.NewTab else Glyphs.Settings, if (carrying) "New session" else "Settings", onClick, modifier.graphicsLayer { scaleX = grow.value; scaleY = grow.value }, size = 50.dp, elevation = 6.dp,
+        container = if (over) rx.accent else rx.raised, tint = if (over) rx.onAccent else rx.content, source = source, iconModifier = Modifier.pressed(source, "gear") { k -> rotationZ = 60f * k },
+    )
 }

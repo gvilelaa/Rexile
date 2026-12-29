@@ -1,9 +1,16 @@
 package dev.rexile.ui
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.LayoutDirection
 import dev.rexile.core.ServerOs
-import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
@@ -38,18 +45,18 @@ import androidx.compose.ui.unit.sp
 import dev.rexile.core.KeySpec
 import dev.rexile.core.Program
 
+/** Set once for the whole app, from [motionEnabled]. */
 internal val LocalMotion = androidx.compose.runtime.compositionLocalOf { true }
 
 @Composable
 internal fun motionEnabled(): Boolean {
     val context = LocalContext.current
     val power = remember(context) { context.getSystemService(android.os.PowerManager::class.java) }
-    var enabled by remember { androidx.compose.runtime.mutableStateOf(false) }
+    fun allowed() = !power.isPowerSaveMode &&
+        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+    var enabled by remember { androidx.compose.runtime.mutableStateOf(allowed()) }
     androidx.lifecycle.compose.LifecycleStartEffect(context) {
-        fun update() {
-            enabled = !power.isPowerSaveMode &&
-                android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-        }
+        fun update() { enabled = allowed() }
         val receiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: android.content.Context, intent: android.content.Intent) = update()
         }
@@ -81,9 +88,11 @@ fun ProgramTile(p: Program, size: Dp = 30.dp, stacked: List<Program> = emptyList
                 ProgramMark(program, tileHeight, face)
             }
         }
+        // One that was there from the start doesn't make a show of it.
+        val old = remember { dot }
         if (dot) {
             Box(
-                Modifier.align(Alignment.TopStart).offset(x = tileWidth - size * 0.24f).size(size * 0.34f).clip(CircleShape)
+                Modifier.align(Alignment.TopStart).offset(x = tileWidth - size * 0.24f).popIn(!old).size(size * 0.34f).clip(CircleShape)
                     .background(behind).padding(1.5.dp).clip(CircleShape).background(t.accent),
             )
         }
@@ -163,17 +172,6 @@ fun Keycaps(keys: List<String>, modifier: Modifier = Modifier) = Row(modifier, h
     }
 }
 
-/** Gives way a little under a finger, and springs back. */
-@Composable
-fun Modifier.springy(source: MutableInteractionSource, to: Float = 0.93f): Modifier {
-    val pressed by source.collectIsPressedAsState()
-    val s = animateFloatAsState(if (pressed) to else 1f, spring(0.55f, Spring.StiffnessMedium), label = "press")
-    return graphicsLayer {
-        scaleX = s.value
-        scaleY = s.value
-    }
-}
-
 /** What floats above content: a hairline that catches the light, and a soft shadow under it. */
 @Composable
 fun Floating(modifier: Modifier = Modifier, shape: Shape = CircleShape, color: Color = rx.raised, elevation: Dp = 6.dp, content: @Composable () -> Unit) =
@@ -184,24 +182,30 @@ fun Floating(modifier: Modifier = Modifier, shape: Shape = CircleShape, color: C
 fun RoundButton(
     icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 46.dp,
     container: Color = rx.raised, tint: Color = rx.content, elevation: Dp = 0.dp, onLongClick: (() -> Unit)? = null, badge: Boolean = false,
+    source: MutableInteractionSource = remember { MutableInteractionSource() }, iconModifier: Modifier = Modifier,
 ) {
-    val source = remember { MutableInteractionSource() }
+    val back by animateColorAsState(container, moving(Motion.tint()), label = "button")
+    val ink by animateColorAsState(tint, moving(Motion.tint()), label = "button ink")
     Box(modifier) {
-        Floating(Modifier.springy(source), color = container, elevation = elevation) {
+        Floating(Modifier.springy(source, 0.9f), color = back, elevation = elevation) {
             Box(
                 Modifier.size(size).combinedClickable(source, androidx.compose.foundation.LocalIndication.current, role = Role.Button, onLongClick = onLongClick, onClick = onClick).semantics { contentDescription = label },
                 contentAlignment = Alignment.Center,
-            ) { Icon(icon, null, Modifier.size(size * 0.46f), tint = tint) }
+            ) { SwapIcon(icon, ink, iconModifier.size(size * 0.46f)) }
         }
-        if (badge) Box(Modifier.align(Alignment.TopEnd).padding(size * 0.1f).size(10.dp).clip(CircleShape).background(container).padding(1.5.dp).clip(CircleShape).background(rx.accent))
+        val old = remember { badge }
+        if (badge) Box(Modifier.align(Alignment.TopEnd).padding(size * 0.1f).popIn(!old).size(10.dp).clip(CircleShape).background(container).padding(1.5.dp).clip(CircleShape).background(rx.accent))
     }
 }
 
 /** A plain icon that can be tapped, for toolbars that already have a background. */
 @Composable
-fun IconTap(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = rx.secondary, size: Dp = 20.dp, reach: Dp = 44.dp, enabled: Boolean = true) = Box(
-    modifier.size(reach).clip(CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center,
-) { Icon(icon, null, Modifier.size(size).alpha(if (enabled) 1f else 0.35f), tint = tint) }
+fun IconTap(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, tint: Color = rx.secondary, size: Dp = 20.dp, reach: Dp = 44.dp, enabled: Boolean = true) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        modifier.size(reach).clip(CircleShape).clickable(source, LocalIndication.current, enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label }, contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, Modifier.springy(source, 0.8f).size(size).alpha(if (enabled) 1f else 0.35f), tint = tint) }
+}
 
 /** A wide button. The main one of a screen is solid ink on paper, and the rest stay quiet. */
 @Composable
@@ -217,23 +221,27 @@ fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
         main -> rx.page
         else -> rx.content
     }
+    val fill by animateColorAsState(back.copy(alpha = if (enabled) back.alpha else 0.4f), moving(Motion.tint()), label = "button")
+    val words by animateColorAsState(ink, moving(Motion.tint()), label = "button ink")
     Row(
-        modifier.springy(source, 0.97f).heightIn(min = height).clip(CircleShape).background(back.copy(alpha = if (enabled) back.alpha else 0.4f))
+        modifier.springy(source, 0.96f).heightIn(min = height).clip(CircleShape).background(fill)
             .clickable(source, null, enabled, role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
-        if (icon != null) Icon(icon, null, Modifier.padding(end = 9.dp).size(19.dp), tint = ink)
-        Text(text, color = ink, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+        if (icon != null) Icon(icon, null, Modifier.padding(end = 9.dp).size(19.dp), tint = words)
+        Swap(text, from = 0.96f) { Text(it, color = words, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
     }
 }
 
 /** A choice that can be on or off, in a row of them. */
 @Composable
 fun Chip(text: String, on: Boolean, onClick: () -> Unit, icon: ImageVector? = null) {
-    val back by animateColorAsState(if (on) rx.content else rx.control, label = "chip")
-    val ink by animateColorAsState(if (on) rx.page else rx.content, label = "chip ink")
+    val source = remember { MutableInteractionSource() }
+    val tap = LocalTap.current
+    val back by animateColorAsState(if (on) rx.content else rx.control, moving(Motion.tint()), label = "chip")
+    val ink by animateColorAsState(if (on) rx.page else rx.content, moving(Motion.tint()), label = "chip ink")
     Row(
-        Modifier.clip(CircleShape).background(back).clickable(role = Role.RadioButton, onClick = onClick).padding(horizontal = 13.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.springy(source, 0.94f).clip(CircleShape).background(back).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(false); onClick() }.padding(horizontal = 13.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, Modifier.padding(end = 6.dp).size(15.dp), tint = ink)
         Text(text, color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1)
@@ -242,15 +250,29 @@ fun Chip(text: String, on: Boolean, onClick: () -> Unit, icon: ImageVector? = nu
 
 /** One of a few, side by side, with the choice sliding between them. */
 @Composable
-fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) = Row(
-    modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(rx.strokeSubtle).padding(3.dp),
-) {
-    options.forEach { (v, label) ->
-        val on = v == selected
-        val back by animateColorAsState(if (on) (if (rx.isDark) rx.pressed else Color.White) else Color.Transparent, label = "segment")
-        Box(
-            Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(back).clickable(role = Role.RadioButton) { onSelect(v) }.padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center,
-        ) { Text(label, color = if (on) rx.content else rx.secondary, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1, softWrap = false, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(9.sp, 14.sp, 0.5.sp)) }
+fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    val i = options.indexOfFirst { it.first == selected }
+    val slide = rememberSlide(i.coerceAtLeast(0).toFloat())
+    val thumb = if (rx.isDark) rx.pressed else Color.White
+    val tap = LocalTap.current
+    Row(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(rx.strokeSubtle).padding(3.dp).drawBehind {
+            if (i < 0) return@drawBehind
+            val w = size.width / options.size
+            val left = if (layoutDirection == LayoutDirection.Rtl) options.size - 1 - slide.end else slide.start
+            drawRoundRect(thumb, Offset(left * w, 0f), Size((slide.end - slide.start + 1) * w, size.height), CornerRadius(10.dp.toPx()))
+        },
+    ) {
+        options.forEach { (v, label) -> Segment(label, v == selected, Modifier.weight(1f)) { if (v != selected) tap(false); onSelect(v) } }
+    }
+}
+
+@Composable
+private fun Segment(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val ink by animateColorAsState(if (on) rx.content else rx.secondary, moving(Motion.tint()), label = "segment")
+    Box(modifier.clip(RoundedCornerShape(10.dp)).selectable(on, source, null, role = Role.RadioButton, onClick = onClick).padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
+        Text(label, Modifier.springy(source, 0.92f), color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1, softWrap = false, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(9.sp, 14.sp, 0.5.sp))
     }
 }
 
@@ -289,12 +311,12 @@ fun Menu(open: Boolean, onClose: () -> Unit, offset: DpOffset = DpOffset(0.dp, 6
 
 // ---- Settings rows ----
 
-/** A rounded card that holds rows, with hairlines between them. */
+/** A rounded card that holds rows, with hairlines between them. A [fluid] one gains and loses rows. */
 @Composable
-fun Group(title: String? = null, footer: String? = null, modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+fun Group(title: String? = null, footer: String? = null, modifier: Modifier = Modifier, fluid: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier.cascade().fillMaxWidth().padding(bottom = 24.dp)) {
         if (title != null) Text(title, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp), color = rx.secondary, modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
-        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(rx.card), content = content)
+        Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(rx.card).then(if (fluid && animated()) Modifier.animateContentSize(Motion.size()) else Modifier), content = content)
         if (footer != null) Text(footer, style = MaterialTheme.typography.bodySmall, color = rx.tertiary, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 9.dp))
     }
 }
@@ -305,14 +327,14 @@ fun RowDivider(inset: Dp = 16.dp) = HorizontalDivider(Modifier.padding(start = i
 @Composable
 fun SettingRow(
     title: String, subtitle: String? = null, icon: @Composable (() -> Unit)? = null, value: String? = null, onClick: (() -> Unit)? = null,
-    chevron: Boolean = onClick != null, danger: Boolean = false, trailing: @Composable (RowScope.() -> Unit)? = null,
+    chevron: Boolean = onClick != null, danger: Boolean = false, source: MutableInteractionSource = remember { MutableInteractionSource() }, trailing: @Composable (RowScope.() -> Unit)? = null,
 ) {
     Row(
-        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+        Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(source, LocalIndication.current, onClick = onClick) else Modifier).heightIn(min = 54.dp).padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
-            icon()
+            Box(Modifier.springy(source, 0.9f)) { icon() }
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
@@ -321,28 +343,58 @@ fun SettingRow(
         }
         if (value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 170.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (trailing != null) trailing()
-        if (chevron) Icon(Glyphs.ChevronRight, null, Modifier.padding(start = 6.dp).size(17.dp), tint = rx.tertiary)
+        if (chevron) Icon(Glyphs.ChevronRight, null, Modifier.leaning(source).padding(start = 6.dp).size(17.dp), tint = rx.tertiary)
+    }
+}
+
+/** A switch whose thumb leans the way it will go while it's held. [row] is what else presses it, such as the row it's in. */
+@Composable
+fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, row: MutableInteractionSource? = null) {
+    val own = remember { MutableInteractionSource() }
+    val touched by own.collectIsPressedAsState()
+    val rowTouched by (row ?: own).collectIsPressedAsState()
+    val at = animateFloatAsState(if (checked) 1f else 0f, moving(spring(0.74f, 640f)), label = "toggle")
+    val held = animateFloatAsState(if (touched || rowTouched) 1f else 0f, moving(spring(0.8f, 900f)), label = "held")
+    val tap = LocalTap.current
+    val off = rx.pressed
+    val on = rx.accent
+    val thumbOff = if (rx.isDark) rx.secondary else Color.White
+    val thumbOn = rx.onAccent
+    Canvas(modifier.toggleable(checked, own, null, role = Role.Switch) { tap(false); onChange(it) }.minimumInteractiveComponentSize().size(50.dp, 30.dp)) {
+        val k = at.value
+        val tone = k.coerceIn(0f, 1f)
+        drawRoundRect(lerp(off, on, tone), cornerRadius = CornerRadius(size.height / 2))
+        val inset = 3.5.dp.toPx()
+        val tall = size.height - inset * 2
+        val wide = tall + 5.dp.toPx() * held.value
+        val x = inset + (size.width - inset * 2 - wide) * k
+        drawRoundRect(lerp(thumbOff, thumbOn, tone), Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - x - wide else x, inset), Size(wide, tall), CornerRadius(tall / 2))
     }
 }
 
 @Composable
-fun Toggle(checked: Boolean, onChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier) = Switch(
-    checked, onChange, modifier,
-    colors = SwitchDefaults.colors(
-        checkedThumbColor = rx.onAccent, checkedTrackColor = rx.accent, checkedBorderColor = Color.Transparent,
-        uncheckedThumbColor = if (rx.isDark) rx.secondary else Color.White, uncheckedTrackColor = rx.pressed, uncheckedBorderColor = Color.Transparent,
-    ),
-)
-
-@Composable
-fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) =
-    SettingRow(title, subtitle, onClick = { onChange(!checked) }, chevron = false) { Toggle(checked, onChange, Modifier.padding(start = 12.dp)) }
+fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val tap = LocalTap.current
+    SettingRow(title, subtitle, onClick = { tap(false); onChange(!checked) }, chevron = false, source = source) { Toggle(checked, onChange, Modifier.padding(start = 12.dp), source) }
+}
 
 @Composable
 fun <T> ChoiceRows(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) = options.forEachIndexed { i, (v, label) ->
     if (i > 0) RowDivider()
-    SettingRow(label, onClick = { onSelect(v) }, chevron = false) {
-        if (v == selected) Icon(Glyphs.Check, "Selected", Modifier.size(19.dp), tint = rx.accent)
+    val tap = LocalTap.current
+    SettingRow(label, onClick = { if (v != selected) tap(false); onSelect(v) }, chevron = false) { Tick(v == selected) }
+}
+
+/** A row that copies something, and says so where it was tapped. */
+@Composable
+fun CopyRow(title: String, subtitle: String? = null, onCopy: () -> Unit) {
+    var times by remember { mutableIntStateOf(0) }
+    var done by remember { mutableStateOf(false) }
+    val tap = LocalTap.current
+    LaunchedEffect(times) { if (times > 0) { done = true; kotlinx.coroutines.delay(1_500); done = false } }
+    SettingRow(title, subtitle, chevron = false, onClick = { tap(false); onCopy(); times++ }) {
+        SwapIcon(if (done) Glyphs.Check else Glyphs.Copy, if (done) rx.success else rx.secondary, Modifier.padding(start = 12.dp).size(19.dp))
     }
 }
 
@@ -353,7 +405,7 @@ fun <T> MenuRow(title: String, options: List<Pair<T, String>>, selected: T, subt
     SettingRow(title, subtitle, onClick = { open = true }, chevron = false) {
         Box {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(options.firstOrNull { it.first == selected }?.second.orEmpty(), Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1)
+                Swap(options.firstOrNull { it.first == selected }?.second.orEmpty(), Modifier.padding(start = 12.dp), 0.94f) { Text(it, style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1) }
                 Icon(Glyphs.UpDown, null, Modifier.padding(start = 6.dp).size(14.dp), tint = rx.tertiary)
             }
             Menu(open, { open = false }) { options.forEach { (v, label) -> item(label, if (v == selected) Glyphs.Check else null) { onSelect(v) } } }
@@ -371,13 +423,15 @@ fun <T> SegmentRow(title: String, options: List<Pair<T, String>>, selected: T, o
 @Composable
 fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int = 0, show: (Float) -> String, live: Boolean = false, onChange: (Float) -> Unit) {
     var at by remember(value) { mutableFloatStateOf(value) }
+    val tap = LocalTap.current
     Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
         Row {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
             Text(show(at), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = rx.secondary)
         }
         Slider(
-            at, { v -> at = v; if (live) onChange(v) }, valueRange = range, steps = steps, onValueChangeFinished = { onChange(at) },
+            // Each stop can be felt. A slider without them, or with too many to tell apart, stays quiet.
+            at, { v -> if (steps in 1..50 && v != at) tap(false); at = v; if (live) onChange(v) }, valueRange = range, steps = steps, onValueChangeFinished = { onChange(at) },
             colors = SliderDefaults.colors(thumbColor = rx.accent, activeTrackColor = rx.accent, inactiveTrackColor = rx.pressed, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
         )
     }

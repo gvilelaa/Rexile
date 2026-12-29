@@ -125,7 +125,7 @@ val Sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 fun RexileTheme(term: TermTheme, dark: Boolean, tint: Boolean, content: @Composable () -> Unit) {
     val base = if (tint && term.isDark == dark) term else Themes.builtIn[if (dark) 0 else 1]
     val tokens = remember(base) { Tokens(base) }
-    CompositionLocalProvider(LocalTermTheme provides term, LocalTokens provides tokens, LocalMotion provides motionEnabled()) {
+    CompositionLocalProvider(LocalTermTheme provides term, LocalTokens provides tokens) {
         MaterialTheme(
             colorScheme = remember(tokens) { scheme(tokens) }, typography = type,
             shapes = Shapes(extraSmall = RoundedCornerShape(16.dp), small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(28.dp)),

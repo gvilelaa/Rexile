@@ -126,7 +126,7 @@ fun ScannerScreen(c: Controller) {
                 },
                 modifier = Modifier.fillMaxSize(),
             )
-            Finder(wrong != null)
+            Finder(wrong != null, done)
         } else Column(Modifier.align(Alignment.Center).padding(horizontal = 32.dp).widthIn(max = 380.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Mascot(120.dp, lively = true)
             Text("Point the camera at the code", Modifier.padding(top = 22.dp).semantics { heading() }, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmall)
@@ -139,7 +139,7 @@ fun ScannerScreen(c: Controller) {
         RoundButton(Glyphs.Close, "Close", { c.back() }, Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(12.dp), size = 44.dp, container = Color.Black.copy(alpha = 0.5f), tint = Color.White)
         Column(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(horizontal = 24.dp).padding(bottom = 12.dp).widthIn(max = 420.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (granted) Column(Modifier.clip(RoundedCornerShape(24.dp)).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 20.dp, vertical = 14.dp).semantics { liveRegion = LiveRegionMode.Polite }, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(wrong ?: "Scan the code on your computer", color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall)
+                Swap(wrong ?: "Scan the code on your computer", Modifier.shake(wrong), 0.96f) { Text(it, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall) }
                 Text("rex server tailscale pair", Modifier.padding(top = 3.dp), color = Color.White.copy(alpha = 0.75f), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
             }
             TextButton({
@@ -154,14 +154,15 @@ fun ScannerScreen(c: Controller) {
 /** Any web address can be in a code. Only Rex's own links, and computers on a tailnet, connect without a second look. */
 private fun fromRex(text: String, link: RexLink) = text.trim().startsWith("rex://") || link is RexLink.Server && runCatching { Address.candidates(link.address) }.getOrDefault(emptyList()).any { it is Address.Web && Address.isTailnet(it.host) }
 
-/** Four corners around a clear window, with the rest of the picture dimmed. They close in for a moment at a wrong code. */
+/** Four corners around a clear window, with the rest of the picture dimmed. They close in for a moment at a wrong code, and
+ * on the right one as the screen leaves. */
 @Composable
-private fun Finder(wrong: Boolean) {
+private fun Finder(wrong: Boolean, done: Boolean) {
     val moving = animated()
     val open = remember { Animatable(if (moving) 0f else 1f) }
     LaunchedEffect(Unit) { open.animateTo(1f, spring(0.62f, 220f)) }
-    val color by animateColorAsState(if (wrong) Color(0xFFFFB4A8) else Color.White, label = "corners")
-    val squeeze by animateFloatAsState(if (wrong && moving) 0.94f else 1f, spring(0.4f, 500f), label = "squeeze")
+    val color by animateColorAsState(if (done) Color(0xFF8EE6B0) else if (wrong) Color(0xFFFFB4A8) else Color.White, label = "corners")
+    val squeeze by animateFloatAsState(if (!moving) 1f else if (done) 0.86f else if (wrong) 0.94f else 1f, spring(0.4f, 500f), label = "squeeze")
     Canvas(Modifier.fillMaxSize().clearAndSetSemantics {}) {
         val side = minOf(size.width * 0.68f, size.height * 0.5f, 300.dp.toPx()) * (0.86f + 0.14f * open.value) * squeeze
         val at = Offset(center.x - side / 2, center.y - side / 2 - 30.dp.toPx())

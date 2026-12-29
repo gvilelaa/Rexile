@@ -13,9 +13,12 @@ import android.util.Size
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -137,11 +140,13 @@ fun AttachSheet(onClose: () -> Unit, onPicked: (List<Uri>) -> Unit) {
 }
 
 @Composable
-private fun SheetRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, onClick: () -> Unit) =
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, Modifier.size(20.dp), tint = rx.secondary)
+private fun SheetRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Row(Modifier.fillMaxWidth().clickable(source, LocalIndication.current, onClick = onClick).padding(horizontal = 18.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.springy(source, 0.8f).size(20.dp), tint = rx.secondary)
         Text(title, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
     }
+}
 
 @Composable
 internal fun Thumbnail(uri: Uri, size: androidx.compose.ui.unit.Dp = 104.dp, onClick: () -> Unit) {
@@ -149,8 +154,9 @@ internal fun Thumbnail(uri: Uri, size: androidx.compose.ui.unit.Dp = 104.dp, onC
     val picture by produceState<android.graphics.Bitmap?>(null, uri) {
         value = withContext(Dispatchers.IO) { runCatching { context.contentResolver.loadThumbnail(uri, Size(288, 288), null) }.getOrNull() }
     }
-    Box(Modifier.size(size).clip(RoundedCornerShape(10.dp)).background(rx.control).clickable(onClick = onClick).semantics { contentDescription = "Attach this" }) {
-        picture?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+    val source = remember { MutableInteractionSource() }
+    Box(Modifier.size(size).springy(source, 0.92f).clip(RoundedCornerShape(10.dp)).background(rx.control).clickable(source, LocalIndication.current, onClick = onClick).semantics { contentDescription = "Attach this" }) {
+        picture?.let { p -> Image(remember(p) { p.asImageBitmap() }, null, Modifier.play(Unit, tween(200), first = true) { k -> alpha = k; scaleX = 1.06f - 0.06f * k; scaleY = scaleX }.fillMaxSize(), contentScale = ContentScale.Crop) }
     }
 }
 

@@ -4,10 +4,12 @@ import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,7 +27,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -178,21 +182,39 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
 
     // Folded and open are one layout with other margins, so that the field keeps its focus between them.
     val open = focused || opening || files.isNotEmpty() || progress != null || error != null
-    val side by animateDpAsState(if (open) 14.dp else 46.dp, label = "side")
-    val under by animateDpAsState(if (open) 46.dp else 0.dp, label = "under")
-    val pull = remember { floatArrayOf(0f) }
-    Floating(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(top = 6.dp), RoundedCornerShape(if (open) 26.dp else 24.dp), elevation = 10.dp) {
-        Column(Modifier.animateContentSize().padding(4.dp)) {
+    val side by animateDpAsState(if (open) 14.dp else 46.dp, moving(Motion.size()), label = "side")
+    val under by animateDpAsState(if (open) 46.dp else 0.dp, moving(Motion.size()), label = "under")
+    val corner by animateDpAsState(if (open) 26.dp else 24.dp, moving(Motion.size()), label = "corner")
+    // The card follows the finger that closes it, or springs back.
+    var sag by remember { mutableFloatStateOf(0f) }
+    var dragged by remember { mutableStateOf(false) }
+    val down = animateFloatAsState(sag, if (dragged) snap() else moving(spring(0.6f, 480f)), label = "sag")
+    val tap = LocalTap.current
+    var sent by remember { mutableIntStateOf(0) }
+    Floating(
+        // Only its picture comes up. It has its place from the first frame, because the terminal counts on it.
+        Modifier.play(Unit, spring(0.8f, 420f), first = true) { k -> translationY = (1f - k) * 36.dp.toPx(); alpha = (k * 1.6f).coerceIn(0f, 1f); compositingStrategy = CompositingStrategy.ModulateAlpha }
+            .graphicsLayer { translationY = down.value }.fillMaxWidth().padding(horizontal = 8.dp).padding(top = 6.dp),
+        RoundedCornerShape(corner), elevation = 10.dp,
+    ) {
+        Column(Modifier.animateContentSize(moving(Motion.size())).padding(4.dp)) {
             if (open) Box(
                 Modifier.fillMaxWidth().height(18.dp).semantics { contentDescription = "Drag down to close the composer" }
                     .pointerInput(Unit) {
-                        detectVerticalDragGestures({ pull[0] = 0f }, { if (pull[0] > 24.dp.toPx()) closing() }) { change, d ->
+                        val far = 24.dp.toPx()
+                        var pull = 0f
+                        detectVerticalDragGestures({ pull = 0f; dragged = true }, { dragged = false; sag = 0f; if (pull > far) closing() }, { dragged = false; sag = 0f }) { change, d ->
                             change.consume()
-                            pull[0] += d
+                            if (pull <= far && pull + d > far) tap(false)
+                            pull += d
+                            sag = if (pull > 0) pull * 0.7f else pull * 0.15f
                         }
                     },
                 contentAlignment = Alignment.Center,
-            ) { Box(Modifier.size(36.dp, 4.dp).clip(CircleShape).background(rx.stroke)) }
+            ) {
+                val wide by animateDpAsState(if (dragged) 46.dp else 36.dp, moving(Motion.pop()), label = "grip")
+                Box(Modifier.size(wide, 4.dp).clip(CircleShape).background(rx.stroke))
+            }
             suggested?.takeIf { s -> s !in files }?.let { s ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Thumbnail(s, 44.dp) { add(listOf(s)); suggested = null }
@@ -202,17 +224,21 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                 }
             }
             if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                files.forEach { f ->
+                files.forEach { f -> key(f) {
                     val name = remember(f) { displayName(context, f) }
-                    Row(Modifier.clip(CircleShape).background(rx.control).padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.popIn().clip(CircleShape).background(rx.control).padding(start = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Glyphs.Clip, null, Modifier.size(14.dp), tint = rx.secondary)
                         Text(name, Modifier.padding(start = 7.dp).widthIn(max = 170.dp), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                         IconTap(Glyphs.Close, "Remove $name", { files.remove(f) }, size = 14.dp, reach = 34.dp)
                     }
-                }
+                } }
             }
-            progress?.let { LinearProgressIndicator({ it }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) }
-            error?.let { Text(it, Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = rx.danger, style = MaterialTheme.typography.bodySmall) }
+            // Text alone is there in no time, and a bar that comes and goes would only push the card about.
+            progress?.takeIf { files.isNotEmpty() }?.let { p ->
+                val f = animateFloatAsState(p, moving(tween(260, easing = LinearOutSlowInEasing)), label = "sending")
+                LinearProgressIndicator({ f.value }, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
+            }
+            error?.let { Text(it, Modifier.play(it, tween(380), first = true) { k -> translationX = 7.dp.toPx() * kotlin.math.sin(k * 6 * Math.PI.toFloat()) * (1f - k) }.padding(horizontal = 12.dp, vertical = 4.dp), color = rx.danger, style = MaterialTheme.typography.bodySmall) }
             Box(Modifier.fillMaxWidth()) {
                 BasicTextField(
                     text, { text = it },
@@ -231,14 +257,23 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                         }
                     },
                 )
-                RoundButton(Glyphs.Plus, "Add to message", { attaching = true }, Modifier.align(Alignment.BottomStart), size = 40.dp, container = rx.control)
+                val turn = animateFloatAsState(if (attaching) 45f else 0f, moving(spring(0.6f, 420f)), label = "attach")
+                RoundButton(Glyphs.Plus, "Add to message", { attaching = true }, Modifier.align(Alignment.BottomStart), size = 40.dp, container = rx.control, iconModifier = Modifier.graphicsLayer { rotationZ = turn.value })
                 val ready = progress == null && (text.isNotBlank() || files.isNotEmpty())
+                val source = remember { MutableInteractionSource() }
+                val back by animateColorAsState(if (ready) rx.accent else rx.control, moving(Motion.tint()), label = "send")
+                val ink by animateColorAsState(if (ready) rx.onAccent else rx.tertiary, moving(Motion.tint()), label = "send ink")
                 Box(
-                    Modifier.align(Alignment.BottomEnd).size(40.dp).clip(CircleShape).background(if (ready) rx.accent else rx.control)
-                        .combinedClickable(enabled = ready, role = Role.Button, onLongClickLabel = "Insert without Return", onLongClick = { send(false) }) { send(true) }
+                    Modifier.align(Alignment.BottomEnd).springy(source, 0.88f).pop(ready, ready).size(40.dp).clip(CircleShape).background(back)
+                        .combinedClickable(source, LocalIndication.current, enabled = ready, role = Role.Button, onLongClickLabel = "Insert without Return", onLongClick = { tap(true); sent++; send(false) }) { tap(false); sent++; send(true) }
                         .semantics { contentDescription = "Send" },
                     contentAlignment = Alignment.Center,
-                ) { Icon(Glyphs.ArrowUp, null, Modifier.size(20.dp), tint = if (ready) rx.onAccent else rx.tertiary) }
+                ) {
+                    // The arrow leaves with the message, and the next one comes up from below.
+                    Icon(Glyphs.ArrowUp, null, Modifier.play(sent, tween(420, easing = LinearEasing)) { k ->
+                        translationY = 34.dp.toPx() * if (k < 0.45f) -(k / 0.45f) * (k / 0.45f) else (1f - (k - 0.45f) / 0.55f).let { it * it * it }
+                    }.size(20.dp), tint = ink)
+                }
             }
         }
     }

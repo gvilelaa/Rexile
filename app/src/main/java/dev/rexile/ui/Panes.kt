@@ -2,6 +2,8 @@ package dev.rexile.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.TransformOrigin
 import dev.rexile.data.EdgeColor
 import dev.rexile.data.EdgeMotion
@@ -88,7 +90,9 @@ private fun Dividers(hub: HostHub, sessionId: String, layout: LayoutNode, live: 
                 },
                 contentAlignment = Alignment.Center,
             ) {
-                if (grip || held) Box((if (s.horizontal) Modifier.size(4.dp, 30.dp) else Modifier.size(30.dp, 4.dp)).clip(CircleShape).background(if (held) rx.accent else rx.tertiary))
+                val long by animateDpAsState(if (held) 48.dp else 30.dp, moving(Motion.pop()), label = "grip")
+                val color by animateColorAsState(if (held) rx.accent else rx.tertiary, moving(Motion.tint()), label = "grip color")
+                if (grip || held) Box((if (s.horizontal) Modifier.size(4.dp, long) else Modifier.size(long, 4.dp)).clip(CircleShape).background(color))
             }
         }
     }
@@ -294,13 +298,17 @@ fun ArrangeSheet(c: Controller, p: Controller.Place, onClose: () -> Unit) {
 }
 
 @Composable
-private fun Tool(label: String, icon: ImageVector, modifier: Modifier, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) = Column(
-    modifier.clip(RoundedCornerShape(16.dp)).background(rx.control).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(vertical = 12.dp).alpha(if (enabled) 1f else 0.35f),
-    horizontalAlignment = Alignment.CenterHorizontally,
-) {
-    val color = if (danger) rx.danger else rx.content
-    Icon(icon, null, Modifier.size(20.dp), tint = color)
-    Text(label, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1)
+private fun Tool(label: String, icon: ImageVector, modifier: Modifier, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val shown by animateFloatAsState(if (enabled) 1f else 0.35f, moving(Motion.tint()), label = "tool")
+    Column(
+        modifier.springy(source, 0.93f).clip(RoundedCornerShape(16.dp)).background(rx.control).clickable(source, LocalIndication.current, enabled, role = Role.Button, onClick = onClick).padding(vertical = 12.dp).alpha(shown),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        val color = if (danger) rx.danger else rx.content
+        SwapIcon(icon, color, Modifier.size(20.dp))
+        Swap(label, Modifier.padding(top = 6.dp), 0.96f) { Text(it, style = MaterialTheme.typography.labelMedium, color = color, maxLines = 1) }
+    }
 }
 
 @Composable
@@ -353,8 +361,14 @@ private fun PaneMap(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focus
             }
         }
         if (drop != null) tiled[drop.target]?.let { drop.area(it) }?.let { a ->
-            Box(Modifier.zIndex(2f).offset(w * a.x, h * a.y).size(w * a.w, h * a.h).padding(4.dp).clip(RoundedCornerShape(12.dp)).background(rx.accent.copy(alpha = 0.22f)).border(2.dp, rx.accent, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                Icon(if (drop is Drop.Swap) Glyphs.Swap else Glyphs.Plus, null, Modifier.size(22.dp), tint = rx.accent)
+            // It glides to the next place that would take the pane.
+            val spec = moving(spring<Dp>(0.84f, 700f))
+            val x by animateDpAsState(w * a.x, spec, label = "drop x")
+            val y by animateDpAsState(h * a.y, spec, label = "drop y")
+            val wide by animateDpAsState(w * a.w, spec, label = "drop w")
+            val tall by animateDpAsState(h * a.h, spec, label = "drop h")
+            Box(Modifier.zIndex(2f).offset(x, y).size(wide.coerceAtLeast(0.dp), tall.coerceAtLeast(0.dp)).play(Unit, tween(140), first = true) { k -> alpha = k }.padding(4.dp).clip(RoundedCornerShape(12.dp)).background(rx.accent.copy(alpha = 0.22f)).border(2.dp, rx.accent, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                SwapIcon(if (drop is Drop.Swap) Glyphs.Swap else Glyphs.Plus, rx.accent, Modifier.size(22.dp))
             }
         }
         tab.layout?.let { if (held == null) Dividers(hub, s.id, it, live, w, h, grip = true) }
@@ -369,10 +383,10 @@ private fun MapPane(p: Pane, r: Rect4, w: Dp, h: Dp, on: Boolean, info: dev.rexi
     val shape = RoundedCornerShape(13.dp)
     val back = Color(LocalTermTheme.current.background)
     // Follows a finger exactly, and glides when the layout changes.
-    val glide = if (held) snap<Dp>() else spring(0.82f, Spring.StiffnessMediumLow)
+    val glide = if (held) snap<Dp>() else moving(spring(0.82f, Spring.StiffnessMediumLow))
     val x by animateDpAsState(if (finger != null) w * (finger.x - r.w / 2) else w * r.x, glide, label = "x")
     val y by animateDpAsState(if (finger != null) h * (finger.y - r.h / 2) else h * r.y, glide, label = "y")
-    val grow by animateFloatAsState(if (held) 0.62f else 1f, spring(0.7f, Spring.StiffnessMedium), label = "grow")
+    val grow by animateFloatAsState(if (held) 0.62f else 1f, moving(spring(0.7f, Spring.StiffnessMedium)), label = "grow")
     Column(
         Modifier.zIndex(if (held) 3f else if (p.floating) 1f else 0f).offset(x, y).size(w * r.w, h * r.h).graphicsLayer { scaleX = grow; scaleY = grow; alpha = if (held) 0.92f else if (p.minimized) 0.5f else 1f }
             .padding(3.dp).then(if (p.floating || held) Modifier.shadow(10.dp, shape) else Modifier).clip(shape).background(back)

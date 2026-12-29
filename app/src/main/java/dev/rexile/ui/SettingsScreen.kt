@@ -10,11 +10,20 @@ import android.provider.Settings as AndroidSettings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,13 +34,13 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,7 +73,9 @@ import dev.rexile.net.SshLink
 import dev.rexile.net.TailStatus
 import dev.rexile.term.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.roundToInt
@@ -164,9 +175,12 @@ private fun General(c: Controller, s: Settings, set: ((Settings) -> Settings) ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             icons.forEach { (id, icon) ->
                 val on = s.appIcon == id
-                Column(Modifier.clip(MaterialTheme.shapes.medium).clickable { setIcon(c, id); set { it.copy(appIcon = id) } }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                val source = remember { MutableInteractionSource() }
+                val tap = LocalTap.current
+                val edge by animateColorAsState(if (on) rx.accent else Color.Transparent, moving(Motion.tint()), label = "icon")
+                Column(Modifier.springy(source, 0.9f).pop(on, on).selectable(on, source, null, role = Role.RadioButton) { tap(false); setIcon(c, id); set { it.copy(appIcon = id) } }.padding(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     val image = remember(id) { c.context.getDrawable(icon.second)!!.toBitmap(180, 180).asImageBitmap() }
-                    Box(Modifier.border(2.5.dp, if (on) rx.accent else Color.Transparent, CircleShape).padding(4.dp)) { Image(image, icon.first, Modifier.size(50.dp)) }
+                    Box(Modifier.border(2.5.dp, edge, CircleShape).padding(4.dp)) { Image(image, icon.first, Modifier.size(50.dp)) }
                     Text(icon.first, Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelSmall, color = if (on) rx.accent else rx.secondary)
                 }
             }
@@ -178,9 +192,9 @@ private fun General(c: Controller, s: Settings, set: ((Settings) -> Settings) ->
 private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     val access = rememberNotificationAccess(c)
     fun ask(on: Boolean) { if (on && !access.enabled) access.request() }
-    if (!access.enabled) Group {
+    Reveal(!access.enabled) { Group {
         SettingRow("Allow notifications in Android", "Rexile’s notifications are blocked on this device.", onClick = access.openSettings)
-    }
+    } }
     fun openChannel(id: String) = c.context.startActivity(
         Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, c.context.packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID, id),
     )
@@ -192,11 +206,11 @@ private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Se
     }
     @Composable fun kind(title: String, detail: String, on: Boolean, channel: String, change: (Boolean) -> Unit) {
         ToggleRow(title, on, detail, change)
-        if (on && access.enabled && channel in silent) SettingRow("$title doesn’t pop up", "Turn on pop-ups for it in Android’s settings", { Icon(Glyphs.Info, null, Modifier.size(20.dp), tint = rx.warning) }, onClick = { openChannel(channel) })
+        Reveal(on && access.enabled && channel in silent) { SettingRow("$title doesn’t pop up", "Turn on pop-ups for it in Android’s settings", { Icon(Glyphs.Info, null, Modifier.size(20.dp), tint = rx.warning) }, onClick = { openChannel(channel) }) }
     }
     Group("Agents and programs", footer = "Sent while Rexile is in the background. A tap opens the program’s tab.") {
         ToggleRow("Activity Notifications", s.notifyActivity, "When a program reports its status") { v -> set { it.copy(notifyActivity = v) }; ask(v) }
-        if (s.notifyActivity) {
+        Reveal(s.notifyActivity) {
             RowDivider()
             kind("Needs You", "It has a question or needs approval", s.notifyBlocked, Notifier.WAITING) { v -> set { it.copy(notifyBlocked = v) } }
             RowDivider()
@@ -211,7 +225,7 @@ private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Se
     Group("While you’re away", footer = if (s.keepConnected) "Android requires a notice while Rexile stays connected. You can hide it, and the others still arrive."
         else "Without Keep Connected, notifications stop 20 seconds after you leave Rexile.") {
         ToggleRow("Keep Connected", s.keepConnected, "Needed for notifications while you’re away. Uses more battery.") { v -> set { it.copy(keepConnected = v) } }
-        if (s.keepConnected) {
+        Reveal(s.keepConnected) {
             RowDivider()
             SettingRow("Hide the connection notice", "Turn off the Connection category in Android’s settings", onClick = { openChannel(Notifier.CONNECTION) })
         }
@@ -252,7 +266,7 @@ private fun Interface(s: Settings, set: ((Settings) -> Settings) -> Unit) {
     }
     Group("Panes on wide screens", "Tablets and unfolded phones show a tab’s panes side by side.") {
         ToggleRow("Highlight Active Pane Edges", s.activeEdge) { v -> set { it.copy(activeEdge = v) } }
-        if (s.activeEdge) {
+        Reveal(s.activeEdge) {
             RowDivider()
             MenuRow("Highlight Color", EdgeColor.entries.map { it to it.name }, s.activeEdgeColor) { v -> set { it.copy(activeEdgeColor = v) } }
             RowDivider()
@@ -373,10 +387,12 @@ private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
 @Composable
 private fun ThemeRow(c: Controller, t: TermTheme, selected: Boolean, onPick: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().clickable(onClick = onPick).padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-        ThemeSwatch(t, Modifier.width(112.dp))
+    val source = remember { MutableInteractionSource() }
+    val tap = LocalTap.current
+    Row(Modifier.fillMaxWidth().clickable(source, LocalIndication.current) { tap(false); onPick() }.padding(start = 14.dp, end = 6.dp, top = 9.dp, bottom = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        ThemeSwatch(t, Modifier.springy(source, 0.94f).width(112.dp))
         Text(t.name, Modifier.padding(start = 14.dp).weight(1f), style = MaterialTheme.typography.bodyLarge)
-        if (selected) Icon(Glyphs.Check, "Selected", Modifier.size(19.dp), tint = rx.accent)
+        Tick(selected)
         Box {
             IconTap(Glyphs.More, "Options for ${t.name}", { menu = true }, size = 18.dp)
             Menu(menu, { menu = false }) {
@@ -451,13 +467,17 @@ fun ThemeEditorScreen(c: Controller, at: Screen.ThemeEditor) {
             Field("Name", name, { name = it })
             FlowRow(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 (listOf("Background", "Foreground", "Cursor", "Cursor text", "Selection", "Selected text") + names).forEach { k ->
+                    val source = remember { MutableInteractionSource() }
+                    val on = picked == k
+                    val wide by animateDpAsState(if (on) 3.dp else 0.5.dp, moving(Motion.tint()), label = "swatch")
+                    val edge by animateColorAsState(if (on) rx.accent else rx.tertiary, moving(Motion.tint()), label = "swatch edge")
                     Box(
-                        Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color(of(k)))
-                            .border(if (picked == k) 3.dp else 0.5.dp, if (picked == k) rx.accent else rx.tertiary, RoundedCornerShape(12.dp)).clickable(onClickLabel = k) { picked = k },
+                        Modifier.springy(source, 0.88f).pop(on, on).size(42.dp).clip(RoundedCornerShape(12.dp)).background(Color(of(k)))
+                            .border(wide, edge, RoundedCornerShape(12.dp)).clickable(source, null, onClickLabel = k) { picked = k },
                     )
                 }
             }
-            Text(picked, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+            Swap(picked, Modifier.padding(top = 10.dp, bottom = 6.dp), 0.95f) { Text(it, style = MaterialTheme.typography.titleMedium) }
             Field("Hex color", colors[picked].orEmpty(), { colors[picked] = it }, "#1f8a56", error = if (parseHex(colors[picked].orEmpty()) == null) "Six hex digits, such as #1f8a56" else null)
             val v = of(picked)
             listOf("Red" to 16, "Green" to 8, "Blue" to 0).forEach { (label, shift) ->
@@ -587,16 +607,36 @@ private fun KeyBarPage(s: Settings, set: ((Settings) -> Settings) -> Unit) {
     val height = 52.dp
     var keys by remember(s.barKeys) { mutableStateOf(s.barKeys) }
     var held by remember { mutableStateOf<String?>(null) }
-    var pull by remember { mutableStateOf(0f) }
+    var pull by remember { mutableFloatStateOf(0f) }
+    var landing by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+    val still = !animated()
     val haptics = LocalView.current
-    Group("On the bar", "Drag to reorder. Double-tap Control, Alt or Shift on the bar to lock it, and slide up on a key for what its corner shows.") {
+    // The held row goes the rest of the way by itself, and stays on top until it's there.
+    fun letGo() {
+        landing = scope.launch {
+            if (!still) animate(pull, 0f, animationSpec = spring(0.7f, 600f)) { v, _ -> pull = v }
+            pull = 0f
+            held = null
+        }
+    }
+    Group("On the bar", "Drag to reorder. Double-tap Control, Alt or Shift on the bar to lock it, and slide up on a key for what its corner shows.", fluid = true) {
         keys.forEachIndexed { i, id ->
             val k = BarKey.of(id)?.takeIf { it != BarKey.Palette } ?: return@forEachIndexed
             androidx.compose.runtime.key(id) {
                 val on = held == id
+                // The others make room for it at their own pace.
+                val place = animateFloatAsState(i.toFloat(), if (on) snap() else moving(Motion.settle()), label = "place")
+                val lift = animateFloatAsState(if (on) 1f else 0f, moving(spring(0.7f, 600f)), label = "lift")
+                val back by animateColorAsState(if (on) rx.raised else rx.card, moving(Motion.tint()), label = "row")
                 Row(
-                    Modifier.zIndex(if (on) 1f else 0f).graphicsLayer { translationY = if (on) pull else 0f; shadowElevation = if (on) 12.dp.toPx() else 0f }.fillMaxWidth().height(height)
-                        .background(if (on) rx.raised else rx.card).padding(horizontal = 6.dp),
+                    Modifier.zIndex(if (on) 1f else 0f).graphicsLayer {
+                        translationY = if (on) pull else (place.value - i) * height.toPx()
+                        scaleX = 1f + 0.025f * lift.value
+                        scaleY = scaleX
+                        shadowElevation = 12.dp.toPx() * lift.value.coerceIn(0f, 1f)
+                    }.fillMaxWidth().height(height)
+                        .background(back).padding(horizontal = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     IconTap(Glyphs.Minus, "Remove ${k.title}", { set { it.copy(barKeys = it.barKeys - id) } }, tint = rx.danger, size = 18.dp)
@@ -609,7 +649,7 @@ private fun KeyBarPage(s: Settings, set: ((Settings) -> Settings) -> Unit) {
                                 CustomAccessibilityAction(label) { set { o -> o.copy(barKeys = o.barKeys.toMutableList().apply { add(i + by, removeAt(i)) }) }; true }
                             }
                         }.pointerInput(id) {
-                            detectDragGestures({ held = id; pull = 0f }, { held = null; set { it.copy(barKeys = keys) } }, { held = null; keys = s.barKeys }) { change, d ->
+                            detectDragGestures({ landing?.cancel(); held = id; pull = 0f }, { letGo(); set { it.copy(barKeys = keys) } }, { letGo(); keys = s.barKeys }) { change, d ->
                                 change.consume()
                                 pull += d.y
                                 val step = height.toPx()
@@ -629,8 +669,8 @@ private fun KeyBarPage(s: Settings, set: ((Settings) -> Settings) -> Unit) {
         }
     }
     val more = BarKey.entries.filter { it.id !in s.barKeys && it != BarKey.Palette }
-    if (more.isNotEmpty()) Group("More keys") {
-        more.forEachIndexed { i, k -> if (i > 0) RowDivider(); SettingRow(k.title, chevron = false, onClick = { set { it.copy(barKeys = it.barKeys + k.id) } }) { Icon(Glyphs.Plus, "Add", Modifier.size(19.dp), tint = rx.accent) } }
+    if (more.isNotEmpty()) Group("More keys", fluid = true) {
+        more.forEachIndexed { i, k -> if (i > 0) RowDivider(); key(k) { SettingRow(k.title, chevron = false, onClick = { set { it.copy(barKeys = it.barKeys + k.id) } }) { Icon(Glyphs.Plus, "Add", Modifier.size(19.dp), tint = rx.accent) } } }
     }
     Group { SettingRow("Reset to default", chevron = false, onClick = { set { it.copy(barKeys = Settings().barKeys) } }) }
 }
@@ -666,14 +706,14 @@ private fun ShortcutsPage(c: Controller) {
 
 @Composable
 private fun SearchField(value: String, onChange: (String) -> Unit, hint: String) = Row(
-    Modifier.fillMaxWidth().padding(bottom = 22.dp).clip(CircleShape).background(rx.card).height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
+    Modifier.cascade().fillMaxWidth().padding(bottom = 22.dp).clip(CircleShape).background(rx.card).height(46.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
     Icon(Glyphs.Search, null, Modifier.size(18.dp), tint = rx.secondary)
     BasicTextField(
         value, onChange, Modifier.weight(1f).padding(horizontal = 11.dp), singleLine = true, textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content), cursorBrush = SolidColor(rx.accent),
         decorationBox = { inner -> if (value.isEmpty()) Text(hint, color = rx.tertiary); inner() },
     )
-    if (value.isNotEmpty()) IconTap(Glyphs.Close, "Clear", { onChange("") }, size = 16.dp, reach = 40.dp)
+    if (value.isNotEmpty()) IconTap(Glyphs.Close, "Clear", { onChange("") }, Modifier.popIn(), size = 16.dp, reach = 40.dp)
 }
 
 @Composable
@@ -682,7 +722,7 @@ private fun GroupsPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
     var naming by remember { mutableStateOf(false) }
     fun edit(id: String, f: (ShortcutGroup) -> ShortcutGroup) = set { o -> o.copy(shortcutGroups = o.shortcutGroups.map { if (it.id == id) f(it) else it }) }
     s.shortcutGroups.forEach { g ->
-        Group(g.name) {
+        Group(g.name, fluid = true) {
             g.items.forEachIndexed { i, item ->
                 if (i > 0) RowDivider()
                 SettingRow(item.label, value = if (item.text) "Types “${item.send}”${if (item.enter) " ⏎" else ""}" else item.send) {
@@ -767,14 +807,12 @@ private fun SshPage(c: Controller) {
     var error by remember { mutableStateOf<String?>(null) }
     var curve by remember { mutableStateOf(DeviceKey.Curve.P256) }
     var creating by remember { mutableStateOf(false) }
-    var copied by remember(version) { mutableStateOf(false) }
-    LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(2_000); copied = false } }
     Group("This device’s key", "Android Keystore holds the private key. P-384 is available on devices that support it.") {
         if (device) {
             val line = remember(version) { DeviceKey.publicLine() }
             Text(line, Modifier.padding(16.dp), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
             RowDivider()
-            SettingRow(if (copied) "Copied" else "Copy public key", "Add it to ~/.ssh/authorized_keys on the server", chevron = false, onClick = { c.copy(line); copied = true })
+            CopyRow("Copy public key", "Add it to ~/.ssh/authorized_keys on the server") { c.copy(line) }
             RowDivider()
             SettingRow("Delete key", chevron = false, danger = true, onClick = {
                 c.confirm = Confirm("Delete this SSH key?", "You’ll need another way to sign in to computers that use this key.", "Delete") {
@@ -886,10 +924,10 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
                 var slow by remember { mutableStateOf(false) }
                 LaunchedEffect(ts.backend) { slow = false; delay(15_000); slow = true }
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spinner(Modifier.size(18.dp), rx.accent, 2.dp)
                     Text(if (ts.backend == "Starting") "Connecting to your tailnet…" else "Starting…", Modifier.padding(start = 12.dp), color = rx.secondary)
                 }
-                if (slow) {
+                Reveal(slow) {
                     val network by c.graph.network.collectAsStateWithLifecycle()
                     Group {
                         SettingRow("This is taking a while", if (!network) "The phone has no internet connection." else ts.log.lastOrNull() ?: "Tailscale hasn’t said why.")
@@ -939,7 +977,7 @@ private fun DiagnosticsPage(c: Controller) {
     val network by c.graph.network.collectAsStateWithLifecycle()
     val forwards by c.graph.activeForwards.collectAsStateWithLifecycle()
     Group(footer = "The report has versions, addresses and connection errors. It has no passwords, keys or terminal text.") {
-        SettingRow("Copy debug info", chevron = false, onClick = { c.copy(c.debugInfo()) })
+        CopyRow("Copy debug info") { c.copy(c.debugInfo()) }
     }
     Group("This phone") {
         SettingRow("Network", value = if (network) "Available" else "None")
@@ -972,7 +1010,7 @@ private fun DiagnosticsPage(c: Controller) {
     if (ts.log.isNotEmpty()) Group("Tailscale log") {
         Text(ts.log.takeLast(60).joinToString("\n"), Modifier.padding(14.dp), fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 14.sp)
         RowDivider()
-        SettingRow("Copy log", chevron = false, onClick = { c.copy(ts.log.joinToString("\n")) })
+        CopyRow("Copy log") { c.copy(ts.log.joinToString("\n")) }
     }
 }
 
@@ -980,14 +1018,14 @@ private fun DiagnosticsPage(c: Controller) {
 private fun AboutPage(c: Controller) {
     Box(Modifier.fillMaxWidth().padding(bottom = 14.dp).clip(MaterialTheme.shapes.extraLarge).height(210.dp), contentAlignment = Alignment.Center) {
         Aurora(rx.isDark, Modifier.matchParentSize(), moving = animated())
-        Mascot(140.dp, lively = true)
+        Pet(140.dp)
     }
     Column(Modifier.fillMaxWidth().padding(bottom = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text("Rexile", style = MaterialTheme.typography.headlineMedium)
         Text("${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}", style = MaterialTheme.typography.bodySmall, color = rx.secondary)
     }
     Group(footer = "Rexile is an independent client for Rex servers. Superlogical didn’t make it and doesn’t endorse it. It has no account, no analytics and no crash reporting, and connects only to the servers you add.") {
-        SettingRow("Copy version info", chevron = false, onClick = { c.copy("Rexile ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}), ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})") })
+        CopyRow("Copy version info") { c.copy("Rexile ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}), ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})") }
     }
     Group("Open source") {
         listOf(

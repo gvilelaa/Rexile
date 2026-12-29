@@ -1,10 +1,16 @@
 package dev.rexile.ui
 
 import android.view.HapticFeedbackConstants
+import androidx.compose.animation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +24,7 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -69,12 +76,16 @@ fun Modifier.dropTarget(drag: NewDrag, key: String, action: () -> Unit): Modifie
 
 /** A tap opens the menu of new things. A drag carries a new tab to a session. */
 @Composable
-fun AddButton(drag: NewDrag, onTap: () -> Unit) {
+fun AddButton(drag: NewDrag, open: Boolean, onTap: () -> Unit) {
     val view = LocalView.current
     val tap by rememberUpdatedState(onTap)
     var origin by remember { mutableStateOf(Offset.Zero) }
     val carrying = drag.at != null
-    Floating(Modifier.onGloballyPositioned { origin = it.positionInRoot() }, elevation = 6.dp) {
+    // An eighth of a turn makes the plus a cross.
+    val turn = animateFloatAsState(if (carrying || open) 45f else 0f, moving(spring(0.6f, 420f)), label = "add")
+    var held by remember { mutableStateOf(false) }
+    val give = animateFloatAsState(if (held) 0.9f else 1f, moving(spring(0.5f, 700f)), label = "add press")
+    Floating(Modifier.graphicsLayer { scaleX = give.value; scaleY = give.value }.onGloballyPositioned { origin = it.positionInRoot() }, elevation = 6.dp) {
         Box(
             Modifier.size(50.dp)
                 .semantics {
@@ -86,6 +97,7 @@ fun AddButton(drag: NewDrag, onTap: () -> Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown()
                         down.consume()
+                        held = true
                         var moved = false
                         try {
                             while (true) {
@@ -106,21 +118,25 @@ fun AddButton(drag: NewDrag, onTap: () -> Unit) {
                                 }
                             }
                         } finally {
+                            held = false
                             drag.at = null
                         }
                     }
                 },
             contentAlignment = Alignment.Center,
-        ) { Icon(if (carrying) Glyphs.Close else Glyphs.Plus, null, Modifier.size(23.dp), tint = rx.content) }
+        ) { Icon(Glyphs.Plus, null, Modifier.graphicsLayer { rotationZ = turn.value }.size(24.dp), tint = rx.content) }
     }
 }
 
 /** The disc under the finger while it carries a new tab. */
 @Composable
 fun Carried(drag: NewDrag, origin: Offset) {
-    val at = drag.at ?: return
+    if (drag.at == null) return
+    // It swells over a place that would take it.
+    val grow = animateFloatAsState(if (drag.over != null) 1.16f else 1f, moving(Motion.pop()), label = "carried")
     Box(
-        Modifier.offset { IntOffset((at.x - origin.x - 26.dp.toPx()).roundToInt(), (at.y - origin.y - 26.dp.toPx()).roundToInt()) }.size(52.dp).clip(CircleShape).background(rx.accent),
+        Modifier.offset { val at = drag.at ?: origin; IntOffset((at.x - origin.x - 26.dp.toPx()).roundToInt(), (at.y - origin.y - 26.dp.toPx()).roundToInt()) }
+            .popIn().graphicsLayer { scaleX = grow.value; scaleY = grow.value }.size(52.dp).clip(CircleShape).background(rx.accent),
         contentAlignment = Alignment.Center,
     ) { Icon(Glyphs.Plus, null, Modifier.size(24.dp), tint = rx.onAccent) }
 }
@@ -135,8 +151,16 @@ fun NewMenu(c: Controller, hubs: List<HostHub>, only: String?, open: Boolean, on
     val online = states.map { it.first }
     // The host being shown, or the only one there is to choose.
     val target = online.singleOrNull { it.host.id == only } ?: online.singleOrNull()
+    val moving = animated()
+    // The size changes at once, because the menu's window would follow each step of it a frame late.
     Menu(open, onClose) {
-        when (page) {
+        AnimatedContent(
+            page, label = "new", transitionSpec = {
+                val d = if (targetState == NewPage.Top) -1 else 1
+                if (!moving) EnterTransition.None togetherWith ExitTransition.None
+                else (slideInHorizontally(tween(240, easing = swift)) { it / 5 * d } + fadeIn(tween(160, 40))) togetherWith (slideOutHorizontally(tween(240, easing = swift)) { -it / 5 * d } + fadeOut(tween(90))) using SizeTransform { _, _ -> snap() }
+            },
+        ) { now -> Column { when (now) {
             NewPage.Top -> {
                 item("New Tab", Glyphs.Plus, enabled = states.any { it.second.sessions.isNotEmpty() }, note = "Choose a session", more = true, stay = true) { page = NewPage.Sessions }
                 item("New Session", Glyphs.Terminal, enabled = online.isNotEmpty(), note = target?.let { "On ${it.host.name}" } ?: "Choose a host", more = target == null, stay = target == null) {
@@ -157,6 +181,6 @@ fun NewMenu(c: Controller, hubs: List<HostHub>, only: String?, open: Boolean, on
                 line()
                 online.forEach { hub -> item(hub.host.name, hub.host.icon.vector()) { c.newSessionOn = hub } }
             }
-        }
+        } } }
     }
 }

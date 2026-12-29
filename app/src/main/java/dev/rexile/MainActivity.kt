@@ -1,11 +1,24 @@
 package dev.rexile
 
-import dev.rexile.ui.LocalServerOs
-import dev.rexile.core.ServerOs
+import android.os.SystemClock
+import android.view.MotionEvent
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.rememberTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.dismiss
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.combine
-import androidx.compose.runtime.CompositionLocalProvider
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
@@ -24,7 +37,6 @@ import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
 import android.view.Menu
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.*
@@ -52,6 +64,7 @@ import dev.rexile.core.Programs
 import dev.rexile.net.RexLink
 import kotlinx.coroutines.delay
 import kotlin.math.sqrt
+import kotlinx.coroutines.launch
 
 class WorkspaceActivity : MainActivity() {
     companion object {
@@ -66,6 +79,7 @@ class WorkspaceActivity : MainActivity() {
 
 open class MainActivity : ComponentActivity() {
     private lateinit var controller: Controller
+    private val curtain = Curtain(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -88,8 +102,13 @@ open class MainActivity : ComponentActivity() {
         if (pane != null) controller.restore(Screen.Terminal(pane[0], pane[1], pane[2]))
         else if (fresh) graph.lastPlace?.let { (h, s, b) -> controller.restore(Screen.Terminal(h, s, b)) }
         controller.welcome()
-        setContent { Root(controller, opening = opening) }
+        setContent { Root(controller, curtain, opening = opening) }
         if (savedInstanceState == null) handle(intent)
+    }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) curtain.run { touched = Offset(e.x, e.y); touchedAt = SystemClock.uptimeMillis() }
+        return super.dispatchTouchEvent(e)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -187,13 +206,18 @@ open class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Root(c: Controller, opening: Boolean) {
+private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
     val graph = c.graph
     val settings by graph.settings.collectAsStateWithLifecycle()
     val customs by graph.store.themes.flow.collectAsStateWithLifecycle()
     val system by graph.systemDark.collectAsStateWithLifecycle()
-    val dark = remember(settings, system) { graph.isDark(settings) }
-    val theme = remember(settings, system, customs) { graph.theme(settings) }
+    val next = remember(settings, system, customs) { Look(graph.theme(settings), graph.isDark(settings), settings.tintWithTheme) }
+    // What's on screen, which is a moment behind while the curtain takes its picture.
+    var look by remember { mutableStateOf(next) }
+    var opened by remember { mutableStateOf(!opening) }
+    val motion = motionEnabled()
+    LaunchedEffect(next) { if (next != look) curtain.change(motion && opened) { look = next } }
+    val (theme, dark) = look
 
     LaunchedEffect(theme, settings.boldBright, settings.forcePalette, settings.improveContrast) { graph.restyle() }
     LaunchedEffect(settings.colorScheme) {
@@ -213,15 +237,45 @@ private fun Root(c: Controller, opening: Boolean) {
     ShakeToUndo(c)
     RecentShortcuts(c)
 
-    KeyOs(c) { RexileTheme(theme, dark, settings.tintWithTheme) {
+    val flight = remember { Flight() }
+    KeyOs(c) { RexileTheme(theme, dark, look.tint) { CompositionLocalProvider(LocalMotion provides motion, LocalTap provides rememberTap(c), LocalFlight provides flight) {
         SystemBars(c)
-        // The setup has its own way back, and with a new app there's nothing behind it.
-        BackHandler(c.stack.size > 1 && c.current !is Screen.Setup) { c.back() }
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val wide = maxWidth >= 840.dp
             val top = c.current
             val hosts by graph.hubs.collectAsStateWithLifecycle()
-            if (wide && hosts.isNotEmpty() && (top is Screen.Sessions || top is Screen.Terminal)) {
+            val beside = wide && hosts.isNotEmpty() && (top is Screen.Sessions || top is Screen.Terminal)
+            val screens = remember { SeekableTransitionState(top) }
+            // Whether a finger is pulling the screen away. The one below it already shows then.
+            var pulling by remember { mutableStateOf(false) }
+            var settling by remember { mutableStateOf<Job?>(null) }
+            val scope = rememberCoroutineScope()
+            LaunchedEffect(top, beside) { settling?.cancel(); if (beside || !motion) screens.snapTo(top) else if (screens.currentState != top || screens.targetState != top) screens.animateTo(top) }
+            // The setup has its own way back, and with a new app there's nothing behind it.
+            PredictiveBackHandler(c.stack.size > 1 && c.current !is Screen.Setup) { progress ->
+                val under = c.stack[c.stack.lastIndex - 1]
+                settling?.cancel()
+                val follows = !beside && motion && screens.currentState == top
+                try {
+                    // Only the start of the change, so that letting go still has something to show for it.
+                    progress.collect { e -> if (follows) { pulling = true; screens.seekTo(e.progress * 0.26f, under) } }
+                    c.back()
+                    pulling = false
+                } catch (e: CancellationException) {
+                    // This coroutine is over by now, so the way back to where it was runs in another.
+                    if (pulling) settling = scope.launch {
+                        try {
+                            Animatable(screens.fraction).animateTo(0f, spring(1f, 600f)) { scope.launch { if (settling?.isActive == true && value > 0f) screens.seekTo(value.coerceIn(0f, 1f), under) } }
+                            screens.snapTo(top)
+                        } finally {
+                            pulling = false
+                        }
+                    }
+                    throw e
+                }
+            }
+            FlyTiles(c, flight, top, beside)
+            if (beside) {
                 Row(Modifier.fillMaxSize()) {
                     AnimatedVisibility(settings.sidebar || top !is Screen.Terminal, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
                         Row(Modifier.width(350.dp)) {
@@ -238,21 +292,28 @@ private fun Root(c: Controller, opening: Boolean) {
                     }
                 }
             } else {
-                AnimatedContent(
-                    top,
+                rememberTransition(screens, "screen").AnimatedContent(
                     // Switching panes animates inside the terminal screen, not here.
                     contentKey = { if (it is Screen.Terminal) "terminal" else it },
                     transitionSpec = {
-                        if (targetState is Screen.Overview || initialState is Screen.Overview) {
-                            (fadeIn(tween(200)) + scaleIn(tween(220), 0.94f)) togetherWith (fadeOut(tween(150)) + scaleOut(tween(200), 1.04f))
+                        val move = if (targetState is Screen.Overview) {
+                            // The view draws back from the terminal until its neighbors are in sight, and goes in again.
+                            (fadeIn(tween(200)) + scaleIn(tween(320, easing = swift), 1.16f)) togetherWith (fadeOut(tween(180)) + scaleOut(tween(320, easing = swift), 0.6f))
+                        } else if (initialState is Screen.Overview) {
+                            (fadeIn(tween(200, 40)) + scaleIn(tween(320, easing = swift), 0.6f)) togetherWith (fadeOut(tween(180)) + scaleOut(tween(320, easing = swift), 1.16f))
+                        } else if ((if (pulling) -1 else c.direction) > 0) {
+                            // A screen comes over the last one, which gives way a little.
+                            (slideInHorizontally(tween(340, easing = swift)) { it / 4 } + fadeIn(tween(180))) togetherWith (slideOutHorizontally(tween(340, easing = swift)) { -it / 12 } + fadeOut(tween(200)))
                         } else {
-                            val d = c.direction
-                            (slideInHorizontally(tween(260)) { it / 4 * d } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(260)) { -it / 4 * d } + fadeOut(tween(160)))
+                            (slideInHorizontally(tween(340, easing = swift)) { -it / 12 } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(340, easing = swift)) { it / 4 } + fadeOut(tween(180)))
                         }
+                        // Both fill the window, so there's no size to animate. The one that's further in lies on top.
+                        ContentTransform(move.targetContentEnter, move.initialContentExit, c.stack.size - (if (pulling) 1f else 0f), null)
                     },
-                    label = "screen",
                 ) { s ->
-                    when (s) {
+                    // Pages come in part by part on the way to them, and are simply there on the way back.
+                    val cascade = remember { if (!pulling && c.direction > 0 && (s is Screen.Settings || s is Screen.HostEditor || s is Screen.ThemeEditor)) Cascade() else null }
+                    CompositionLocalProvider(LocalCascade provides cascade) { when (s) {
                         Screen.Sessions -> SessionsScreen(c)
                         is Screen.Terminal -> TerminalScreen(c, (c.current as? Screen.Terminal) ?: s)
                         is Screen.Overview -> OverviewScreen(c, s)
@@ -261,30 +322,91 @@ private fun Root(c: Controller, opening: Boolean) {
                         is Screen.HostEditor -> HostEditorScreen(c, s)
                         is Screen.Settings -> SettingsScreen(c, s.page)
                         is Screen.ThemeEditor -> ThemeEditorScreen(c, s)
-                    }
+                    } }
                 }
             }
             if (settings.developerMode && settings.networkOverlay) NetworkOverlay(graph, Modifier.align(Alignment.TopCenter))
             Column(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(horizontal = 14.dp, vertical = 6.dp).widthIn(max = 460.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                c.transfer?.let { (label, f) ->
-                    Floating(Modifier.fillMaxWidth(), MaterialTheme.shapes.large, elevation = 14.dp) {
-                        Column(Modifier.padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
-                                dev.rexile.ui.IconTap(dev.rexile.ui.Glyphs.Close, "Cancel transfer", c::cancelTransfer)
-                            }
-                            LinearProgressIndicator({ f }, Modifier.padding(top = 10.dp).fillMaxWidth())
-                        }
-                    }
-                }
-                SnackbarHost(c.snackbar) { Notice(it) }
+                Transfer(c)
+                Notices(c.snackbar)
             }
+            flight.Tile()
             Dialogs(c)
-            var opened by remember { mutableStateOf(!opening) }
+            curtain.Draw()
             // The setup starts with an opening of its own, which stays.
             if (!opened) if (c.current is Screen.Setup) opened = true else Opening(dark) { opened = true }
         }
-    } }
+    } } }
+}
+
+/** Sends the program's tile along when a terminal opens from the list, or closes to it. */
+@Composable
+private fun FlyTiles(c: Controller, flight: Flight, top: Screen, beside: Boolean) {
+    var last by remember { mutableStateOf(top) }
+    val allowed = animated() && !beside
+    LaunchedEffect(top) {
+        val from = last
+        last = top
+        val t = (if (from is Screen.Sessions) top else if (top is Screen.Sessions) from else null) as? Screen.Terminal ?: return@LaunchedEffect
+        if (!allowed) return@LaunchedEffect
+        val st = c.graph.hub(t.hostId)?.state?.value ?: return@LaunchedEffect
+        val others = st.findBlock(t.blockId)?.second?.panes.orEmpty().filter { it.blockId != t.blockId }.map { Programs.find(st.blocks[it.blockId]) }
+        val row = Flight.row(t.blockId)
+        flight.go(if (top == t) row else Flight.HEADER, if (top == t) Flight.HEADER else row, Programs.find(st.blocks[t.blockId]), others)
+    }
+}
+
+/** A file on its way, for as long as it takes. */
+@Composable
+private fun Transfer(c: Controller) {
+    val now = c.transfer
+    var last by remember { mutableStateOf(now) }
+    if (now != null) last = now
+    FromTop(now != null) {
+        val (label, share) = last ?: return@FromTop
+        // Progress arrives in lumps, and the bar goes evenly.
+        val f = animateFloatAsState(share, if (share == 0f) androidx.compose.animation.core.snap() else moving(tween(260, easing = androidx.compose.animation.core.LinearOutSlowInEasing)), label = "transfer")
+        Floating(Modifier.padding(bottom = 6.dp).fillMaxWidth(), MaterialTheme.shapes.large, elevation = 14.dp) {
+            Column(Modifier.padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
+                    IconTap(Glyphs.Close, "Cancel transfer", c::cancelTransfer)
+                }
+                LinearProgressIndicator({ f.value }, Modifier.padding(top = 10.dp).fillMaxWidth())
+            }
+        }
+    }
+}
+
+/** What drops in from the top edge, and goes back up there. */
+@Composable
+private fun FromTop(on: Boolean, content: @Composable () -> Unit) {
+    val moving = animated()
+    AnimatedVisibility(
+        on, label = "from top",
+        enter = if (moving) slideInVertically(spring(0.74f, 380f)) { -it * 3 / 2 } + fadeIn(tween(140)) + scaleIn(spring(0.74f, 380f), 0.92f) else EnterTransition.None,
+        exit = if (moving) slideOutVertically(tween(200, easing = swift)) { -it * 3 / 2 } + fadeOut(tween(160)) else ExitTransition.None,
+    ) { content() }
+}
+
+/** Shows messages one at a time, each for as long as it asks or as someone's accessibility settings say. */
+@Composable
+private fun Notices(host: SnackbarHostState) {
+    val now = host.currentSnackbarData
+    var last by remember { mutableStateOf(now) }
+    if (now != null) last = now
+    val reading = LocalAccessibilityManager.current
+    LaunchedEffect(now) {
+        val v = now?.visuals ?: return@LaunchedEffect
+        val ms = when (v.duration) {
+            SnackbarDuration.Short -> 4_000L
+            SnackbarDuration.Long -> 10_000L
+            SnackbarDuration.Indefinite -> return@LaunchedEffect
+        }
+        delay(reading?.calculateRecommendedTimeoutMillis(ms, containsIcons = true, containsText = true, containsControls = v.actionLabel != null) ?: ms)
+        now.dismiss()
+    }
+    FromTop(now != null) { last?.let { Notice(it) } }
 }
 
 /** Tells the screens which system's keys to show. */
@@ -316,12 +438,17 @@ private fun SystemBars(c: Controller) {
 /** A message at the top, out of the keyboard's way. Swipe it up to dismiss it. */
 @Composable
 private fun Notice(d: SnackbarData) {
-    var lift by remember(d) { mutableFloatStateOf(0f) }
+    val lift = remember(d) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
     Floating(
-        Modifier.graphicsLayer { translationY = lift; alpha = 1f + lift / 160.dp.toPx() }.pointerInput(d) {
-            detectVerticalDragGestures(onDragEnd = { if (lift < -24.dp.toPx()) d.dismiss() else lift = 0f }, onDragCancel = { lift = 0f }) { change, y ->
+        Modifier.play(d, spring(0.5f, 600f)) { k -> scaleX = 0.94f + 0.06f * k; scaleY = scaleX }
+            .semantics { liveRegion = LiveRegionMode.Polite; dismiss { d.dismiss(); true } }
+            .graphicsLayer { translationY = lift.value; alpha = (1f + lift.value / 160.dp.toPx()).coerceIn(0f, 1f) }.pointerInput(d) {
+            fun back() = scope.launch { lift.animateTo(0f, spring(0.6f, 500f)) }
+            detectVerticalDragGestures(onDragEnd = { if (lift.value < -24.dp.toPx()) d.dismiss() else back() }, onDragCancel = { back() }) { change, y ->
                 change.consume()
-                lift = (lift + y).coerceAtMost(0f)
+                // It gives a little when pulled the wrong way.
+                scope.launch { lift.snapTo((lift.value + if (lift.value + y > 0) y * 0.25f else y).coerceAtMost(14.dp.toPx())) }
             }
         }, elevation = 14.dp,
     ) {

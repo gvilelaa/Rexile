@@ -3,8 +3,11 @@ package dev.rexile.ui
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,6 +44,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.*
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.put
@@ -133,7 +137,19 @@ fun CommandPalette(c: Controller, page: PalettePage) {
     var index by remember(page) { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
     val list = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val rise = remember { Animatable(0f) }
+    val still = !animated()
     fun close() { c.palette = null }
+    // Turning it down shows it out. A command runs at once, because it may need the keyboard that this has.
+    fun dismiss() {
+        if (still) return close()
+        val shown = c.palette
+        scope.launch {
+            rise.animateTo(0f, tween(110))
+            if (c.palette === shown) close()
+        }
+    }
 
     // ---- What each page offers ----
     val settings by c.graph.settings.collectAsStateWithLifecycle()
@@ -257,10 +273,9 @@ fun CommandPalette(c: Controller, page: PalettePage) {
     LaunchedEffect(index) { if (hits.isNotEmpty() && list.layoutInfo.visibleItemsInfo.none { it.index == index }) list.animateScrollToItem(index) }
 
     // ---- The panel ----
-    Dialog(::close, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
-        val rise = remember { Animatable(0f) }
-        LaunchedEffect(Unit) { rise.animateTo(1f, spring(0.78f, Spring.StiffnessMedium)) }
-        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = ::close).statusBarsPadding().imePadding().navigationBarsPadding().padding(12.dp), contentAlignment = Alignment.TopCenter) {
+    Dialog(::dismiss, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        LaunchedEffect(Unit) { if (still) rise.snapTo(1f) else rise.animateTo(1f, spring(0.78f, Spring.StiffnessMedium)) }
+        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null, onClick = ::dismiss).statusBarsPadding().imePadding().navigationBarsPadding().padding(12.dp), contentAlignment = Alignment.TopCenter) {
             Floating(
                 Modifier.widthIn(max = 620.dp).fillMaxWidth().graphicsLayer { val k = 0.95f + 0.05f * rise.value; scaleX = k; scaleY = k; alpha = rise.value.coerceIn(0f, 1f); transformOrigin = TransformOrigin(0.5f, 0f) }
                     .clickable(interactionSource = null, indication = null) {},
@@ -268,7 +283,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
             ) {
                 Column {
                     Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
+                        SwapIcon(
                             when (page) {
                                 PalettePage.BlockActions -> Glyphs.Keyboard
                                 PalettePage.Commands -> commandGlyph
@@ -278,7 +293,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                                 PalettePage.RemoveHost -> Glyphs.Trash
                                 is PalettePage.Folder -> Glyphs.Folder
                                 else -> Glyphs.Search
-                            }, null, Modifier.size(19.dp), tint = rx.secondary,
+                            }, rx.secondary, Modifier.size(19.dp),
                         )
                         BasicTextField(
                             field, { field = it; index = 0 }, singleLine = true, cursorBrush = SolidColor(rx.accent), textStyle = MaterialTheme.typography.titleMedium.copy(color = rx.content),
@@ -289,7 +304,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                                     Key.DirectionDown -> { index = (index + 1).coerceAtMost(hits.lastIndex.coerceAtLeast(0)); true }
                                     Key.DirectionUp -> { index = (index - 1).coerceAtLeast(0); true }
                                     Key.Enter, Key.Tab -> { hits.getOrNull(index)?.let(::run); true }
-                                    Key.Escape -> { close(); true }
+                                    Key.Escape -> { dismiss(); true }
                                     else -> false
                                 }
                             },
@@ -313,7 +328,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                                 inner()
                             },
                         )
-                        IconTap(Glyphs.Close, "Close", ::close, size = 17.dp, reach = 42.dp)
+                        IconTap(Glyphs.Close, "Close", ::dismiss, size = 17.dp, reach = 42.dp)
                     }
                     HorizontalDivider(thickness = 0.75.dp, color = rx.strokeSubtle)
                     val background = rx.raised
@@ -349,11 +364,11 @@ fun CommandPalette(c: Controller, page: PalettePage) {
 }
 
 @Composable
-private fun EntryRow(e: Entry, on: Boolean, grouped: Boolean, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) rx.control else Color.Transparent).clickable(onClick = onClick).heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 7.dp),
+private fun EntryRow(e: Entry, on: Boolean, grouped: Boolean, source: MutableInteractionSource = remember { MutableInteractionSource() }, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (on) rx.control else Color.Transparent).clickable(source, LocalIndication.current, onClick = onClick).heightIn(min = 46.dp).padding(horizontal = 12.dp, vertical = 7.dp),
     verticalAlignment = Alignment.CenterVertically,
 ) {
-    Box(Modifier.padding(end = 13.dp).size(26.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.springy(source, 0.84f).padding(end = 13.dp).size(26.dp), contentAlignment = Alignment.Center) {
         when {
             e.program != null -> ProgramTile(e.program, 25.dp, behind = rx.raised)
             e.theme != null -> Row(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(Color(e.theme.background)), verticalAlignment = Alignment.CenterVertically) {
@@ -376,7 +391,7 @@ private fun EntryRow(e: Entry, on: Boolean, grouped: Boolean, onClick: () -> Uni
         IconTap(Glyphs.More, "Actions for ${e.title}", { open = true })
         Menu(open, { open = false }, content = e.menu)
     }
-    if (e.chosen) Icon(Glyphs.Check, "Current", Modifier.padding(start = 10.dp).size(17.dp), tint = rx.accent)
+    if (e.chosen || e.theme != null) Tick(e.chosen, 17.dp, modifier = Modifier.padding(start = 10.dp))
 }
 
 private fun Int.sp() = androidx.compose.ui.unit.TextUnit(toFloat(), androidx.compose.ui.unit.TextUnitType.Sp)

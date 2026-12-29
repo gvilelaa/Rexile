@@ -1,5 +1,9 @@
 package dev.rexile.ui
 
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.*
 import androidx.compose.foundation.layout.*
 import dev.rexile.term.TermTheme
@@ -64,7 +68,8 @@ private fun Overview(c: Controller, at: Screen.Overview, term: TermTheme) {
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
     val st by hub.state.collectAsStateWithLifecycle()
     val sessions = st.sessions
-    val currentBlock = (c.stack.getOrNull(c.stack.size - 2) as? Screen.Terminal)?.blockId
+    // Remembered, because the way back takes this screen off the stack while it's still in sight.
+    val currentBlock = remember(at) { (c.stack.getOrNull(c.stack.lastIndexOf(at) - 1) as? Screen.Terminal)?.blockId }
     val pager = rememberPagerState(sessions.indexOfFirst { it.id == at.sessionId }.coerceAtLeast(0)) { sessions.size }
     var pick by remember { mutableStateOf(false) }
     var more by remember { mutableStateOf(false) }
@@ -76,13 +81,13 @@ private fun Overview(c: Controller, at: Screen.Overview, term: TermTheme) {
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(Glyphs.Close, "Close overview", { c.back() }, size = 42.dp)
-            Row(Modifier.weight(1f).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Swap(page?.id, Modifier.weight(1f), 0.97f) { Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (row != null) ProgramTile(row.program, 30.dp, row.others, behind = Color.Black)
                 Column(Modifier.padding(start = 12.dp)) {
                     Text(row?.title.orEmpty(), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(page?.label.orEmpty(), style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            }
+            } }
             Box {
                 RoundButton(Glyphs.More, "More actions", { more = true }, size = 42.dp)
                 Menu(more, { more = false }) {
@@ -115,10 +120,18 @@ private fun Overview(c: Controller, at: Screen.Overview, term: TermTheme) {
                 item("Add Host", Glyphs.Globe) { c.pairing = true }
             }
         }
-        Text(page?.label.orEmpty(), Modifier.padding(top = 14.dp, start = 24.dp, end = 24.dp), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Swap(page?.label.orEmpty(), Modifier.padding(top = 14.dp, start = 24.dp, end = 24.dp), 0.95f) { Text(it, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis) }
         Row(Modifier.height(34.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (sessions.size in 2..12) repeat(sessions.size) { i ->
-                Box(Modifier.size(7.dp).clip(CircleShape).background(if (i == pager.currentPage) Color.White else Color.White.copy(alpha = 0.3f)))
+            // The long dot goes along with the finger. Its place is read while drawing.
+            if (sessions.size in 2..12) Canvas(Modifier.size((sessions.size * 15 + 5).dp, 7.dp)) {
+                val at = pager.currentPage + pager.currentPageOffsetFraction
+                var x = 0f
+                repeat(sessions.size) { i ->
+                    val near = (1f - kotlin.math.abs(i - at)).coerceIn(0f, 1f)
+                    val wide = (7f + 13f * near).dp.toPx()
+                    drawRoundRect(Color.White, Offset(x, 0f), androidx.compose.ui.geometry.Size(wide, size.height), androidx.compose.ui.geometry.CornerRadius(size.height / 2), alpha = 0.3f + 0.7f * near)
+                    x += wide + 8.dp.toPx()
+                }
             }
         }
     }
@@ -180,7 +193,7 @@ private fun TabGrid(c: Controller, hub: HostHub, st: HostState, s: SessionView, 
     ) {
         items(tabs, key = { it.id }) { t ->
             val lifted = held == t.id
-            val rise by animateFloatAsState(if (lifted) 1.05f else 1f, spring(0.6f, Spring.StiffnessMedium), label = "lift")
+            val rise by animateFloatAsState(if (lifted) 1.05f else 1f, moving(spring(0.6f, Spring.StiffnessMedium)), label = "lift")
             Box(
                 (if (lifted) Modifier.zIndex(2f) else Modifier.animateItem()).graphicsLayer {
                     scaleX = rise
@@ -199,16 +212,17 @@ private fun TabGrid(c: Controller, hub: HostHub, st: HostState, s: SessionView, 
 @Composable
 private fun TabCard(c: Controller, hub: HostHub, s: SessionView, r: TabRow, current: Boolean) {
     var menu by remember { mutableStateOf(false) }
-    Column {
+    val source = remember { MutableInteractionSource() }
+    Column(Modifier.springy(source, 0.96f)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(0.7f).border(if (current) 2.5.dp else 0.75.dp, if (current) Color.White else rx.strokeSubtle, RoundedCornerShape(22.dp))
                 .padding(if (current) 4.5.dp else 0.75.dp).clip(RoundedCornerShape(if (current) 17.5.dp else 21.dp)).background(Color(LocalTermTheme.current.background)),
         ) {
             r.pane?.let { Preview(c, hub, s.id, it.blockId) }
             // Sits over the preview, which is a plain view, to catch the tap.
-            Box(Modifier.fillMaxSize().clickable(onClickLabel = "Open ${r.title}") { r.pane?.let { c.open(hub, s.id, it.blockId) } })
+            Box(Modifier.fillMaxSize().clickable(source, LocalIndication.current, onClickLabel = "Open ${r.title}") { r.pane?.let { c.open(hub, s.id, it.blockId) } })
             when (r.state) {
-                ActivityState.Blocked -> Box(Modifier.align(Alignment.BottomStart).padding(8.dp)) { Pill("Needs you", rx.warning, rx.warningSoft) }
+                ActivityState.Blocked -> Box(Modifier.align(Alignment.BottomStart).padding(8.dp).popIn()) { Pill("Needs you", rx.warning, rx.warningSoft) }
                 ActivityState.Working -> Box(Modifier.align(Alignment.BottomStart).padding(8.dp).clip(CircleShape).background(rx.raised).padding(horizontal = 9.dp, vertical = 7.dp)) { WorkingDots() }
                 else -> {}
             }
@@ -281,6 +295,7 @@ private fun Preview(c: Controller, hub: HostHub, sessionId: String, blockId: Str
             v.configure(settings.copy(fontSize = 8f), theme, fonts)
             v.showPreview(term)
         },
-        modifier = Modifier.fillMaxSize(),
+        // A picture that has just arrived comes out of the background it's on.
+        modifier = Modifier.play(term != null, tween(260), term != null) { k -> alpha = k }.fillMaxSize(),
     )
 }

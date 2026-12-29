@@ -1,5 +1,8 @@
 package dev.rexile.ui
 
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateOffsetAsState
+import androidx.compose.animation.core.snap
 import dev.rexile.core.ServerOs
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.*
@@ -46,7 +49,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.roundToInt
 
 /** The keys that the bar can hold. Sliding up on one sends [up], which its corner names as [hint]. */
 enum class BarKey(val id: String, val title: String, val label: String, val symbol: String, val key: String? = null, val repeats: Boolean = false, val up: String? = null, val hint: String? = null) {
@@ -127,18 +129,29 @@ fun KeyBar(
 
     Column(Modifier.fillMaxWidth()) {
         AnimatedVisibility(settings.suggestedKeys && panel == null && (keyboardUp || asking != null), enter = expandVertically(tween(180)) + fadeIn(), exit = shrinkVertically(tween(160)) + fadeOut(tween(100))) {
+            val still = !animated()
+            AnimatedContent(
+                suggestions to asking, label = "suggestions", transitionSpec = {
+                    if (still) EnterTransition.None togetherWith ExitTransition.None using null
+                    else (slideInVertically(tween(240, easing = swift)) { it / 2 } + fadeIn(tween(170, 40))) togetherWith (slideOutVertically(tween(200, easing = swift)) { -it / 2 } + fadeOut(tween(90))) using null
+                },
+            ) { (suggestions, asking) ->
             // Another program's row starts from its first key.
             val row = remember(suggestions) { ScrollState(0) }
             Row(Modifier.fillMaxWidth().fadeEnds(ink.back).horizontalScroll(row).padding(horizontal = 10.dp).padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (asking != null) Row(Modifier.padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Glyphs.Hand, "Waiting on you", Modifier.size(15.dp), tint = rx.warning)
+                    Icon(Glyphs.Hand, "Waiting on you", Modifier.ring(asking, first = true).size(15.dp), tint = rx.warning)
                     Text(asking, Modifier.padding(start = 6.dp).heightIn(max = 40.dp), color = ink.text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 suggestions.forEach { s -> SmallKey(s, ink) { tap(); view?.let(s::send) } }
                 SmallKey(Suggestion("+", emptyList()), ink, "Your keys") { tap(); onOwnKeys() }
             }
+            }
         }
-        AnimatedVisibility(panel != null, enter = expandVertically(tween(200)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut(tween(100))) {
+        // The last one stays while the panel closes.
+        var lastPanel by remember { mutableStateOf(panel) }
+        if (panel != null) lastPanel = panel
+        AnimatedVisibility(panel != null, enter = expandVertically(tween(200)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut(tween(100))) { Swap(lastPanel, from = 0.98f) { panel ->
             Column(Modifier.fillMaxWidth().heightIn(max = 216.dp).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = 8.dp, bottom = 3.dp)) {
                 if (panel == BarKey.Characters) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -154,7 +167,7 @@ fun KeyBar(
                     }
                 }
             }
-        }
+        } }
         // Three groups, as on the desktop's phone app: actions, keys, then the arrows and the keyboard.
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             KeyGroup(ink) {
@@ -247,12 +260,23 @@ private fun Modifier.fadeEnds(back: Color) = drawWithContent {
     drawRect(Brush.horizontalGradient(listOf(clear, back), size.width - w, size.width), Offset(size.width - w, 0f), size.copy(width = w))
 }
 
+/** Under a finger at once, and back with a little life. */
+@Composable
+private fun Modifier.squeezed(down: Boolean): Modifier {
+    val k = animateFloatAsState(if (down) 0.9f else 1f, moving(spring(if (down) 1f else 0.5f, if (down) Spring.StiffnessHigh else 900f)), label = "key")
+    return graphicsLayer { scaleX = k.value; scaleY = k.value }
+}
+
+/** A key lights up with the touch, however short it is, and the light goes out slowly enough to be seen. */
+@Composable
+private fun eased(color: Color, lit: Boolean): Color = animateColorAsState(color, if (lit) snap() else moving(tween(240)), label = "key color").value
+
 @Composable
 private fun SmallKey(s: Suggestion, ink: Ink, description: String? = null, onTap: () -> Unit) {
     val act by rememberUpdatedState(onTap)
     var down by remember { mutableStateOf(false) }
     Row(
-        Modifier.height(30.dp).clip(CircleShape).background(if (down) ink.pressed else ink.chip).semantics { contentDescription = description ?: listOfNotNull(s.label, s.note).joinToString(", "); onClick { act(); true } }
+        Modifier.squeezed(down).height(30.dp).clip(CircleShape).background(eased(if (down) ink.pressed else ink.chip, down)).semantics { contentDescription = description ?: listOfNotNull(s.label, s.note).joinToString(", "); onClick { act(); true } }
             .keyPress(false, { down = it }, { act() }, null, {}).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -327,9 +351,8 @@ private fun Key(
         else -> if (flat) Color.Transparent else ink.chip
     }
     val color = if (active) rx.onAccent else ink.text
-    val squeeze by animateFloatAsState(if (down) 0.94f else 1f, spring(0.6f, Spring.StiffnessHigh), label = "key")
     Box(
-        Modifier.graphicsLayer { scaleX = squeeze; scaleY = squeeze }.defaultMinSize(minWidth = 38.dp, minHeight = 38.dp).clip(if (flat) CircleShape else RoundedCornerShape(11.dp)).background(back)
+        Modifier.squeezed(down).pop(locked, locked).defaultMinSize(minWidth = 38.dp, minHeight = 38.dp).clip(if (flat) CircleShape else RoundedCornerShape(11.dp)).background(eased(back, down || active))
             .semantics {
                 contentDescription = if (locked) "$description, locked" else description
                 onClick { act(); true }
@@ -338,13 +361,14 @@ private fun Key(
             .keyPress(repeats, { down = it }, { act() }, onUp) { lifted = it },
         contentAlignment = Alignment.Center,
     ) {
-        if (icon != null) Icon(icon, null, Modifier.size(19.dp), tint = color)
+        if (icon != null) SwapIcon(icon, color, Modifier.size(19.dp))
         else Text(label, Modifier.padding(horizontal = 9.dp), color = color, fontSize = if (label.length > 2) 13.5.sp else 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
         // Without symbols there is room for what a slide up sends.
         if (hint != null && !flat) Text(hint, Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 4.dp), color = ink.faint, fontSize = 8.sp, lineHeight = 11.sp)
-        if (locked) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(width = 14.dp, height = 2.dp).clip(CircleShape).background(color))
+        val bar = animateDpAsState(if (locked) 14.dp else 0.dp, moving(spring(0.6f, 500f)), label = "lock")
+        if (locked) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(width = bar.value.coerceAtLeast(0.dp), height = 2.dp).clip(CircleShape).background(color))
         if (lifted && hint != null) Popup(Alignment.TopCenter, IntOffset(0, -150), properties = PopupProperties(clippingEnabled = false)) {
-            Floating(shape = RoundedCornerShape(13.dp), color = rx.accent, elevation = 10.dp) {
+            Floating(Modifier.play(Unit, spring(0.6f, 900f), first = true) { k -> scaleX = 0.7f + 0.3f * k; scaleY = scaleX; translationY = (1f - k) * 14.dp.toPx(); alpha = (k * 2f).coerceIn(0f, 1f) }, RoundedCornerShape(13.dp), rx.accent, 10.dp) {
                 Text(hint, Modifier.padding(horizontal = 18.dp, vertical = 10.dp), color = rx.onAccent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             }
         }
@@ -357,6 +381,7 @@ private fun Joystick(settings: Settings, ink: Ink, onArrow: (String) -> Unit) {
     val send by rememberUpdatedState(onArrow)
     var knob by remember { mutableStateOf(Offset.Zero) }
     var dir by remember { mutableStateOf<String?>(null) }
+    var held by remember { mutableStateOf(false) }
     LaunchedEffect(dir) {
         val d = dir ?: return@LaunchedEffect
         delay(settings.joystickDelay.toLong())
@@ -367,6 +392,9 @@ private fun Joystick(settings: Settings, ink: Ink, onArrow: (String) -> Unit) {
         }
     }
     val lit = rx.accent
+    // Under the thumb exactly, and back to the middle on a spring.
+    val rest = animateOffsetAsState(knob, if (held) snap() else moving(spring(0.45f, 700f)), label = "knob")
+    val tint by animateColorAsState(if (dir != null) lit else ink.text, if (dir != null) snap() else moving(tween(240)), label = "knob color")
     Box(
         Modifier.size(38.dp).clip(CircleShape)
             .semantics {
@@ -378,6 +406,7 @@ private fun Joystick(settings: Settings, ink: Ink, onArrow: (String) -> Unit) {
                 val start = 8.dp.toPx()
                 awaitEachGesture {
                     awaitFirstDown().consume()
+                    held = true
                     var at = Offset.Zero
                     while (true) {
                         val e = awaitPointerEvent().changes.first()
@@ -401,12 +430,12 @@ private fun Joystick(settings: Settings, ink: Ink, onArrow: (String) -> Unit) {
                         dir = next
                     }
                     dir = null
+                    held = false
                     knob = Offset.Zero
                 }
             },
         contentAlignment = Alignment.Center,
     ) {
-        val on = dir
-        Icon(Glyphs.Pad, null, Modifier.size(22.dp).offset { IntOffset(knob.x.roundToInt() / 2, knob.y.roundToInt() / 2) }, tint = if (on != null) lit else ink.text)
+        Icon(Glyphs.Pad, null, Modifier.graphicsLayer { translationX = rest.value.x / 2; translationY = rest.value.y / 2 }.size(22.dp), tint = tint)
     }
 }

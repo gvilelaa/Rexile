@@ -81,14 +81,10 @@ fun PaneDetails(c: Controller, at: Screen.Terminal) {
                 val path = info?.process?.cwd ?: info?.pwd
                 if (path != null) {
                     RowDivider()
-                    SettingRow("Working directory", plainText(path), chevron = false, onClick = { c.copy(path) }) {
-                        androidx.compose.material3.Icon(Glyphs.Copy, "Copy working directory", tint = rx.secondary)
-                    }
+                    CopyRow("Working directory", plainText(path)) { c.copy(path) }
                 }
                 RowDivider()
-                SettingRow("Copy block ID", at.blockId, chevron = false, onClick = { c.copy(at.blockId) }) {
-                    androidx.compose.material3.Icon(Glyphs.Copy, null, tint = rx.secondary)
-                }
+                CopyRow("Copy block ID", at.blockId) { c.copy(at.blockId) }
             }
             val statuses = info?.statuses?.values.orEmpty().sortedBy { it.id }
             if (statuses.isNotEmpty()) Group("Program activity") {
@@ -103,7 +99,7 @@ fun PaneDetails(c: Controller, at: Screen.Terminal) {
                         value = status.progress?.let { "$label · $it%" } ?: label)
                 }
             }
-            records?.let { list ->
+            RevealOf(records) { list ->
                 Group("After a server restart", "Rex chooses which program can resume. Commands and environment variables stay hidden.") {
                     if (list.isEmpty()) SettingRow("No resume records")
                     list.forEachIndexed { i, r ->

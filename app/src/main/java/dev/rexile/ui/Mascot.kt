@@ -2,10 +2,9 @@ package dev.rexile.ui
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -14,12 +13,14 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.unit.Dp
 import dev.rexile.R
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.random.Random
+import kotlinx.coroutines.launch
 
 enum class Mood { Calm, Happy, Asleep }
 
@@ -68,6 +69,34 @@ fun Mascot(size: Dp, modifier: Modifier = Modifier, lively: Boolean = false, moo
             for ((at, eye) in eyes) eye(at + Offset(dx * 11f, gaze.y * 9f), eye, if (mood == Mood.Asleep) 1f else shut.value, smile.value, if (mood == Mood.Asleep) gray else white, path)
         }
     }
+}
+
+/** The dinosaur where there's room for it to be petted. It likes that. */
+@Composable
+internal fun Pet(size: Dp, modifier: Modifier = Modifier) {
+    val hop = remember { Animatable(0f) }
+    var happy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val tap = LocalTap.current
+    val moving = animated()
+    Mascot(
+        size,
+        modifier.graphicsLayer { translationY = -size.toPx() * 0.12f * hop.value }.pointerInput(moving) {
+            detectTapGestures {
+                tap(false)
+                scope.launch {
+                    happy = true
+                    if (moving) {
+                        hop.animateTo(1f, tween(150, easing = swift))
+                        hop.animateTo(0f, spring(0.42f, 420f))
+                    }
+                    delay(900)
+                    happy = false
+                }
+            }
+        },
+        lively = true, mood = if (happy) Mood.Happy else Mood.Calm,
+    )
 }
 
 internal suspend fun Animatable<Float, *>.blink() {

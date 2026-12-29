@@ -8,7 +8,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
@@ -343,7 +342,7 @@ internal fun AlertsStep(c: Controller, s: Setup) {
             ) { away = true }
             Option("Only while Rexile is open", "You’ll see who’s waiting when you come back.", Glyphs.Eye, !away) { away = false }
         }
-        AnimatedVisibility(denied) {
+        Reveal(denied) {
             Column(Modifier.padding(top = 14.dp)) {
                 Hint("Android doesn’t let Rexile send notifications. You can allow them in Android’s settings, now or later.")
                 BigButton("Open Android’s settings", access.openSettings, Modifier.padding(top = 10.dp), main = false, height = 44.dp)
@@ -358,13 +357,15 @@ internal fun AlertsStep(c: Controller, s: Setup) {
 private fun Option(title: String, detail: String, icon: ImageVector, on: Boolean, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val edge by animateColorAsState(if (on) rx.content else rx.strokeSubtle, label = "edge")
+    val tap = LocalTap.current
     val shape = MaterialTheme.shapes.large
     Row(
         Modifier.fillMaxWidth().springy(source, 0.98f).clip(shape).background(rx.card).border(if (on) 2.dp else 1.dp, edge, shape)
-            .selectable(on, source, null, role = Role.RadioButton, onClick = onClick).padding(16.dp),
+            .selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(false); onClick() }.padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Icon(icon, null, Modifier.padding(top = 1.dp).size(22.dp), tint = if (on) rx.content else rx.secondary)
+        val mine = if (icon === Glyphs.Bell) Modifier.ring(on, on) else Modifier.blink(on)
+        Icon(icon, null, Modifier.padding(top = 1.dp).then(mine).size(22.dp), tint = if (on) rx.content else rx.secondary)
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             Text(detail, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
@@ -372,7 +373,7 @@ private fun Option(title: String, detail: String, icon: ImageVector, on: Boolean
         val mark by animateFloatAsState(if (on) 1f else 0f, spring(0.55f, Spring.StiffnessMedium), label = "mark")
         Box(Modifier.size(24.dp).clip(CircleShape).border(1.5.dp, if (on) rx.content else rx.stroke, CircleShape), contentAlignment = Alignment.Center) {
             Box(Modifier.size(24.dp).graphicsLayer { scaleX = mark; scaleY = mark; alpha = mark.coerceIn(0f, 1f) }.clip(CircleShape).background(rx.content), contentAlignment = Alignment.Center) {
-                Icon(Glyphs.Check, null, Modifier.size(15.dp), tint = rx.page)
+                Tick(on, 15.dp, rx.page, Modifier.clearAndSetSemantics {})
             }
         }
     }

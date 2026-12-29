@@ -29,6 +29,8 @@ fun FindBar(view: TerminalView?, blockId: String, ink: Ink, onClose: () -> Unit)
     var query by rememberSaveable { mutableStateOf("") }
     var total by remember { mutableStateOf(0) }
     var at by remember { mutableStateOf(-1) }
+    // Whether the search has been through everything, so that "None" is the answer and not the start.
+    var complete by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     androidx.compose.runtime.DisposableEffect(view, blockId) {
@@ -41,6 +43,7 @@ fun FindBar(view: TerminalView?, blockId: String, ink: Ink, onClose: () -> Unit)
         v.find(query)
         total = 0
         at = -1
+        complete = false
         if (query.isEmpty()) return@VisibleEffect
         val out = IntArray(2)
         var chosen = false
@@ -48,6 +51,7 @@ fun FindBar(view: TerminalView?, blockId: String, ink: Ink, onClose: () -> Unit)
             val more = v.findMore(out)
             total = out[0]
             at = out[1]
+            complete = !more
             if (!chosen && total > 0) {
                 chosen = true
                 v.findStep(older = true)
@@ -84,7 +88,8 @@ fun FindBar(view: TerminalView?, blockId: String, ink: Ink, onClose: () -> Unit)
             },
             decorationBox = { inner -> if (query.isEmpty()) Text("Find in history", color = ink.faint); inner() },
         )
-        if (query.isNotEmpty()) Text(if (total == 0) "None" else "${at + 1} of $total", color = ink.soft, style = MaterialTheme.typography.labelMedium)
+        // A higher number is an older match, further up.
+        if (query.isNotEmpty()) Rolling(if (total > 0) "${at + 1} of $total" else if (complete) "None" else "", at, Modifier.shake(query.takeIf { complete && total == 0 })) { Text(it, color = ink.soft, style = MaterialTheme.typography.labelMedium) }
         IconTap(Glyphs.ChevronUp, "Older match", { step(true) }, tint = ink.text, reach = 38.dp, enabled = total > 0)
         IconTap(Glyphs.ChevronDown, "Newer match", { step(false) }, tint = ink.text, reach = 38.dp, enabled = total > 0)
         IconTap(Glyphs.Close, "Stop finding", onClose, tint = ink.soft, size = 17.dp, reach = 38.dp)

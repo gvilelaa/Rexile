@@ -36,6 +36,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
     var password by rememberSaveable { mutableStateOf(store.secret("ssh-password:${host.id}").orEmpty()) }
     var proxyPassword by rememberSaveable { mutableStateOf(store.secret("proxy-password:${host.id}").orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
+    var refused by remember { mutableIntStateOf(0) }
     var deleting by remember { mutableStateOf(false) }
     val list = addresses.lines().map { it.trim() }.filter { it.isNotEmpty() }
     val ssh = list.any { it.startsWith("ssh://") }
@@ -44,6 +45,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
         val bad = list.firstNotNullOfOrNull { a -> runCatching { Address.candidates(a) }.exceptionOrNull()?.let { "$a: ${it.message ?: "not an address"}" } }
         if (list.isEmpty() || bad != null) {
             error = bad ?: "Enter at least one address."
+            refused++
             return
         }
         val id = host.id
@@ -56,18 +58,18 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
     Page(if (old == null) "New host" else host.name, { c.back() }, actions = { RoundButton(Glyphs.Check, "Save", ::save, size = 44.dp, container = rx.accent, tint = rx.onAccent) }) {
         Column(Modifier.imePadding()) {
             Field("Name", host.name, { host = host.copy(name = it) }, "Studio")
-            Field("Addresses, one per line", addresses, { addresses = it; error = null }, "https://studio-rex.tailnet.ts.net", lines = 2, keyboard = KeyboardType.Uri, error = error)
+            Box(Modifier.shake(refused)) { Field("Addresses, one per line", addresses, { addresses = it; error = null }, "https://studio-rex.tailnet.ts.net", lines = 2, keyboard = KeyboardType.Uri, error = error) }
             Text(
                 "Rexile tries them in order. Use a web address, a bare host name, or ssh://you@host to go through SSH.",
                 Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary,
             )
-            if (list.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) Group(footer = "Skip this if the Tailscale app already connects this phone.") {
+            Reveal(list.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) { Group(footer = "Skip this if the Tailscale app already connects this phone.") {
                 SettingRow("This address is on a tailnet", "Set up Rexile’s built-in Tailscale", onClick = { save(); if (error == null && c.current !is Screen.Setup) c.push(Screen.Settings("tailscale")) })
-            }
+            } }
             Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HostIcon.entries.forEach { i -> RoundButton(i.vector(), i.name, { host = host.copy(icon = i) }, size = 46.dp, container = if (host.icon == i) rx.content else rx.control, tint = if (host.icon == i) rx.page else rx.content) }
+                HostIcon.entries.forEach { i -> RoundButton(i.vector(), i.name, { host = host.copy(icon = i) }, Modifier.pop(host.icon == i, host.icon == i), size = 46.dp, container = if (host.icon == i) rx.content else rx.control, tint = if (host.icon == i) rx.page else rx.content) }
             }
-            if (ssh) {
+            Reveal(ssh) {
                 fun edit(f: (SshOptions) -> SshOptions) { host = host.copy(ssh = f(host.ssh)) }
                 Text("SSH", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
                 Group {
@@ -80,7 +82,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
                 Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ProxyKind.entries.forEach { k -> Chip(when (k) { ProxyKind.None -> "No proxy"; ProxyKind.Socks5 -> "SOCKS5"; ProxyKind.Http -> "HTTP" }, host.ssh.proxy == k, { edit { it.copy(proxy = k) } }) }
                 }
-                if (host.ssh.proxy != ProxyKind.None) {
+                Reveal(host.ssh.proxy != ProxyKind.None) {
                     Field("Proxy address", host.ssh.proxyAddress, { v -> edit { it.copy(proxyAddress = v) } }, "proxy.example.com:1080")
                     Field("Proxy user", host.ssh.proxyUser, { v -> edit { it.copy(proxyUser = v) } }, "Optional")
                     Field("Proxy password", proxyPassword, { proxyPassword = it }, "Optional", secret = true)
@@ -89,11 +91,11 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
             Text("New terminals", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
             Field("Shell", host.shell, { host = host.copy(shell = it) }, "The server’s default")
             Field("Run first", host.startupCommand, { host = host.copy(startupCommand = it) }, "claude")
-            Group("Port forwarding", "Opens a port on this phone that leads to one on the server. Links to localhost do this on their own.") {
-                host.forwards.forEachIndexed { i, f ->
+            Group("Port forwarding", "Opens a port on this phone that leads to one on the server. Links to localhost do this on their own.", fluid = true) {
+                host.forwards.forEachIndexed { i, f -> key(f.id) {
                     if (i > 0) RowDivider()
                     ForwardRow(f, { n -> host = host.copy(forwards = host.forwards.map { if (it.id == f.id) n else it }) }) { host = host.copy(forwards = host.forwards - f) }
-                }
+                } }
                 if (host.forwards.isNotEmpty()) RowDivider()
                 SettingRow("Add a port", chevron = false, onClick = { host = host.copy(forwards = host.forwards + PortForward(localPort = 3000, remotePort = 3000)) })
             }

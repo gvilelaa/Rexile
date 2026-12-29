@@ -1,6 +1,5 @@
 package dev.rexile.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,7 +12,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
@@ -100,7 +98,7 @@ private fun ConnectSheet(c: Controller) = ModalBottomSheet({ c.pairing = false }
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.Center) {
             Aurora(rx.isDark, Modifier.matchParentSize(), moving = animated())
-            Mascot(104.dp, lively = true)
+            Pet(104.dp)
         }
         Column(Modifier.padding(horizontal = 22.dp).padding(top = 20.dp, bottom = 16.dp).navigationBarsPadding()) {
             Text("Connect to a host", style = MaterialTheme.typography.headlineSmall)
@@ -143,7 +141,7 @@ private fun HandoffSheet(c: Controller, at: Screen.Terminal) {
             Text("The other device gets focus on this pane in its session, and its size back.", Modifier.padding(top = 6.dp, bottom = 16.dp), color = rx.secondary)
             val list = clients
             if (list != null && list.isEmpty()) Text("No other Rex app is connected to ${hub.host.name}.")
-            Group {
+            Group(fluid = true) {
                 list?.forEachIndexed { i, p ->
                     if (i > 0) RowDivider()
                     SettingRow(p.name, p.platform, onClick = {
@@ -256,7 +254,7 @@ private fun ServerPrompt(c: Controller, p: PendingPrompt) {
             when {
                 kind == "input" -> TextButton({ answer { put("text", field.text) } }) { Text(label ?: "Done") }
                 // The answer keeps the order of the items, not of the taps.
-                multiple -> TextButton({ answer { putJsonArray("ids") { items.mapNotNull { it.str("id") }.filter { it in chosen }.forEach { add(it) } } } }) { Text("${label ?: "Done"} (${chosen.size})") }
+                multiple -> TextButton({ answer { putJsonArray("ids") { items.mapNotNull { it.str("id") }.filter { it in chosen }.forEach { add(it) } } } }) { Rolling("${label ?: "Done"} (${chosen.size})", chosen.size) { Text(it) } }
                 other && field.text.isNotBlank() -> TextButton({ answer { put("text", field.text) } }) { Text(label ?: "Use “${field.text.take(18)}”") }
             }
         },

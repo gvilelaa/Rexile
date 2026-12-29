@@ -1,5 +1,11 @@
 package dev.rexile.ui
 
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.TransformOrigin
 import dev.rexile.core.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.geometry.Size
@@ -188,7 +194,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     covered.dock = if (keyboardUp) 0 else with(LocalDensity.current) { 46.dp.roundToPx() }
     Column(Modifier.fillMaxSize().background(ink.back).statusBarsPadding().windowInsetsPadding(bottom)) {
         Header(c, hub, st, at, session, tab, found?.third, ink, embedded)
-        AnimatedVisibility(finding, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+        Reveal(finding) {
             FindBar(active, at.blockId, ink) {
                 finding = false
                 active?.find("")
@@ -202,7 +208,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                 Triple(at.hostId, at.sessionId, wide),
                 transitionSpec = {
                     val d = if (initialState.second == targetState.second) 0 else c.direction
-                    (slideInHorizontally(tween(260)) { it / 3 * d } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(260)) { -it / 3 * d } + fadeOut(tween(140)))
+                    (slideInHorizontally(tween(320, easing = swift)) { it / 3 * d } + fadeIn(tween(200))) togetherWith (slideOutHorizontally(tween(320, easing = swift)) { -it / 3 * d } + fadeOut(tween(140)))
                 }, label = "session",
             ) { (_, sid, split) ->
                 val s = st.views[sid]
@@ -215,7 +221,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             ScrollDown(!atEnd && !finding, ink, Modifier.align(Alignment.BottomEnd).padding(14.dp)) { active?.jumpToEnd() }
             Tips(c, settings, active != null && composer == null && !finding && c.keyHint == null, zoom != null, Modifier.align(Alignment.BottomCenter))
             Hud(zoom?.let { "%.1f pt".format(it) }, Modifier.align(Alignment.Center))
-            c.keyHint?.let { (mode, keys) -> KeyHint(mode, keys, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)) { c.leaveMode() } }
+            KeyHint(c.keyHint?.first, c.keyHint?.second, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp)) { c.leaveMode() }
         }
         // The composer takes the row's place at once, so that the space it covers adds up in every frame.
         if (composer == null) AnimatedVisibility(!keyboardUp && session != null, enter = expandVertically(tween(180)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut(tween(90))) {
@@ -295,7 +301,7 @@ private fun PaneMap(tab: Tab?, current: String, ink: Ink, modifier: Modifier) {
     // The map outlives its tab by a moment, while it fades. It then shows what was there.
     var panes by remember { mutableStateOf(now) }
     if (now.size > 1 && panes != now) panes = now
-    AnimatedVisibility(show && now.size > 1, modifier, enter = fadeIn(tween(100)), exit = fadeOut(tween(260))) {
+    AnimatedVisibility(show && now.size > 1, modifier, enter = fadeIn(tween(100)) + scaleIn(moving(Motion.pop()), 0.8f, TransformOrigin(1f, 0f)), exit = fadeOut(tween(260))) {
         val on = rx.accent
         val off = ink.text.copy(alpha = 0.25f)
         Canvas(Modifier.size(width = 46.dp, height = 30.dp).semantics { contentDescription = "Pane position in the split" }) {
@@ -323,7 +329,6 @@ private fun PaneMap(tab: Tab?, current: String, ink: Ink, modifier: Modifier) {
 @Composable
 private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Terminal, s: SessionView?, tab: Tab?, pane: Pane?, ink: Ink, embedded: Boolean) {
     val info = st.blocks[at.blockId]
-    val program = Programs.find(info)
     var menu by remember { mutableStateOf(false) }
     var tabMenu by remember { mutableStateOf(false) }
     LaunchedEffect(menu, at, st.link) {
@@ -331,47 +336,46 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
     }
     val hosts by c.graph.hubs.collectAsStateWithLifecycle()
     val settings by c.graph.settings.collectAsStateWithLifecycle()
-    val heading = tab?.let { TabRow(it, st, settings.generatedTitles, at.blockId).heading }
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (!embedded) RoundButton(Glyphs.ChevronLeft, "Back to sessions", { c.back() }, size = 42.dp, container = ink.chip, tint = ink.text)
         else IconTap(Glyphs.Panels, "Toggle sidebar", { c.run("client.sidebar.toggle") }, tint = ink.soft)
         Box(Modifier.weight(1f)) {
             var pull by remember { mutableFloatStateOf(0f) }
+            var pulling by remember { mutableStateOf(false) }
+            val tap = LocalTap.current
+            val lean = animateFloatAsState(pull * 0.3f, if (pulling) snap() else moving(spring(0.6f, 420f)), label = "title")
+            val source = remember { MutableInteractionSource() }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 6.dp).clip(RoundedCornerShape(14.dp))
-                    .combinedClickable(onClickLabel = "Show tab overview", onLongClickLabel = "Tab options", onLongClick = { tabMenu = true }) { s?.let { c.push(Screen.Overview(hub.host.id, it.id)) } }
+                    .combinedClickable(source, LocalIndication.current, onClickLabel = "Show tab overview", onLongClickLabel = "Tab options", onLongClick = { tabMenu = true }) { s?.let { c.push(Screen.Overview(hub.host.id, it.id)) } }
                     // Sideways across the title goes to the next session, as sideways across the terminal goes to the next pane.
                     .pointerInput(at.sessionId) {
-                        detectHorizontalDragGestures({ pull = 0f }, { if (abs(pull) > 48.dp.toPx()) c.stepSession(if (pull < 0) 1 else -1); pull = 0f }, { pull = 0f }) { change, d ->
+                        val far = 48.dp.toPx()
+                        detectHorizontalDragGestures({ pull = 0f; pulling = true }, { pulling = false; if (abs(pull) > far) c.stepSession(if (pull < 0) 1 else -1); pull = 0f }, { pulling = false; pull = 0f }) { change, d ->
                             change.consume()
+                            val was = abs(pull)
                             pull += d
+                            if (was <= far && abs(pull) > far) tap(false)
                         }
-                    }.graphicsLayer { translationX = pull * 0.3f }.padding(horizontal = 8.dp, vertical = 5.dp),
+                    }.graphicsLayer { translationX = lean.value }.padding(horizontal = 8.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                ProgramTile(program, 30.dp, tab?.panes?.filter { it.blockId != at.blockId }?.map { Programs.find(st.blocks[it.blockId]) }.orEmpty(), behind = ink.back)
-                Column(Modifier.padding(start = 12.dp)) {
-                    Text(
-                        buildAnnotatedString {
-                            append(heading ?: program.name.ifEmpty { pane?.label ?: "Terminal" })
-                            info?.cwd?.let { withStyle(SpanStyle(color = ink.soft, fontWeight = FontWeight.Medium)) { append(" $it") } }
-                        },
-                        color = ink.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val offline = st.link != LinkState.Online
-                        val network by c.graph.network.collectAsStateWithLifecycle()
-                        Text(
-                            if (offline) when {
-                                !network -> "No internet connection"
-                                st.link == LinkState.Failed -> "Can’t reach ${hub.host.name}"
-                                else -> "Reconnecting to ${hub.host.name}…"
-                            } else listOfNotNull(s?.label, hub.host.name.takeIf { hosts.size > 1 }).joinToString(" · "),
-                            Modifier.weight(1f, fill = false), color = if (offline) rx.warning else ink.soft, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Icon(Glyphs.ChevronDown, null, Modifier.padding(start = 2.dp, top = 1.dp).size(14.dp), tint = ink.soft)
-                    }
+                val network by c.graph.network.collectAsStateWithLifecycle()
+                val offline = when {
+                    st.link == LinkState.Online -> null
+                    !network -> "No internet connection"
+                    st.link == LinkState.Failed -> "Can’t reach ${hub.host.name}"
+                    else -> "Reconnecting to ${hub.host.name}…"
                 }
+                val still = !animated()
+                AnimatedContent(
+                    at, Modifier.fillMaxWidth(), label = "title", transitionSpec = {
+                        // The same way as the terminals under it, and by less.
+                        val d = c.direction
+                        if (still) EnterTransition.None togetherWith ExitTransition.None using null
+                        else (slideInHorizontally(tween(280, easing = swift)) { it / 9 * d } + fadeIn(tween(180, 50))) togetherWith (slideOutHorizontally(tween(280, easing = swift)) { -it / 9 * d } + fadeOut(tween(110))) using null
+                    },
+                ) { here -> Title(st, here.blockId, settings, listOfNotNull(st.findBlock(here.blockId)?.first?.label, hub.host.name.takeIf { hosts.size > 1 }).joinToString(" · "), offline, ink, source, here.blockId == at.blockId) }
             }
             if (s != null && tab != null) Menu(tabMenu, { tabMenu = false }) {
                 item("Rename tab…", Glyphs.Pencil) { c.run("client.tab.rename") }
@@ -410,6 +414,33 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
                 if (pane?.creator == dev.rexile.core.TERMINAL) item("Clear terminal", Glyphs.Eraser) { c.run("com.superlogical.terminal.clear") }
                 item("Close pane", Glyphs.Close, danger = true) { c.run("pane.close") }
             }
+        }
+    }
+}
+
+@Composable
+private fun Title(st: HostState, blockId: String, settings: dev.rexile.data.Settings, place: String, offline: String?, ink: Ink, source: MutableInteractionSource, current: Boolean) = Row(verticalAlignment = Alignment.CenterVertically) {
+    val info = st.blocks[blockId]
+    val program = Programs.find(info)
+    val (_, tab, pane) = st.findBlock(blockId) ?: Triple(null, null, null)
+    val heading = tab?.let { TabRow(it, st, settings.generatedTitles, blockId).heading }
+    ProgramTile(
+        program, 30.dp, tab?.panes?.filter { it.blockId != blockId }?.map { Programs.find(st.blocks[it.blockId]) }.orEmpty(),
+        modifier = Modifier.springy(source, 0.88f).landing(Flight.HEADER.takeIf { current }).pop(program.name), behind = ink.back,
+    )
+    Column(Modifier.padding(start = 12.dp)) {
+        Text(
+            buildAnnotatedString {
+                append(heading ?: program.name.ifEmpty { pane?.label ?: "Terminal" })
+                info?.cwd?.let { withStyle(SpanStyle(color = ink.soft, fontWeight = FontWeight.Medium)) { append(" $it") } }
+            },
+            color = ink.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Swap(offline, Modifier.weight(1f, fill = false), 0.97f) {
+                Text(it ?: place, color = if (it != null) rx.warning else ink.soft, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Icon(Glyphs.ChevronDown, null, Modifier.padding(start = 2.dp, top = 1.dp).size(14.dp), tint = ink.soft)
         }
     }
 }
@@ -604,7 +635,7 @@ fun PaneView(
                 layout(p.width, p.height) { p.place(0, 0) }
             },
         )
-        AnimatedVisibility(elsewhere && holding && stream == StreamState.Live, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), enter = fadeIn(tween(200, 500)), exit = fadeOut()) {
+        AnimatedVisibility(elsewhere && holding && stream == StreamState.Live, Modifier.align(Alignment.TopCenter).padding(top = 8.dp), enter = fadeIn(tween(200, 500)) + slideInVertically(moving(spring(0.74f, 380f))) { -it / 2 }, exit = fadeOut()) {
             Floating {
                 Row(Modifier.combinedClickableOnce { fit = true }.padding(horizontal = 14.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Glyphs.Phone, null, Modifier.size(15.dp), tint = rx.accent)
@@ -615,7 +646,10 @@ fun PaneView(
         val failed = stream == StreamState.Failed || st.link == LinkState.Failed
         val network by c.graph.network.collectAsStateWithLifecycle()
         val waiting = stream != StreamState.Live || failed
-        AnimatedVisibility(waiting, Modifier.align(Alignment.Center), enter = fadeIn(tween(250, delayMillis = 450)), exit = fadeOut()) {
+        // Starts out hidden even when it's needed from the first frame, so that a terminal that opens quickly never shows it.
+        val notice = remember(blockId) { MutableTransitionState(false) }
+        notice.targetState = waiting
+        AnimatedVisibility(notice, Modifier.align(Alignment.Center), enter = fadeIn(tween(250, delayMillis = 450)) + scaleIn(moving(tween(320, 450, swift)), 0.92f), exit = fadeOut(tween(160)) + scaleOut(moving(tween(200)), 0.96f)) {
             Floating(shape = RoundedCornerShape(22.dp), elevation = 12.dp) {
                 Column(Modifier.widthIn(max = 300.dp).padding(horizontal = 22.dp, vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     if (stream == StreamState.Ended) {
@@ -651,6 +685,9 @@ private fun Modifier.combinedClickableOnce(onClick: () -> Unit) = combinedClicka
 
 // ---- Under the terminal ----
 
+/** How wide a pane's place in the dock is, in dp. */
+private const val DOCK_ITEM = 40
+
 /** Every pane of the session, one tap away, with a line between tabs. Holding one shows what it can do. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -659,15 +696,23 @@ private fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, cur
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val i = panes.indexOfFirst { it.blockId == current }
-    LaunchedEffect(i, panes.size) { if (i >= 0) scroll.animateScrollTo(with(density) { (i * 42 - 110).coerceAtLeast(0).dp.roundToPx() }) }
+    // A line between two tabs takes 7 dp, and there's one for each time the tab changes on the way.
+    val tabOf = remember(s) { s.tabs.flatMap { t -> t.panes.map { it.blockId to t.id } }.toMap() }
+    val lines = (1..i).count { tabOf[panes[it].blockId] != tabOf[panes[it - 1].blockId] }
+    val slide = rememberSlide((i.coerceAtLeast(0) * DOCK_ITEM + lines * 7).toFloat())
+    LaunchedEffect(i, panes.size) { if (i >= 0) scroll.animateScrollTo(with(density) { (i * DOCK_ITEM + lines * 7 - 110).coerceAtLeast(0).dp.roundToPx() }) }
     Row(Modifier.fillMaxWidth().height(46.dp).padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
         if (panes.size > 1) Row(
-            Modifier.weight(1f, fill = false).clip(CircleShape).background(ink.chip).horizontalScroll(scroll).padding(3.dp), verticalAlignment = Alignment.CenterVertically,
+            Modifier.weight(1f, fill = false).clip(CircleShape).background(ink.chip).horizontalScroll(scroll).padding(3.dp).drawBehind {
+                // One mark that goes from pane to pane, under the tiles.
+                if (i < 0) return@drawBehind
+                val from = slide.start.dp.toPx()
+                drawRoundRect(ink.pressed, Offset(from, 0f), Size(slide.end.dp.toPx() - from + DOCK_ITEM.dp.toPx(), size.height), CornerRadius(size.height / 2))
+            }, verticalAlignment = Alignment.CenterVertically,
         ) {
             panes.forEachIndexed { n, p ->
                 val info = st.blocks[p.blockId]
                 val prog = Programs.find(info)
-                val on = p.blockId == current
                 val tab = s.tabs.firstOrNull { t -> t.panes.any { it.blockId == p.blockId } }
                 if (n > 0 && tab?.panes?.none { it.blockId == panes[n - 1].blockId } == true) Box(Modifier.padding(horizontal = 3.dp).width(1.dp).height(16.dp).background(ink.chip))
                 var menu by remember(p.blockId) { mutableStateOf(false) }
@@ -675,11 +720,12 @@ private fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, cur
                     c.switchTo(p.blockId, towards = if (n >= i) 1 else -1)
                     c.attempt { hub.focusBlock(s.id, p.blockId) }
                 }
+                val source = remember(p.blockId) { MutableInteractionSource() }
                 Box {
                     Box(
-                        Modifier.clip(CircleShape).background(if (on) ink.pressed else Color.Transparent)
-                            .combinedClickable(onClickLabel = "Show ${prog.name}", onLongClickLabel = "Pane options", onLongClick = { menu = true }, onClick = ::go).padding(horizontal = 9.dp, vertical = 6.dp),
-                    ) { ProgramTile(prog, 22.dp, dot = info?.unread == true || info?.status?.state == ActivityState.Blocked, behind = ink.back) }
+                        Modifier.width(DOCK_ITEM.dp).clip(CircleShape)
+                            .combinedClickable(source, LocalIndication.current, onClickLabel = "Show ${prog.name}", onLongClickLabel = "Pane options", onLongClick = { menu = true }, onClick = ::go).padding(horizontal = 9.dp, vertical = 6.dp),
+                    ) { ProgramTile(prog, 22.dp, dot = info?.unread == true || info?.status?.state == ActivityState.Blocked, modifier = Modifier.springy(source, 0.84f), behind = ink.back) }
                     if (tab != null) Menu(menu, { menu = false }) { paneItems(c, Controller.Place(hub, s, tab, p), ::go) }
                 }
             }
@@ -725,13 +771,23 @@ private fun ScrollDown(show: Boolean, ink: Ink, modifier: Modifier, onClick: () 
 private fun Hud(text: String?, modifier: Modifier) {
     var last by remember { mutableStateOf("") }
     if (text != null) last = text
-    AnimatedVisibility(text != null, modifier, enter = fadeIn(tween(80)), exit = fadeOut(tween(220))) {
+    AnimatedVisibility(text != null, modifier, enter = fadeIn(tween(80)) + scaleIn(moving(Motion.pop()), 0.8f), exit = fadeOut(tween(220)) + scaleOut(moving(tween(220)), 0.94f)) {
         Floating(elevation = 10.dp) { Text(last, Modifier.padding(horizontal = 18.dp, vertical = 10.dp), style = MaterialTheme.typography.titleMedium) }
     }
 }
 
 @Composable
-private fun KeyHint(mode: String?, keys: List<String>, modifier: Modifier, onLeave: () -> Unit) = Floating(modifier, elevation = 8.dp) {
+private fun KeyHint(mode: String?, keys: List<String>?, modifier: Modifier, onLeave: () -> Unit) {
+    // What it said stays while it leaves.
+    var last by remember { mutableStateOf(mode to keys.orEmpty()) }
+    if (keys != null) last = mode to keys
+    AnimatedVisibility(
+        keys != null, modifier, enter = fadeIn(tween(90)) + slideInVertically(moving(spring(0.7f, 600f))) { it / 2 }, exit = fadeOut(tween(110)) + slideOutVertically(moving(tween(130))) { it / 3 },
+    ) { KeyHintCard(last.first, last.second, onLeave) }
+}
+
+@Composable
+private fun KeyHintCard(mode: String?, keys: List<String>, onLeave: () -> Unit) = Floating(elevation = 8.dp) {
     Row(Modifier.padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         if (mode != null) Text("$mode mode", Modifier.padding(end = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.accent)
         if (keys.isNotEmpty()) {

@@ -8,7 +8,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -52,7 +51,7 @@ fun OwnKeysDialog(all: OwnKeys, id: String, name: String, change: ((OwnKeys) -> 
                 Field("Name (optional)", label, { label = it })
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Show in all programs", Modifier.weight(1f))
-                    Switch(everywhere, { everywhere = it })
+                    Toggle(everywhere, { everywhere = it })
                 }
             }
         },
