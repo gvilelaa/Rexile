@@ -285,17 +285,12 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
                 Row(Modifier.fillMaxSize()) {
                     AnimatedVisibility(settings.sidebar || top !is Screen.Terminal, enter = expandHorizontally() + fadeIn(), exit = shrinkHorizontally() + fadeOut()) {
                         Row(Modifier.width(350.dp)) {
-                            SessionsScreen(c, (top as? Screen.Terminal)?.blockId, Modifier.weight(1f).fillMaxHeight())
-                            VerticalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            // The questions are in full beside it while nothing else is.
+                            SessionsScreen(c, (top as? Screen.Terminal)?.blockId, Modifier.weight(1f).fillMaxHeight(), asks = top is Screen.Terminal)
+                            VerticalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
                         }
                     }
-                    Box(Modifier.weight(1f)) {
-                        if (top is Screen.Terminal) TerminalScreen(c, top, embedded = true)
-                        else Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Mascot(150.dp)
-                            Text("Choose a tab to open it here", Modifier.padding(top = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
+                    Box(Modifier.weight(1f).fillMaxHeight()) { if (top is Screen.Terminal) TerminalScreen(c, top, embedded = true) else Dashboard(c) }
                 }
             } else {
                 val change = rememberTransition(screens, "screen")

@@ -14,8 +14,12 @@
 
 The first screen lists the sessions of every host, with search and filters.
 
-- The **eye** groups agents by what they're doing: waiting on you, working, done. Hold it for options.
-- The **+** opens a menu. Drag it onto a session to open a tab there.
+- **An agent that waits** is on top, with its question and its answers. Tap one to answer without opening the terminal.
+  Tap the agent's name to open it.
+- **Agents** groups them by what they're doing: waiting on you, working, done. Hold it for options.
+- The **+** opens a menu. Drag it onto a session to open a tab there, or to the foot of the screen for a new session.
+- **Swipe a tab** to the left to close it, or to the right to mark it as read or unread.
+- **Pull the list down** to check the connection to every host.
 - **Undo** brings back what you closed in the last minute, one after another, whole sessions included.
 - **Pane details** in the terminal's menu shows the working directory, the grid size, what's running and any resume
   records. Tap the directory or the block ID to copy it.
@@ -61,6 +65,7 @@ it. Leave the terminal or put Rexile in the background to give the computer cont
 Phones show one pane at a time. Swipe between them, and swipe back from the first one to leave. Tablets show the
 desktop's layout.
 
+- **Tab overview** shows every tab of a session. Hold a tab to move it, and throw it upward to close it.
 - **Arrange panes** maps the tab, to move, resize, float and zoom its panes with a thumb.
 - **New Window** in the command palette and **Move tab to new window** in the tab menu open another Android window.
   Android decides whether it goes side by side. Closing one leaves the shells running.

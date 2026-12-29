@@ -247,6 +247,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     private val visited = ArrayList<Screen.Terminal>()
     private var visit = -1
 
+    /** The panes that someone was in, the last one first. */
+    val recent: List<Screen.Terminal> get() = visited.asReversed().distinctBy { it.hostId to it.blockId }
+
     private fun remember(t: Screen.Terminal) {
         if (visited.getOrNull(visit) == t) return
         while (visited.lastIndex > visit) visited.removeAt(visited.lastIndex)
