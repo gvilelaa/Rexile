@@ -80,6 +80,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     }
     val st by hub.state.collectAsStateWithLifecycle()
     val settings by c.graph.settings.collectAsStateWithLifecycle()
+    var ownKeys by remember { mutableStateOf<Pair<String, String>?>(null) }
     val theme = LocalTermTheme.current
     val found = st.findBlock(at.blockId)
     var active by remember { mutableStateOf<TerminalView?>(null) }
@@ -231,12 +232,14 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         }
         val info = st.blocks[at.blockId]
         KeyBar(
-            active?.takeIf { it.session()?.blockId == at.blockId }, settings, keyboardUp, ink, Suggestions.of(info, LocalServerOs.current), info?.status, composing = composer != null,
+            active?.takeIf { it.session()?.blockId == at.blockId }, settings, keyboardUp, ink, Suggestions.of(info, LocalServerOs.current, settings.ownKeys), info?.status, composing = composer != null,
             blockActions = !shell,
             onBlockActions = { c.run("client.block.shortcuts") },
             onComposer = { if (composer == null) composer = "" else { composer = null; active?.showKeyboard() } }, onPalette = { c.palette = PalettePage.Commands },
+            onOwnKeys = { ownKeys = Suggestions.id(info) to Programs.find(info).name.ifEmpty { "this program" } },
         )
     }
+    ownKeys?.let { (id, name) -> OwnKeysDialog(settings.ownKeys, id, name, { f -> c.graph.store.updateSettings { it.copy(ownKeys = f(it.ownKeys)) } }) { ownKeys = null } }
     if (c.arranging) c.place()?.let { ArrangeSheet(c, it) { c.arranging = false } }
 }
 

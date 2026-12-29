@@ -7,6 +7,8 @@ import dev.rexile.core.ProcessInfo
 import dev.rexile.core.ProgramStatus
 import dev.rexile.core.Programs
 import dev.rexile.core.ServerOs
+import dev.rexile.data.EVERY_PROGRAM
+import dev.rexile.data.ShortcutItem
 import dev.rexile.ui.Suggestion
 import dev.rexile.ui.Suggestions
 import org.junit.Assert.assertEquals
@@ -84,5 +86,23 @@ class SuggestionTest {
                 keys.flatMap { it.steps }.filterIsInstance<Suggestion.Press>().forEach { assertNotNull("$name: ${it.key}", KeyInput.parse(it.key)) }
             }
         }
+    }
+
+    @Test fun readsOwnKeys() {
+        assertEquals("ctrl+x m", ShortcutItem.parse("ctrl+x  m")?.send)
+        assertEquals("Model", ShortcutItem.parse("alt+p", "Model")?.label)
+        assertEquals(ShortcutItem("yes", "yes", text = true), ShortcutItem.parse("\"yes\""))
+        assertEquals(ShortcutItem("/model", "/model", text = true, enter = true), ShortcutItem.parse("/model"))
+        assertEquals("/", ShortcutItem.parse("/")?.send)
+        assertEquals(null, ShortcutItem.parse("hello"))
+    }
+
+    @Test fun ownKeysGoInFrontButNotAheadOfStopOrAnswers() {
+        val own = mapOf("claude" to listOf(ShortcutItem("Mine", "f2")), EVERY_PROGRAM to listOf(ShortcutItem("All", "f3")))
+        fun row(state: ActivityState?) = Suggestions.of(pane("claude", state = state), ServerOs.Mac, own).map { it.label }
+        assertEquals(listOf("Mine", "All"), row(null).take(2))
+        assertEquals(listOf("esc", "Mine", "All"), row(ActivityState.Working).take(3))
+        assertEquals(listOf("Mine", "All"), row(ActivityState.Blocked).takeLast(2))
+        assertEquals("All", Suggestions.of(pane("zsh"), ServerOs.Mac, own).first().label)
     }
 }

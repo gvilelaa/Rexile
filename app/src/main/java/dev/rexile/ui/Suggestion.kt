@@ -1,6 +1,7 @@
 package dev.rexile.ui
 
 import dev.rexile.core.KeyInput
+import dev.rexile.data.ShortcutItem
 import dev.rexile.term.TerminalView
 
 /** A key, or a few in a row, that's worth having at hand in the program on screen. */
@@ -8,6 +9,13 @@ data class Suggestion(val label: String, val steps: List<Step>, val note: String
     sealed interface Step
     data class Press(val key: String) : Step
     data class Type(val text: String) : Step
+
+    companion object {
+        fun of(i: ShortcutItem) = Suggestion(
+            i.label,
+            if (i.text) listOfNotNull(Type(i.send), Press("enter").takeIf { i.enter }) else i.send.split(' ').filter { it.isNotEmpty() }.map(::Press),
+        )
+    }
 
     fun send(v: TerminalView) = steps.forEach { s ->
         when (s) {

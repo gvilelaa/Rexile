@@ -4,6 +4,7 @@ import dev.rexile.core.ServerOs
 import dev.rexile.core.ActivityState
 import dev.rexile.core.RexJson
 import dev.rexile.term.TermTheme
+import dev.rexile.core.KeyInput
 import kotlinx.serialization.Serializable
 import java.util.UUID
 
@@ -85,7 +86,29 @@ data class ShortcutGroup(val id: String = UUID.randomUUID().toString(), val name
 
 /** [send] is a key such as "ctrl+c" or "f5". With [text] true it's typed as it is. */
 @Serializable
-data class ShortcutItem(val label: String, val send: String, val text: Boolean = false, val enter: Boolean = false)
+data class ShortcutItem(val label: String, val send: String, val text: Boolean = false, val enter: Boolean = false) {
+    companion object {
+        /**
+         * Reads what someone wrote: a key, or several in a row such as "ctrl+x m". Text goes in quotes or starts with
+         * a slash, and a return sign at its end presses Enter. A slash command always does. Null if it's neither.
+         */
+        fun parse(written: String, name: String = ""): ShortcutItem? {
+            val v = written.trim()
+            if (v.isEmpty()) return null
+            val command = v.startsWith("/") && v.length > 1
+            if (command || v.startsWith("\"") || v.startsWith("“")) {
+                val body = v.removePrefix("“").removePrefix("\"").removeSuffix("⏎").removeSuffix("”").removeSuffix("\"")
+                if (body.isEmpty()) return null
+                return ShortcutItem(name.ifBlank { body }, body, text = true, enter = command || v.endsWith("⏎"))
+            }
+            val keys = v.split(Regex("\\s+"))
+            if (keys.any { KeyInput.parse(it) == null }) return null
+            return ShortcutItem(name.ifBlank { keys.joinToString(" ") }, keys.joinToString(" "))
+        }
+    }
+}
+
+const val EVERY_PROGRAM = "*"
 
 @Serializable
 data class Settings(
@@ -163,6 +186,8 @@ data class Settings(
     /** Which round of new defaults someone's saved settings have been through. */
     val defaults: Int = 0,
     val shortcutGroups: List<ShortcutGroup> = defaultGroups,
+    /** Keys that someone added to the suggested row, by program. [EVERY_PROGRAM] holds those that show in all. */
+    val ownKeys: Map<String, List<ShortcutItem>> = emptyMap(),
     val characters: String = "~`|/\\-_=+*&^%$#@!?:;'\"<>()[]{}",
     val keySymbols: Boolean = true,
     val suggestedKeys: Boolean = true,

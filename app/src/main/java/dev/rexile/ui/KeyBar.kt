@@ -105,7 +105,7 @@ enum class BarKey(val id: String, val title: String, val label: String, val symb
 @Composable
 fun KeyBar(
     view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, status: ProgramStatus?, composing: Boolean,
-    blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit,
+    blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit,
 ) {
     val os = LocalServerOs.current
     var panel by remember { mutableStateOf<BarKey?>(null) }
@@ -121,8 +121,7 @@ fun KeyBar(
     fun send(item: ShortcutItem) {
         val v = view ?: return
         v.commitTyping()
-        if (item.text) v.session()?.type(item.send) else KeyInput.parse(item.send)?.let(v::send)
-        if (item.enter) v.send(KeyInput("enter"))
+        Suggestion.of(item).send(v)
     }
     val asking = blockedText(status)
 
@@ -136,6 +135,7 @@ fun KeyBar(
                     Text(asking, Modifier.padding(start = 6.dp).heightIn(max = 40.dp), color = ink.text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 suggestions.forEach { s -> SmallKey(s, ink) { tap(); view?.let(s::send) } }
+                SmallKey(Suggestion("+", emptyList()), ink, "Your keys") { tap(); onOwnKeys() }
             }
         }
         AnimatedVisibility(panel != null, enter = expandVertically(tween(200)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut(tween(100))) {
@@ -248,11 +248,11 @@ private fun Modifier.fadeEnds(back: Color) = drawWithContent {
 }
 
 @Composable
-private fun SmallKey(s: Suggestion, ink: Ink, onTap: () -> Unit) {
+private fun SmallKey(s: Suggestion, ink: Ink, description: String? = null, onTap: () -> Unit) {
     val act by rememberUpdatedState(onTap)
     var down by remember { mutableStateOf(false) }
     Row(
-        Modifier.height(30.dp).clip(CircleShape).background(if (down) ink.pressed else ink.chip).semantics { contentDescription = listOfNotNull(s.label, s.note).joinToString(", "); onClick { act(); true } }
+        Modifier.height(30.dp).clip(CircleShape).background(if (down) ink.pressed else ink.chip).semantics { contentDescription = description ?: listOfNotNull(s.label, s.note).joinToString(", "); onClick { act(); true } }
             .keyPress(false, { down = it }, { act() }, null, {}).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
