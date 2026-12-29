@@ -38,7 +38,7 @@ import kotlinx.serialization.json.putJsonArray
  * right before the key goes out, so that an answer never lands on another question.
  */
 internal object Answers {
-    enum class Outcome { Sent, Changed, Away }
+    enum class Outcome { Sent, Changed, Away, Unsure }
 
     private const val BYTES = 9_000
     private val known = object : LinkedHashMap<Pair<String, Long>, Question>() {
@@ -75,21 +75,31 @@ internal object Answers {
         if (st.blocks[blockId]?.status?.state != ActivityState.Blocked) return Outcome.Changed
         val now = read(hub, sessionId, blockId)
         if (!seen.same(now)) return Outcome.Changed
-        send(hub, sessionId, blockId, steps(now!!, c, st.blocks[blockId], st.os ?: hub.host.os ?: ServerOs.Mac))
-        return Outcome.Sent
+        // Over the connection that the question was read on or not at all. What's typed can wait for the next one, and an
+        // answer that waits could land on another question.
+        return try {
+            if (hub.callNow(keys(sessionId, blockId, steps(now!!, c, st.blocks[blockId], st.os ?: hub.host.os ?: ServerOs.Mac)).map { "client.key" to it })) Outcome.Sent else Outcome.Away
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            Outcome.Unsure
+        }
     }
 
-    fun send(hub: HostHub, sessionId: String, blockId: String, steps: List<Suggestion.Step>) = steps.forEach { s ->
-        val key = when (s) {
+    private fun keys(sessionId: String, blockId: String, steps: List<Suggestion.Step>) = steps.mapNotNull { s ->
+        when (s) {
             is Suggestion.Press -> KeyInput.parse(s.key)
             is Suggestion.Type -> KeyInput.text(s.text)
-        } ?: return@forEach
-        hub.type("client.key") {
+        }
+    }.map { key ->
+        buildJsonObject {
             put("session_id", sessionId)
             put("block_id", blockId)
             put("key", key.toJson())
         }
     }
+
+    fun send(hub: HostHub, sessionId: String, blockId: String, steps: List<Suggestion.Step>) =
+        keys(sessionId, blockId, steps).forEach { key -> hub.type("client.key") { key.forEach { (k, v) -> put(k, v) } } }
 
     /** Sends a message to a program that waits for one, as if it were pasted, and presses Return. */
     suspend fun say(hub: HostHub, sessionId: String, blockId: String, text: String) {
@@ -152,6 +162,7 @@ internal class Answering(private val c: Controller, private val hub: HostHub, pr
                 }
                 Answers.Outcome.Changed -> { feel(Feel.Reject); c.toast("The question changed. Take another look.") }
                 Answers.Outcome.Away -> { feel(Feel.Reject); c.toast("${hub.host.name} is out of reach. Nothing was sent.") }
+                Answers.Outcome.Unsure -> { feel(Feel.Reject); c.toast("${hub.host.name} didn’t confirm the answer. Open the terminal to check.") }
             }
             given = null
         }
@@ -162,28 +173,48 @@ internal class Answering(private val c: Controller, private val hub: HostHub, pr
 internal fun rememberAnswering(c: Controller, hub: HostHub, sessionId: String, blockId: String, status: ProgramStatus?): Answering =
     remember(hub, sessionId, blockId, status) { Answering(c, hub, sessionId, blockId) }
 
-/** What the program wants to do, as it would look in a terminal. */
+/** Whether someone has all of what a question is about in front of them. Nobody should approve the half that shows. */
+@Stable
+internal class Reading {
+    var cut by mutableStateOf(false)
+    var all by mutableStateOf(false)
+    val done get() = all || !cut
+}
+
 @Composable
-internal fun QuestionAbout(q: Question, modifier: Modifier = Modifier, lines: Int = 4) {
+internal fun rememberReading(q: Question?): Reading = remember(q?.about) { Reading() }
+
+/** What the program wants to do, as it would look in a terminal. With a [reading], what doesn't fit in [lines] opens at a tap. */
+@Composable
+internal fun QuestionAbout(q: Question, modifier: Modifier = Modifier, lines: Int = 4, reading: Reading? = null) {
     if (q.about.isEmpty()) return
     // A heading such as "Bash command" says what kind of thing follows.
     val head = q.about.first().takeIf { q.about.size > 1 }
     val rest = if (head != null) q.about.drop(1) else q.about
     Column(modifier.fillMaxWidth()) {
         if (head != null) Text(head, Modifier.padding(bottom = 5.dp), style = MaterialTheme.typography.labelMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            rest.joinToString("\n"), Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(rx.well).padding(horizontal = 12.dp, vertical = 9.dp),
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMono.current), color = rx.content, maxLines = lines, overflow = TextOverflow.Ellipsis,
-        )
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(rx.well)) {
+            Text(
+                rest.joinToString("\n"), Modifier.padding(horizontal = 12.dp, vertical = 9.dp), style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMono.current), color = rx.content,
+                maxLines = if (reading?.all == true) Int.MAX_VALUE else lines, overflow = TextOverflow.Ellipsis, onTextLayout = { if (reading != null && !reading.all) reading.cut = it.hasVisualOverflow },
+            )
+            if (reading?.done == false) Row(
+                Modifier.fillMaxWidth().clickable(role = Role.Button) { reading.all = true }.heightIn(min = 44.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Show all of it", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = rx.accent)
+                Icon(Glyphs.ChevronDown, null, Modifier.size(16.dp), tint = rx.accent)
+            }
+        }
     }
 }
 
 /**
- * The answers as buttons, in the program's own words. The first one that it proposes is the solid one. Short ones share
+ * The answers as buttons, in the program's own words. Until all of what they're for has been shown, only the ones that
+ * turn it down are sent, and any other opens the rest of it first. The first one that it proposes is the solid one. Short ones share
  * a row, and the rest take a line each. After a tap it says what was answered until the program goes on.
  */
 @Composable
-internal fun AnswerButtons(q: Question, given: Choice?, modifier: Modifier = Modifier, quiet: Color = rx.control, onPick: (Choice) -> Unit) {
+internal fun AnswerButtons(q: Question, given: Choice?, modifier: Modifier = Modifier, quiet: Color = rx.control, reading: Reading? = null, onPick: (Choice) -> Unit) {
     val still = !animated()
     AnimatedContent(
         given, modifier.fillMaxWidth(), label = "answer", transitionSpec = {
@@ -197,9 +228,10 @@ internal fun AnswerButtons(q: Question, given: Choice?, modifier: Modifier = Mod
             Tick(drawn, 17.dp, rx.success)
             Text(done.label, Modifier.padding(start = 9.dp), style = MaterialTheme.typography.labelLarge, color = rx.success, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        val pick = { c: Choice -> if (reading?.done == false && !c.declines) reading.all = true else onPick(c) }
         val short = q.choices.size <= 3 && q.choices.all { it.label.length <= 9 && it.detail == null }
-        if (short) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { q.choices.forEach { AnswerButton(it, it.selected, quiet, Modifier.weight(1f), true) { onPick(it) } } }
-        else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { q.choices.forEach { AnswerButton(it, it.selected, quiet, Modifier.fillMaxWidth(), false) { onPick(it) } } }
+        if (short) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { q.choices.forEach { AnswerButton(it, it.selected, quiet, Modifier.weight(1f), true) { pick(it) } } }
+        else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { q.choices.forEach { AnswerButton(it, it.selected, quiet, Modifier.fillMaxWidth(), false) { pick(it) } } }
     }
 }
 

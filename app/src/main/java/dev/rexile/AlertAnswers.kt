@@ -50,13 +50,9 @@ internal class AlertQuestion(val question: Question, kind: String?, width: Int =
         private const val LINES = 7
         private const val WIDTH = 18
 
-        private val no = Regex("(?i)^(no(?=$|[,.;])|(cancel|reject|deny|decline|abort)\\b|don.t (allow|run|proceed|do)\\b)")
         private val yes = Regex("(?i)^yes(, (proceed|continue|go ahead|run it|do it|allow once|just this once))?$")
         private val session = Regex("(?i)^yes\\b.*\\bsession\\b")
         private val always = Regex("(?i)^yes\\b.*\\b(don.t ask( me)? again|always)\\b")
-
-        /** Whether it turns the program down, which is safe to offer whatever it's about. */
-        val Choice.declines get() = no.containsMatchIn(label)
 
         /** A label for [c], and whether it leaves out something that matters. */
         fun shorten(c: Choice): Pair<String, Boolean> = when {

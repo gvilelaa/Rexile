@@ -7,7 +7,11 @@ package dev.rexile.core
 data class Choice(val number: Int, val label: String, val detail: String? = null, val key: String? = null, val selected: Boolean = false) {
     val writes get() = open.containsMatchIn(label)
 
+    /** Whether it turns the program down, which is safe to offer whatever it's about. */
+    val declines get() = no.containsMatchIn(label)
+
     private companion object {
+        val no = Regex("(?i)^(no(?=$|[,.;])|(cancel|reject|deny|decline|abort)\\b|don.t (allow|run|proceed|do)\\b)")
         val open = Regex("""(?i)\b(type (something|your)|tell \w+|chat about|other|provide feedback|what to (do|change))\b""")
     }
 }
