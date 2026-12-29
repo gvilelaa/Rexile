@@ -225,7 +225,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     /** Goes back to the terminal that was on screen when the app last ran. */
     fun restore(t: Screen.Terminal) {
-        if (current == Screen.Sessions && graph.hub(t.hostId)?.host?.enabled == true) {
+        val hub = graph.hub(t.hostId) ?: return
+        if (current == Screen.Sessions && hub.host.enabled) {
+            hub.prepareRestore(t.sessionId, t.blockId)
             stack.add(t)
             remember(t)
         }

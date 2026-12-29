@@ -4,6 +4,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import dev.rexile.net.Route
@@ -44,7 +45,9 @@ class ControlConnection private constructor(
 ) : WebSocketListener() {
     private val nextId = AtomicLong()
     private val waiting = ConcurrentHashMap<String, CompletableDeferred<JsonObject>>()
-    private val eventChannel = Channel<RexEvent>(Channel.UNLIMITED)
+    // The consumer never awaits RPCs in the event loop. Slow observers therefore backpressure the
+    // socket without dropping ordered events. Cancel (rather than close) to release a blocked sender.
+    private val eventChannel = Channel<RexEvent>(256)
     private val welcome = CompletableDeferred<Welcome>()
     private val closedFlag = AtomicBoolean()
 
@@ -57,7 +60,10 @@ class ControlConnection private constructor(
     private lateinit var socket: WebSocket
     private val opened = CompletableDeferred<Unit>()
 
-    /** When the oldest request was sent that nothing has followed, by [System.nanoTime], or 0. The server answers every request. */
+    private var latest: String? = null
+    private var latestBytes = 0L
+
+    /** Start of the current wait for a reply, by [System.nanoTime], or 0. */
     @Volatile var askedAt = 0L
         private set
 
@@ -79,8 +85,6 @@ class ControlConnection private constructor(
     override fun onMessage(webSocket: WebSocket, text: String) {
         route.heard()
         lastMessageMs = android.os.SystemClock.elapsedRealtime()
-        askedAt = 0
-        askedBytes = 0
         val m = RexJson.parseToJsonElement(text) as? JsonObject ?: return
         when (m.str("type")) {
             "welcome" -> {
@@ -100,7 +104,11 @@ class ControlConnection private constructor(
                 welcome.complete(info)
             }
             "response" -> {
-                val d = waiting.remove(m.str("id") ?: return) ?: return
+                // Events can keep arriving after the uplink has failed. Only a reply proves
+                // that a request reached Rex, including a key with no waiting coroutine.
+                val id = m.str("id") ?: return
+                replied(id)
+                val d = waiting.remove(id) ?: return
                 val err = m.obj("error")
                 if (err != null) {
                     d.completeExceptionally(
@@ -112,7 +120,7 @@ class ControlConnection private constructor(
             }
             "event" -> {
                 val p = m.obj("payload") ?: return
-                eventChannel.trySend(
+                eventChannel.trySendBlocking(
                     RexEvent(m.long("seq") ?: 0, p.str("type").orEmpty(), p.obj("payload") ?: JsonObject(emptyMap())),
                 )
             }
@@ -140,12 +148,14 @@ class ControlConnection private constructor(
         welcome.completeExceptionally(cause)
         waiting.values.forEach { it.completeExceptionally(IOException("The connection dropped.", cause)) }
         waiting.clear()
-        eventChannel.close()
+        eventChannel.cancel()
         closed.complete(cause)
     }
 
     /** Starts the wait before sending, because the answer can be back before this thread goes on. */
-    private fun sendTimed(text: String): Boolean {
+    @Synchronized private fun sendTimed(id: String, text: String): Boolean {
+        latest = id
+        latestBytes = text.length.toLong()
         askedBytes += text.length
         if (askedAt == 0L) {
             askedAt = System.nanoTime()
@@ -154,12 +164,29 @@ class ControlConnection private constructor(
         return socket.send(text)
     }
 
+    // An earlier reply proves progress, but may already have been in flight when the uplink
+    // failed. Keep watching until a response covers the last write. No queue of key IDs needed.
+    @Synchronized private fun replied(id: String) {
+        if (latest == null) return
+        if (id == latest) {
+            latest = null
+            askedBytes = 0
+            askedAt = 0
+        } else {
+            askedBytes = maxOf(latestBytes, socket.queueSize())
+            askedAt = System.nanoTime()
+        }
+    }
+
     /** Queues a request at once, in call order, and returns its pending result. */
-    fun send(method: String, payload: JsonObject? = null): CompletableDeferred<JsonObject> {
+    fun send(method: String, payload: JsonObject? = null): CompletableDeferred<JsonObject> =
+        CompletableDeferred<JsonObject>().also { enqueue(method, payload, it) }
+
+    /** Keys and resizes still get normal request IDs, but need no retained job per keystroke. */
+    fun post(method: String, payload: JsonObject): Boolean = enqueue(method, payload, null)
+
+    private fun enqueue(method: String, payload: JsonObject?, result: CompletableDeferred<JsonObject>?): Boolean {
         val id = nextId.incrementAndGet().toString()
-        val result = CompletableDeferred<JsonObject>()
-        waiting[id] = result
-        result.invokeOnCompletion { if (result.isCancelled) waiting.remove(id, result) }
         val text = buildJsonObject {
             put("type", "request")
             put("id", id)
@@ -169,13 +196,19 @@ class ControlConnection private constructor(
         // Going over the limit closes the whole connection, so fail only this request.
         val max = if (::info.isInitialized) info.maxMessageBytes else 65536
         if (text.length > max || (text.length * 3L > max && text.encodeToByteArray().size > max)) {
-            waiting.remove(id)
-            result.completeExceptionally(RexException("too_large", "That’s too large to send in one message.", 413))
-        } else if (closedFlag.get() || !sendTimed(text)) {
+            result?.completeExceptionally(RexException("too_large", "That’s too large to send in one message.", 413))
+            return false
+        }
+        if (result != null) {
+            waiting[id] = result
+            result.invokeOnCompletion { if (result.isCancelled) waiting.remove(id, result) }
+        }
+        if (!closedFlag.get() && sendTimed(id, text)) return true
+        if (result != null) {
             waiting.remove(id)
             result.completeExceptionally(IOException("Not connected."))
         }
-        return result
+        return false
     }
 
     suspend fun call(method: String, timeoutMs: Long = 15_000, build: JsonObjectBuilder.() -> Unit = {}): JsonObject =
