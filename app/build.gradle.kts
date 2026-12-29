@@ -11,6 +11,23 @@ val keystore = Properties().apply {
     if (keystoreFile.exists()) keystoreFile.inputStream().use(::load)
 }
 
+// The only place the version is written. versionCode comes from it. See docs/releasing.md.
+val appVersion = "0.6.1"
+
+/** MAJOR * 1000000 + MINOR * 10000 + PATCH * 100 + stage: alpha.N is N, beta.N is 30 + N, rc.N is 60 + N, stable is 99. */
+fun versionCodeOf(name: String): Int {
+    val match = requireNotNull(Regex("""(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)\.(\d+))?""").matchEntire(name)) {
+        "$name isn't MAJOR.MINOR.PATCH, with -alpha.N, -beta.N or -rc.N for a pre-release"
+    }
+    val (major, minor, patch, channel, number) = match.destructured
+    require(minor.toInt() < 100 && patch.toInt() < 100) { "$name: MINOR and PATCH go up to 99" }
+    val stage = if (channel.isEmpty()) 99 else {
+        require(number.toInt() in 1..29) { "$name: a pre-release number goes from 1 to 29" }
+        mapOf("alpha" to 0, "beta" to 30, "rc" to 60).getValue(channel) + number.toInt()
+    }
+    return major.toInt() * 1_000_000 + minor.toInt() * 10_000 + patch.toInt() * 100 + stage
+}
+
 android {
     namespace = "dev.rexile"
     compileSdk {
@@ -22,8 +39,8 @@ android {
         applicationId = "dev.rexile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.6.1"
+        versionCode = versionCodeOf(appVersion)
+        versionName = appVersion
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
             cmake {

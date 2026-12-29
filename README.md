@@ -140,7 +140,8 @@ keyAlias=rexile
 keyPassword=…
 ```
 
-Then `scripts/release.sh` tests, builds and signs the APKs, and puts them in `dist/` with their checksums.
+Then `scripts/release.sh` tests, builds and signs the APKs, and puts the arm64 APK in `dist/` with its checksum.
+[Releasing](docs/releasing.md) has the alpha, beta and release candidate channels and the steps to publish.
 
 Android only installs an update that has the key of the installed app. To change keys, make a lineage with
 `apksigner rotate` and add its path as `lineage=…`. Keep the keystore, its password and the lineage backed up away from
@@ -156,7 +157,8 @@ What a release changes for the person using it decides its number:
 | Minor, 0.5.2 to **0.6.0** | Something new to use | At least one `feat` |
 | Major, to **1.0.0** | A deliberate step, such as the first stable version or a change that loses settings | A `!` after the type |
 
-If in doubt, choose the smaller one. `versionCode` goes up by one with every release, whatever the number.
+If in doubt, choose the smaller one. `versionCode` is worked out from the number. [CHANGELOG.md](CHANGELOG.md) lists what
+each release changed.
 
 ### Program icons
 
