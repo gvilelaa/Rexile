@@ -12,6 +12,8 @@ release candidate channels. APKs and checksums are on the [releases page](https:
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-29
+
 Rexile uses less CPU while you read earlier lines in a busy terminal. It also gets back to your saved pane sooner on slow connections and recovers when only part of the connection drops.
 
 ### ⚡ Performance
@@ -21,6 +23,8 @@ Rexile uses less CPU while you read earlier lines in a busy terminal. It also ge
 - **Battery Saver and heat.** Rexile pauses decorative motion, refreshes previews less often and aims for 30 frames per second during continuous output. Touch and keyboard input still request an immediate redraw.
 - **Storage.** Files and folders stream straight to Downloads and appear once the transfer checks pass. Photos taken in the composer no longer need a second temporary copy.
 - **Smaller download.** The APK is about 1.2 MB smaller with the same built-in Tailscale connection options.
+
+See the [performance measurements](https://github.com/gvilelaa/Rexile/blob/v0.9.1/docs/performance.md) for the before-and-after results on Android 10 and Android 16.
 
 ### 🔧 Fixes
 
@@ -332,7 +336,8 @@ Needs Android 10 or later and a Rex server on another machine.
 - [0.1.0-beta.1]: Tests for the protocol, addresses, themes, SSH and recovery after a drop.
 - [0.1.0-alpha.1]: The terminal, the Rex protocol, three routes and the main screens.
 
-[Unreleased]: https://github.com/gvilelaa/Rexile/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/gvilelaa/Rexile/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/gvilelaa/Rexile/releases/tag/v0.9.1
 [0.9.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.9.0
 [0.8.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.8.0
 [0.8.0-rc.1]: https://github.com/gvilelaa/Rexile/releases/tag/v0.8.0-rc.1
