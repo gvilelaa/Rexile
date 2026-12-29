@@ -12,6 +12,8 @@ release candidate channels. APKs and checksums are on the [releases page](https:
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
 Answer your agents from anywhere. When one has a question, its own answers are buttons: on the home screen, over the terminal, in the palette and in the notification. Every other screen is new around that.
 
 ### ✨ What’s new
@@ -32,6 +34,10 @@ Answer your agents from anywhere. When one has a question, its own answers are b
 - The message on a tablet with no tab open sat at the top edge, cut off.
 - On a small phone with large text, the address step of the setup lost its focus when the keyboard opened.
 - An agent that has finished, or that you stopped, no longer shows as working while a shell it started runs on in the background.
+
+### 📲 Updating
+
+Install it over any earlier version. Hosts and settings stay.
 
 ## [0.8.0] - 2026-12-29
 
@@ -307,7 +313,8 @@ Needs Android 10 or later and a Rex server on another machine.
 - [0.1.0-beta.1]: Tests for the protocol, addresses, themes, SSH and recovery after a drop.
 - [0.1.0-alpha.1]: The terminal, the Rex protocol, three routes and the main screens.
 
-[Unreleased]: https://github.com/gvilelaa/Rexile/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/gvilelaa/Rexile/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.9.0
 [0.8.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.8.0
 [0.8.0-rc.1]: https://github.com/gvilelaa/Rexile/releases/tag/v0.8.0-rc.1
 [0.8.0-beta.1]: https://github.com/gvilelaa/Rexile/releases/tag/v0.8.0-beta.1
