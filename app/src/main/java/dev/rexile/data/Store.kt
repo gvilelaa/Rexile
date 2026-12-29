@@ -9,11 +9,17 @@ import dev.rexile.core.RexJson
 import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.json.decodeFromStream
+import kotlinx.serialization.json.encodeToStream
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
@@ -25,52 +31,95 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /** A value kept in memory and written to its own JSON file shortly after it changes. */
-@OptIn(FlowPreview::class)
-class JsonStore<T>(private val file: File, private val serializer: KSerializer<T>, default: T, scope: CoroutineScope) {
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+class JsonStore<T>(private val file: File, default: T, scope: CoroutineScope, codec: () -> KSerializer<T>) {
     private val atomic = AtomicFile(file)
+    // Don't initialize a whole tree of generated serializers until there is a file or an edit.
+    private val serializer by lazy(codec)
+    private var needsBackup = false
     private val state = MutableStateFlow(load() ?: default)
+    private val changes = Channel<Unit>(Channel.CONFLATED)
     val flow: StateFlow<T> = state
     val value: T get() = state.value
 
-    init {
-        state.drop(1).debounce(150).onEach { save(it) }.launchIn(scope)
-    }
-
-    private fun load(): T? = try {
-        if (file.exists()) RexJson.decodeFromString(serializer, atomic.readFully().decodeToString()) else null
-    } catch (e: Exception) {
-        // Keep a file we can't read, so that a bad update doesn't destroy someone's setup.
-        file.copyTo(File(file.path + ".bad"), overwrite = true)
-        null
-    }
-
-    private fun save(v: T) {
-        val out = atomic.startWrite()
-        try {
-            out.write(RexJson.encodeToString(serializer, v).encodeToByteArray())
-            atomic.finishWrite(out)
-        } catch (e: Exception) {
-            atomic.failWrite(out)
+    // Queue even an update made before the IO dispatcher first runs (migrations and first secrets).
+    // Continuous edits still reach disk, and a failed startWrite mustn't kill the writer.
+    private val writer = scope.launch(start = CoroutineStart.LAZY) {
+        for (change in changes) {
+            // Wait out a burst of keystrokes or slider movement. A continuous edit
+            // still gets a checkpoint once a second, even without a quiet interval.
+            withTimeoutOrNull(1_000) {
+                while (true) withTimeoutOrNull(150) { changes.receive() } ?: break
+            }
+            if (!save(value)) {
+                delay(2_000)
+                changes.tryReceive()
+                if (!save(value)) android.util.Log.w("Rexile", "Couldn’t save ${file.name}. Will retry on the next edit.")
+            }
         }
     }
 
-    fun update(f: (T) -> T) = state.update(f)
+    private fun load(): T? = try {
+        // API 29 can leave only the .bak after an interrupted write. openRead restores it.
+        if (file.exists() || File(file.path + ".bak").exists()) {
+            atomic.openRead().use { RexJson.decodeFromStream(serializer, it) }
+        } else null
+    } catch (e: Exception) {
+        // If storage is full, preserve the original in place until the backup succeeds.
+        needsBackup = !backup()
+        null
+    }
+
+    private fun backup() = runCatching { file.copyTo(File(file.path + ".bad"), overwrite = true) }.isSuccess
+
+    private fun save(v: T): Boolean {
+        if (needsBackup && !backup()) return false
+        needsBackup = false
+        return try {
+            val out = atomic.startWrite()
+            try {
+                RexJson.encodeToStream(serializer, v, out)
+                atomic.finishWrite(out)
+                true
+            } catch (e: Exception) {
+                atomic.failWrite(out)
+                false
+            }
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun update(f: (T) -> T) {
+        val old = state.getAndUpdate(f)
+        if (old !== value) {
+            changes.trySend(Unit)
+            writer.start()
+        }
+    }
 }
+
+private const val CURRENT_DEFAULTS = 3
 
 class AppStore(context: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val dir = File(context.filesDir, "store").apply { mkdirs() }
 
-    val hosts = JsonStore(File(dir, "hosts.json"), ListSerializer(Host.serializer()), emptyList(), scope)
-    val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), Settings(), scope)
-    val themes = JsonStore(File(dir, "themes.json"), ListSerializer(TermTheme.serializer()), emptyList(), scope)
+    val hosts = JsonStore(File(dir, "hosts.json"), emptyList<Host>(), scope) { ListSerializer(Host.serializer()) }
+    // An empty install already has today's defaults. A legacy host without settings still migrates.
+    val settings = JsonStore(File(dir, "settings.json"), Settings(defaults = if (hosts.value.isEmpty()) CURRENT_DEFAULTS else 0), scope) { Settings.serializer() }
+    val themes = JsonStore(File(dir, "themes.json"), emptyList<TermTheme>(), scope) { ListSerializer(TermTheme.serializer()) }
     // Only SSH needs these, so most starts don't read them.
-    val knownHosts by lazy { JsonStore(File(dir, "known_hosts.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope) }
-    private val sealed by lazy { JsonStore(File(dir, "secrets.json"), MapSerializer(String.serializer(), String.serializer()), emptyMap(), scope) }
+    val knownHosts by lazy { strings("known_hosts.json") }
+    private val sealed by lazy { strings("secrets.json") }
+    private fun strings(name: String) = JsonStore(File(dir, name), emptyMap<String, String>(), scope) {
+        MapSerializer(String.serializer(), String.serializer())
+    }
 
     init {
         // Saved settings hold every value, so a changed default has to be applied to them once.
         settings.update { s ->
+            if (s.defaults >= CURRENT_DEFAULTS) return@update s
             var n = s
             if (n.defaults < 1) n = n.copy(autocorrect = true, barKeys = if (n.barKeys == Settings.firstBarKeys) Settings.defaultBarKeys else n.barKeys)
             if (n.defaults < 2) {
@@ -83,7 +132,7 @@ class AppStore(context: Context) {
             }
             // Whoever was here before the setup asked about more than alerts knows their way around.
             if (n.defaults < 3 && (n.onboardingComplete || hosts.value.isNotEmpty())) n = n.copy(onboardingComplete = true, setupFinished = true, tipsRead = Int.MAX_VALUE)
-            n.copy(defaults = 3)
+            n.copy(defaults = CURRENT_DEFAULTS)
         }
     }
 
@@ -91,7 +140,7 @@ class AppStore(context: Context) {
     private fun sshNames(h: Host): List<String> = (h.addresses.filter { it.trim().startsWith("ssh://") } + h.ssh.jumps.filter { it.isNotBlank() }.map { "ssh://" + it.trim().removePrefix("ssh://") })
         .mapNotNull { runCatching { dev.rexile.net.Address.parseSsh(it.trim()) }.getOrNull() }.map { if (it.port == 22) it.host else "[${it.host}]:${it.port}" }
 
-    val fontDir = File(context.filesDir, "fonts").apply { mkdirs() }
+    val fontDir by lazy { File(context.filesDir, "fonts").apply { mkdirs() } }
 
     fun secret(name: String): String? = sealed.value[name]?.let { runCatching { SecretBox.open(it) }.getOrNull() }
     fun setSecret(name: String, value: String?) = sealed.update {
