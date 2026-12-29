@@ -17,7 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -233,11 +234,17 @@ fun SetupScreen(c: Controller, intro: Boolean) {
             val quiet = if (rx.isDark) 0.55f else 0.62f
             Aurora(
                 rx.isDark,
-                Modifier.fillMaxSize().clearAndSetSemantics {}.drawWithContent {
-                    drawContent()
+                Modifier.fillMaxSize().clearAndSetSemantics {}.drawWithCache {
                     val end = size.height * (0.24f + 0.48f * sky)
                     val veil = quiet * (1f - sky)
-                    drawRect(Brush.verticalGradient(0f to page.copy(alpha = veil), 0.45f to page.copy(alpha = veil + (1f - veil) * 0.22f), 1f to page, endY = end))
+                    val fade = Brush.verticalGradient(0f to page.copy(alpha = veil), 0.45f to page.copy(alpha = veil + (1f - veil) * 0.22f), 1f to page, endY = end)
+                    // The rest is opaque page color, already painted by the parent.
+                    onDrawWithContent {
+                        clipRect(bottom = end) {
+                            this@onDrawWithContent.drawContent()
+                            drawRect(fade)
+                        }
+                    }
                 },
                 moving = s.step == SetupStep.Welcome,
             )

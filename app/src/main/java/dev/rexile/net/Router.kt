@@ -25,12 +25,14 @@ class Route(val url: HttpUrl, val http: OkHttpClient, val description: String, v
 }
 
 class Router(private val store: AppStore, private val tailscale: Tailscale, private val prompts: SshPrompts) {
-    private val base = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(0, TimeUnit.SECONDS)
-        // Goes on to a name's next address when one doesn't answer, as with IPv6 that leads nowhere.
-        .retryOnConnectionFailure(true)
-        .build()
+    private val base by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.SECONDS)
+            // Goes on to a name's next address when one doesn't answer, as with IPv6 that leads nowhere.
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
     /** The ways to each address that the person entered, in order. */
     fun choices(host: Host): List<List<Address>> = host.addresses.filter { it.isNotBlank() }.map(Address::candidates)

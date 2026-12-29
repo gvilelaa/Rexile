@@ -1,5 +1,6 @@
 package dev.rexile.ui
 
+import android.os.PowerManager
 import androidx.compose.animation.animateContentSize
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
@@ -49,26 +50,41 @@ import androidx.compose.ui.unit.sp
 import dev.rexile.core.KeySpec
 import dev.rexile.core.Program
 
-/** Set once for the whole app, from [motionEnabled]. */
-internal val LocalMotion = androidx.compose.runtime.compositionLocalOf { true }
+internal val LocalMotion = compositionLocalOf { true }
+internal val LocalConstrained = compositionLocalOf { false }
 
+internal data class DisplayPolicy(val motion: Boolean, val constrained: Boolean)
+
+/** Observe changes only while visible. An accessibility preference for reduced motion on its
+ * own doesn't change the cadence of terminal output. */
 @Composable
-internal fun motionEnabled(): Boolean {
+internal fun displayPolicy(): DisplayPolicy {
     val context = LocalContext.current
-    val power = remember(context) { context.getSystemService(android.os.PowerManager::class.java) }
-    fun allowed() = !power.isPowerSaveMode &&
-        android.provider.Settings.Global.getFloat(context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
-    var enabled by remember { androidx.compose.runtime.mutableStateOf(allowed()) }
-    androidx.lifecycle.compose.LifecycleStartEffect(context) {
-        fun update() { enabled = allowed() }
-        val receiver = object : android.content.BroadcastReceiver() {
-            override fun onReceive(c: android.content.Context, intent: android.content.Intent) = update()
-        }
-        context.registerReceiver(receiver, android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
-        update()
-        onStopOrDispose { context.unregisterReceiver(receiver) }
+    val power = remember(context) { context.getSystemService(PowerManager::class.java) }
+    fun policy(thermal: Int): DisplayPolicy {
+        val constrained = power.isPowerSaveMode || thermal >= PowerManager.THERMAL_STATUS_SEVERE
+        val motion = !constrained && android.provider.Settings.Global.getFloat(
+            context.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f,
+        ) > 0f
+        return DisplayPolicy(motion, constrained)
     }
-    return enabled
+    var display by remember(context) { mutableStateOf(policy(power.currentThermalStatus)) }
+    androidx.lifecycle.compose.LifecycleStartEffect(context) {
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, intent: android.content.Intent) {
+                display = policy(power.currentThermalStatus)
+            }
+        }
+        val listener = PowerManager.OnThermalStatusChangedListener { display = policy(it) }
+        context.registerReceiver(receiver, android.content.IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED))
+        power.addThermalStatusListener(listener)
+        display = policy(power.currentThermalStatus)
+        onStopOrDispose {
+            power.removeThermalStatusListener(listener)
+            context.unregisterReceiver(receiver)
+        }
+    }
+    return display
 }
 
 @Composable

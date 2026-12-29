@@ -62,6 +62,7 @@ import dev.rexile.term.Fonts
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TerminalView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -406,10 +407,12 @@ internal fun Preview(c: Controller, hub: HostHub, sessionId: String, blockId: St
     val theme = LocalTermTheme.current
     val fonts = remember(settings.font) { Fonts.load(context, c.graph.store.fontDir, settings.font) }
     var term by remember(blockId) { mutableStateOf<NativeTerminal?>(null) }
+    val constrained by rememberUpdatedState(LocalConstrained.current)
     VisibleEffect(hub, sessionId, blockId, theme) {
         var last: String? = null
         var interval = 4_000L
         while (true) {
+            hub.state.first { it.link == LinkState.Online }
             val text = hub.previewEnd(sessionId, blockId)
             if (text != null && text != last) {
                 val size = runCatching { hub.terminal(sessionId, blockId, "size") }.getOrNull()
@@ -434,7 +437,7 @@ internal fun Preview(c: Controller, hub: HostHub, sessionId: String, blockId: St
                 interval = 4_000L
             } else interval = minOf(interval * 2, 30_000L)
             // On a slow network a miniature isn't worth much of what there is.
-            delay(interval + hub.rttMs * 10)
+            delay((if (constrained) interval * 2 else interval) + hub.rttMs * 10)
         }
     }
     DisposableEffect(blockId) { onDispose { term?.free(); term = null } }

@@ -18,10 +18,12 @@ import dev.rexile.net.Address
 import dev.rexile.net.Router
 import dev.rexile.net.SshPrompts
 import dev.rexile.net.Tailscale
+import dev.rexile.term.Fonts
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
 import dev.rexile.ui.Answers
+import dev.rexile.ui.Shortcuts
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import dev.rexile.ui.Controller
@@ -35,6 +37,7 @@ class RexApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         graph.trimIdle()
+        if (level != TRIM_MEMORY_UI_HIDDEN) Fonts.trim()
     }
 
     override fun onCreate() {
@@ -57,7 +60,8 @@ class Graph(private val app: Application) {
     val sshPrompts = SshPrompts()
     val tailscale = Tailscale(app)
     private val router = Router(store, tailscale, sshPrompts)
-    val notifier = Notifier(app)
+    private val alerts = lazy { Notifier(app) }
+    val notifier by alerts
 
     private val hubList = MutableStateFlow<List<HostHub>>(emptyList())
     val hubs: StateFlow<List<HostHub>> = hubList
@@ -67,8 +71,21 @@ class Graph(private val app: Application) {
     val activeWindow = MutableStateFlow<Controller?>(null)
     private var clipboardRead: Job? = null
 
-    /** What this app offers to key bindings, which the UI fills in. */
-    @Volatile var offer: kotlinx.serialization.json.JsonObject? = null
+    /** Every window advertises the same action schemas. Only keymap negotiation needs the JSON. */
+    @Volatile private var offer: Lazy<kotlinx.serialization.json.JsonObject>? = null
+
+    fun prepareShortcuts(window: Controller) {
+        if (offer != null) return
+        // A fresh install needs neither a keymap nor the full list of window actions.
+        window.scope.launch {
+            store.hosts.flow.first { hosts -> hosts.any { it.enabled } }
+            if (offer != null) return@launch
+            val schemas = lazy { Shortcuts.offer(window.actions) }
+            offer = schemas
+            // Keymap negotiation can use the same value even if the host connects very quickly.
+            scope.launch(Dispatchers.Default) { schemas.value }
+        }
+    }
 
     val foreground = MutableStateFlow(false)
 
@@ -111,8 +128,14 @@ class Graph(private val app: Application) {
 
     /** Starts the background work. The constructor can't, because these run at once and need every field. */
     fun begin() {
-        // The first screen needs the terminal's fonts and engine, which take a while to load on a slow phone.
-        scope.launch(Dispatchers.Default) { dev.rexile.term.Fonts.load(app, store.fontDir, settings.value.font) }
+        // Register channels off the UI thread. Lazy initialization also covers an early service start.
+        scope.launch(Dispatchers.IO) { notifier }
+        scope.launch(Dispatchers.IO) {
+            // Only sweep files from a previous process, never an active transfer or draft.
+            val started = System.currentTimeMillis()
+            delay(5_000)
+            trimTransferCache(app.cacheDir, started)
+        }
         if (lastPlace != null) scope.launch(Dispatchers.Default) { runCatching { NativeTerminal().free() } }
         scope.launch { store.hosts.flow.collect(::syncHosts) }
         scope.launch {
@@ -208,7 +231,9 @@ class Graph(private val app: Application) {
     private fun nudge() = hubList.value.forEach { if (it.state.value.link != LinkState.Online) it.nudge() }
 
     /** Tries one address of a host that's still being edited, and leaves nothing behind on the server. */
-    suspend fun probe(host: dev.rexile.data.Host, address: String): Probe = probe(router, host, address, clientInfo())
+    suspend fun probe(host: dev.rexile.data.Host, address: String): Probe = withContext(Dispatchers.IO) {
+        probe(router, host, address, clientInfo())
+    }
 
     private fun clientInfo() = ClientInfo(
         "Rexile", BuildConfig.VERSION_NAME, settings.value.deviceLabel.ifBlank { Build.MODEL ?: "Android" },
@@ -236,11 +261,13 @@ class Graph(private val app: Application) {
     /** Takes the theme of Rex on a computer. The server only knows it as the colors of the terminals that the computer shows. */
     private suspend fun syncTheme(hub: HostHub): Boolean = themeSync.withLock {
         if (!followsRex(hub)) return false
+        // The client list and layouts are independent. Start both on the initial connection.
+        val clients = hub.clients()
         hub.awaitViews()
         val panes = hub.state.value.sessions.flatMap { session ->
             session.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { session.id to it }
         }
-        val computers = hub.clients().filter { it.kind == "app" && it.app != "Rexile" && it.platform !in setOf("ios", "android") && it.id != hub.clientId }.associateBy { it.id }
+        val computers = clients.filter { it.kind == "app" && it.app != "Rexile" && it.platform !in setOf("ios", "android") && it.id != hub.clientId }.associateBy { it.id }
         for ((sid, pane) in panes.filter { it.second.owner in computers }.take(3)) {
             val colors = try {
                 hub.readTheme(sid, pane.blockId, pane.owner)
@@ -300,9 +327,12 @@ class Graph(private val app: Application) {
 
     private fun syncHosts(list: List<dev.rexile.data.Host>) {
         val old = hubList.value.associateBy { it.host.id }
+        if (old.isEmpty() && list.isNotEmpty()) {
+            scope.launch(Dispatchers.IO) { Fonts.load(app, store.fontDir, settings.value.font) }
+        }
         val next = list.map { h ->
             old[h.id]?.also { it.configure(h) } ?: HostHub(
-                h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer }, ::importTheme, { network.value },
+                h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer?.value }, ::importTheme, { network.value },
             ).also { hub ->
                 if (ConnectionService.running && !foreground.value) hub.background = true
                 watch(hub)
@@ -373,7 +403,7 @@ class Graph(private val app: Application) {
         watchers[hub.host.id] = scope.launch {
             // The server forgets that it asked once the connection that it asked over is gone.
             launch { hub.state.map { it.link == LinkState.Online }.distinctUntilChanged().collect { up -> if (!up) prompts.update { l -> l.filterNot { it.hub === hub } } } }
-            launch { hub.state.map { it.blocks }.distinctUntilChanged().collect { notifier.settle(hub, it) } }
+            launch { hub.state.map { it.blocks }.distinctUntilChanged().dropWhile { it.isEmpty() }.collect { notifier.settle(hub, it) } }
             launch { hub.visibleBlocks.collect { on -> on.forEach { notifier.seen(hub, it) } } }
             // Saves what the server runs on. Watching the list too restores it after an edit that had an older copy.
             launch {
@@ -484,12 +514,37 @@ class Graph(private val app: Application) {
         }
         val t = TerminalSession(hub, sessionId, blockId, ::theme, ::applyText, CoroutineScope(scope.coroutineContext + Dispatchers.Default), initiallyActive = false)
         open[key] = t
-        val spare = open.entries.filter { (k, v) -> k != key && v.holders == 0 }.map { it.key }
-        spare.take((open.size - warm).coerceAtLeast(0)).forEach { open.remove(it)?.close() }
+        trimWarmSoon()
         return t
     }
 
+    internal fun releaseTerminal(session: TerminalSession) {
+        if (--session.holders != 0) return
+        session.stream(false, if (foreground.value) 5_000 else 0)
+        trimWarmSoon()
+    }
+
+    private var trimScheduled = false
+
+    // A split creates several sessions before Compose runs any of their DisposableEffects.
+    // Evict once the views have registered, and again when a large split leaves the screen.
+    private fun trimWarmSoon() {
+        if (open.size <= warm || trimScheduled) return
+        trimScheduled = true
+        scope.launch(Dispatchers.Main) {
+            trimScheduled = false
+            val oldest = open.values.iterator()
+            while (open.size > warm && oldest.hasNext()) {
+                val session = oldest.next()
+                if (session.holders != 0) continue
+                oldest.remove()
+                session.close()
+            }
+        }
+    }
+
     fun trimIdle() {
+        if (alerts.isInitialized()) notifier.trim()
         open.entries.removeAll { (_, session) ->
             if (session.holders != 0) false else {
                 session.close()

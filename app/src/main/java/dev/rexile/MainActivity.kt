@@ -96,7 +96,7 @@ open class MainActivity : ComponentActivity() {
         // The controller lives as long as the activity, whose config changes never recreate it.
         controller = Controller(graph, this, lifecycleScope)
         graph.systemDark.value = isNight(resources.configuration)
-        graph.offer = Shortcuts.offer(controller.actions)
+        graph.prepareShortcuts(controller)
         val moving = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         val fresh = savedInstanceState == null && intent?.action == Intent.ACTION_MAIN
         val opening = fresh && moving && graph.settings.value.opening
@@ -221,7 +221,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
     // What's on screen, which is a moment behind while the curtain takes its picture.
     var look by remember { mutableStateOf(next) }
     var opened by remember { mutableStateOf(!opening) }
-    val motion = motionEnabled()
+    val (motion, constrained) = displayPolicy()
     LaunchedEffect(next) { if (next != look) curtain.change(motion && opened) { look = next } }
     val (theme, dark) = look
 
@@ -244,7 +244,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
     RecentShortcuts(c)
 
     val flight = remember { Flight() }
-    KeyOs(c) { RexileTheme(theme, dark, look.tint) { CompositionLocalProvider(LocalMotion provides motion, LocalTap provides rememberTap(c), LocalFeel provides rememberFeel(c), LocalFlight provides flight) {
+    KeyOs(c) { RexileTheme(theme, dark, look.tint) { CompositionLocalProvider(LocalMotion provides motion, LocalConstrained provides constrained, LocalTap provides rememberTap(c), LocalFeel provides rememberFeel(c), LocalFlight provides flight) {
         SystemBars(c)
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val wide = maxWidth >= 840.dp
@@ -327,7 +327,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
                         is Screen.Terminal -> TerminalScreen(c, (c.current as? Screen.Terminal) ?: s)
                         is Screen.Overview -> OverviewScreen(c, s)
                         Screen.Scanner -> ScannerScreen(c)
-                        Screen.Setup -> SetupScreen(c, intro = opening)
+                        Screen.Setup -> SetupScreen(c, intro = opening && motion)
                         is Screen.HostEditor, is Screen.Settings, is Screen.ThemeEditor -> if (roomy && c.inSettings(s)) SettingsBeside(c, c.current.takeIf(c::inSettings) ?: s) else SettingsAlone(c, s)
                     } }
                 }
@@ -341,7 +341,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
             Dialogs(c)
             curtain.Draw()
             // The setup starts with an opening of its own, which stays.
-            if (!opened) if (c.current is Screen.Setup) opened = true else Opening(dark, c.current is Screen.Terminal) { opened = true }
+            if (!opened) if (!motion || c.current is Screen.Setup) opened = true else Opening(dark, c.current is Screen.Terminal) { opened = true }
         }
     } } }
 }
@@ -507,9 +507,10 @@ private fun NetworkOverlay(g: Graph, modifier: Modifier) {
 private fun ShakeToUndo(c: Controller) {
     val armed = c.undoable
     androidx.lifecycle.compose.LifecycleStartEffect(armed) {
+        if (armed == null) return@LifecycleStartEffect onStopOrDispose {}
         val sm = c.context.getSystemService(SensorManager::class.java)
         val sensor = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        if (armed == null || sensor == null) return@LifecycleStartEffect onStopOrDispose {}
+        if (sensor == null) return@LifecycleStartEffect onStopOrDispose {}
         var hits = 0
         var last = 0L
         val listener = object : SensorEventListener {

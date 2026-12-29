@@ -195,9 +195,7 @@ fun PaneView(
     DisposableEffect(session) {
         session.holders++
         session.stream(c.graph.foreground.value)
-        onDispose {
-            if (--session.holders == 0) session.stream(false, if (c.graph.foreground.value) 5_000 else 0)
-        }
+        onDispose { c.graph.releaseTerminal(session) }
     }
     androidx.lifecycle.compose.LifecycleStartEffect(hub, blockId, holding) {
         if (holding) hub.show(blockId, true)
@@ -222,6 +220,7 @@ fun PaneView(
     val target = WindowInsets.imeAnimationTarget
     val nav = WindowInsets.navigationBars
     val motion = animated()
+    val constrained = LocalConstrained.current
     val ended = stream == StreamState.Ended
     val failed = !ended && (stream == StreamState.Failed || st.link == LinkState.Failed)
     val away = st.link != LinkState.Online && native != null
@@ -252,6 +251,7 @@ fun PaneView(
                 },
                 update = { v ->
                     v.cursorMotion = motion
+                    v.constrained = constrained
                     v.configure(settings, theme, fonts)
                     v.attach(session)
                     v.fitted = !elsewhere
