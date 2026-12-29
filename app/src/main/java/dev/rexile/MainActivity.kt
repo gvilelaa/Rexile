@@ -1,5 +1,11 @@
 package dev.rexile
 
+import dev.rexile.ui.LocalServerOs
+import dev.rexile.core.ServerOs
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.combine
+import androidx.compose.runtime.CompositionLocalProvider
 import android.content.Intent
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
@@ -207,7 +213,7 @@ private fun Root(c: Controller, opening: Boolean) {
     ShakeToUndo(c)
     RecentShortcuts(c)
 
-    RexileTheme(theme, dark, settings.tintWithTheme) {
+    KeyOs(c) { RexileTheme(theme, dark, settings.tintWithTheme) {
         SystemBars(c)
         // The setup has its own way back, and with a new app there's nothing behind it.
         BackHandler(c.stack.size > 1 && c.current !is Screen.Setup) { c.back() }
@@ -278,7 +284,18 @@ private fun Root(c: Controller, opening: Boolean) {
             // The setup starts with an opening of its own, which stays.
             if (!opened) if (c.current is Screen.Setup) opened = true else Opening(dark) { opened = true }
         }
-    }
+    } }
+}
+
+/** Tells the screens which system's keys to show. */
+@Composable
+private fun KeyOs(c: Controller, content: @Composable () -> Unit) {
+    val hubs by c.graph.hubs.collectAsStateWithLifecycle()
+    val saved by c.graph.store.hosts.flow.collectAsStateWithLifecycle()
+    // Reading these redraws when a server connects or says what it runs on.
+    val states by remember(hubs) { combine(hubs.map { h -> h.state.map { it.os to it.link }.distinctUntilChanged() }) { it.toList() } }.collectAsStateWithLifecycle(emptyList())
+    val os = remember(states, saved, c.current) { c.keyOs() }
+    CompositionLocalProvider(LocalServerOs provides os, content = content)
 }
 
 /** Android colors the icons of its bars for its own light or dark mode, and the app can be in the other one. */

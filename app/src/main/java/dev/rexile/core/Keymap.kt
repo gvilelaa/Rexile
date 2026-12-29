@@ -5,11 +5,27 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
-/** The system a server runs on. */
+/** The system a server runs on, or the one whose keys Rexile shows and offers: see [keys]. */
 enum class ServerOs {
     Mac, Windows, Linux;
 
+    /** Whether people there type on a PC keyboard, with Ctrl and Alt and no Command. */
+    val pc get() = this != Mac
+
     companion object {
+        /**
+         * Whose keys to show for [server], given the systems of every saved server. Windows always has PC keys and
+         * a Mac has its own. Linux takes the Mac's when there's one, so the keys don't change from one to the other.
+         * A null [server] is a screen with no server, or one that never said what it runs on.
+         */
+        fun keys(server: ServerOs?, saved: Collection<ServerOs>): ServerOs = when {
+            server == Windows -> Windows
+            server == Mac || Mac in saved -> Mac
+            server == Linux || Linux in saved -> Linux
+            Windows in saved -> Windows
+            else -> Mac
+        }
+
         /** Reads the platform of server.version, such as darwin_arm64. Anything else that isn't Windows is a Unix like Linux. */
         fun of(platform: String?): ServerOs? = when (platform?.substringBefore('_')) {
             null, "" -> null
@@ -72,10 +88,15 @@ object KeySpec {
     )
 
     /** The parts of a key for a person to read, such as Ctrl, Shift, P. */
-    fun label(spec: String): List<String> {
+    fun label(spec: String, os: ServerOs = ServerOs.Mac): List<String> {
         val cut = if (spec.endsWith("+")) spec.length - 1 else spec.lastIndexOf('+') + 1
         val key = spec.substring(cut).let { k -> if (k.startsWith("[")) k.trim('[', ']').removePrefix("Key").removePrefix("Digit") else shown[k] ?: k.uppercase() }
-        return spec.substring(0, cut).split('+').filter { it.isNotEmpty() }.map { shown[it] ?: it } + key
+        val meta = when (os) {
+            ServerOs.Mac -> "⌘"
+            ServerOs.Windows -> "Win"
+            ServerOs.Linux -> "Super"
+        }
+        return spec.substring(0, cut).split('+').filter { it.isNotEmpty() }.map { if (it == "cmd") meta else shown[it] ?: it } + key
     }
 }
 
@@ -107,6 +128,20 @@ data class Keymap(
     internal val shortcuts by lazy {
         bindings.filter { it.mode == null }.mapTo(HashSet()) { it.keys.first() }
     }
+
+    /**
+     * This keymap for a server that isn't a Mac: without this app's Command keys where it has another for the
+     * same thing. Keys from the config file stay, and so does a Command key that's the only one.
+     */
+    private val withoutCommand: Keymap by lazy {
+        fun command(b: Binding) = b.keys.any { "cmd+" in it }
+        fun what(b: Binding) = Triple(b.mode, b.action, b.args)
+        val other = bindings.filter { it.source == "default" && !command(it) }.mapTo(HashSet(), ::what)
+        copy(bindings = bindings.filterNot { it.source == "default" && command(it) && what(it) in other })
+    }
+
+    /** The same object each time, so that a key sequence isn't cut short. */
+    fun on(os: ServerOs): Keymap = if (os.pc) withoutCommand else this
 
     /**
      * The key to show next to each action's name. One that a person chose comes first, and then one without

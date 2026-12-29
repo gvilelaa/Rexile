@@ -4,6 +4,7 @@ import dev.rexile.core.ActivityState
 import dev.rexile.core.KeyInput
 import dev.rexile.core.Program
 import dev.rexile.core.ProgramStatus
+import dev.rexile.core.ServerOs
 import dev.rexile.term.TerminalView
 
 /** A key, or a few in a row, that's worth having at hand in the program on screen. */
@@ -27,8 +28,8 @@ object Suggestions {
     /** A command for a program that listens to keys, which Escape first brings back to that state. */
     private fun vi(t: String) = Suggestion(t, listOf(Suggestion.Press("escape"), Suggestion.Type(t)) + if (t.startsWith(":")) listOf(Suggestion.Press("enter")) else emptyList())
 
-    private val agent = listOf(text("/"), text("@"), key("⇧⇥", "shift+tab", note = "mode"), key("⌥↵", "alt+enter", note = "new line"), key("esc esc", "escape", "escape"), key("^C", "ctrl+c"))
-    private val claude = agent.dropLast(1) + listOf(text("!"), key("^O", "ctrl+o", note = "details"), key("^R", "ctrl+r", note = "history"), key("^B", "ctrl+b", note = "background"), key("^C", "ctrl+c"))
+    private fun agent(os: ServerOs) = listOf(text("/"), text("@"), key("⇧⇥", "shift+tab", note = "mode"), key(if (os.pc) "Alt↵" else "⌥↵", "alt+enter", note = "new line"), key("esc esc", "escape", "escape"), key("^C", "ctrl+c"))
+    private fun claude(os: ServerOs) = agent(os).dropLast(1) + listOf(text("!"), key("^O", "ctrl+o", note = "details"), key("^R", "ctrl+r", note = "history"), key("^B", "ctrl+b", note = "background"), key("^C", "ctrl+c"))
 
     // The numbers are the choices on screen, whose wording changes, so only the first is named.
     private val ask = listOf(text("1", note = "yes"), text("2"), text("3"), key("esc", "escape", note = "no"), key("↵", "enter"))
@@ -38,10 +39,10 @@ object Suggestions {
     private val tmux = listOf("c", "n", "p", "d", "z", "[").map { key("^B $it", "ctrl+b", it) }
     private val shell = listOf(key("^R", "ctrl+r", note = "history"), key("^C", "ctrl+c"), text("|"), text("~"), text("/"), text("-"), text(" && ", "&&"), key("^L", "ctrl+l"), key("^D", "ctrl+d"), key("^W", "ctrl+w"), key("^U", "ctrl+u"), key("^A", "ctrl+a"), key("^E", "ctrl+e"))
 
-    fun of(p: Program, status: ProgramStatus?): List<Suggestion> = when {
+    fun of(p: Program, status: ProgramStatus?, os: ServerOs = ServerOs.Mac): List<Suggestion> = when {
         p.agent && status?.state == ActivityState.Blocked -> ask
-        p.name == "Claude Code" -> claude
-        p.agent -> agent
+        p.name == "Claude Code" -> claude(os)
+        p.agent -> agent(os)
         p.name in setOf("Neovim", "Vim") -> vim
         p.name in setOf("Pager", "Git", "Bat", "Delta") -> pager
         p.name in setOf("Monitor", "htop", "top", "btop") -> monitor

@@ -231,7 +231,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         }
         val info = st.blocks[at.blockId]
         KeyBar(
-            active?.takeIf { it.session()?.blockId == at.blockId }, settings, keyboardUp, ink, Suggestions.of(Programs.find(info), info?.status), info?.status, composing = composer != null,
+            active?.takeIf { it.session()?.blockId == at.blockId }, settings, keyboardUp, ink, Suggestions.of(Programs.find(info), info?.status, LocalServerOs.current), info?.status, composing = composer != null,
             blockActions = !shell,
             onBlockActions = { c.run("client.block.shortcuts") },
             onComposer = { if (composer == null) composer = "" else { composer = null; active?.showKeyboard() } }, onPalette = { c.palette = PalettePage.Commands },
@@ -384,7 +384,7 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
         Box {
             RoundButton(Glyphs.More, "More actions", { menu = true }, size = 42.dp, container = ink.chip, tint = ink.text)
             Menu(menu, { menu = false }) {
-                item("Command palette…", Glyphs.Command) { c.palette = PalettePage.Commands }
+                item("Command palette…", commandGlyph) { c.palette = PalettePage.Commands }
                 item("Find…", Glyphs.Search) { c.run("client.find.open") }
                 line()
                 item("New tab", Glyphs.NewTab) { c.run("client.tab.new") }

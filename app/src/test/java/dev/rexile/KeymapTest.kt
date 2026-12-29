@@ -11,6 +11,7 @@ import dev.rexile.ui.Shortcuts
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -110,5 +111,37 @@ class KeymapTest {
         assertEquals(ServerOs.Linux, ServerOs.of("linux_arm64"))
         assertEquals(ServerOs.Linux, ServerOs.of("freebsd_amd64"))
         assertNull(ServerOs.of(null))
+    }
+
+    @Test fun showsNoCommandKeysForAPc() {
+        val pc = Shortcuts.keymap.on(ServerOs.Linux)
+        assertSame(Shortcuts.keymap, Shortcuts.keymap.on(ServerOs.Mac))
+        assertSame(pc, Shortcuts.keymap.on(ServerOs.Linux))
+        assertEquals(listOf("ctrl+shift+t"), pc.bindings.filter { it.action == "client.tab.new" }.flatMap { it.keys })
+        // The only key for something stays.
+        assertEquals(listOf("cmd+enter"), pc.bindings.filter { it.action == "pane.split.auto" }.flatMap { it.keys })
+        // A Command key from the config file is the person's own choice.
+        val own = Keymap(listOf(Binding(listOf("cmd+t"), "client.tab.new", source = "init.lua:1"), Binding(listOf("ctrl+shift+t"), "client.tab.new", source = "default")))
+        assertEquals(2, own.on(ServerOs.Windows).bindings.size)
+        assertEquals(listOf("Win", "Enter"), KeySpec.label("cmd+enter", ServerOs.Windows))
+        assertEquals(listOf("Super", "Enter"), KeySpec.label("cmd+enter", ServerOs.Linux))
+        assertEquals(listOf("⌘", "Enter"), KeySpec.label("cmd+enter"))
+    }
+
+    @Test fun choosesKeysByEverySavedServer() {
+        val (mac, win, linux) = Triple(ServerOs.Mac, ServerOs.Windows, ServerOs.Linux)
+        // What the screens of a Mac, a Windows and a Linux server show, and then a screen with no server.
+        fun check(saved: Set<ServerOs>, elsewhere: ServerOs) {
+            for (server in saved) assertEquals("$server with $saved", if (server == linux && mac in saved) mac else server, ServerOs.keys(server, saved))
+            assertEquals("no server, $saved", elsewhere, ServerOs.keys(null, saved))
+        }
+        check(emptySet(), mac)
+        check(setOf(mac), mac)
+        check(setOf(win), win)
+        check(setOf(linux), linux)
+        check(setOf(mac, win), mac)
+        check(setOf(mac, linux), mac)
+        check(setOf(win, linux), linux)
+        check(setOf(mac, win, linux), mac)
     }
 }

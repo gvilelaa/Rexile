@@ -75,7 +75,7 @@ fun fuzzy(query: String, text: String): Int {
 }
 
 /** An icon for each kind of command, and for the ones people look for most. */
-private fun iconFor(a: Action): ImageVector = when (a.name) {
+private fun iconFor(a: Action, command: ImageVector): ImageVector = when (a.name) {
     "client.tab.new", "pane.move_to_new_tab" -> Glyphs.NewTab
     "pane.split.right", "pane.split.left" -> Glyphs.SplitRight
     "pane.split.down", "pane.split.up" -> Glyphs.SplitDown
@@ -120,7 +120,7 @@ private fun iconFor(a: Action): ImageVector = when (a.name) {
         a.category == "Session" -> Glyphs.Terminal
         a.category == "App" || a.category == "Settings" -> Glyphs.Settings
         a.category == "Go to" -> Glyphs.ArrowRight
-        else -> Glyphs.Command
+        else -> command
     }
 }
 
@@ -156,10 +156,11 @@ fun CommandPalette(c: Controller, page: PalettePage) {
         }
     }
 
+    val command = commandGlyph
     val entries: List<Entry> = when (page) {
-        PalettePage.Commands -> remember(settings.recentActions, hubs) {
+        PalettePage.Commands -> remember(settings.recentActions, hubs, command) {
             val map = c.keymap()
-            fun of(a: Action, section: String) = Entry(a.title, a.now?.invoke().orEmpty(), "${a.title} ${a.category} ${a.keywords}", section, icon = iconFor(a), keys = map.keyFor[a.name]) {
+            fun of(a: Action, section: String) = Entry(a.title, a.now?.invoke().orEmpty(), "${a.title} ${a.category} ${a.keywords}", section, icon = iconFor(a, command), keys = map.keyFor[a.name]) {
                 c.graph.store.updateSettings { it.copy(recentActions = (listOf(a.name) + (it.recentActions - a.name)).take(6)) }
                 c.run(a.name)
             }
@@ -270,7 +271,7 @@ fun CommandPalette(c: Controller, page: PalettePage) {
                         Icon(
                             when (page) {
                                 PalettePage.BlockActions -> Glyphs.Keyboard
-                                PalettePage.Commands -> Glyphs.Command
+                                PalettePage.Commands -> commandGlyph
                                 PalettePage.Themes -> Glyphs.Palette
                                 PalettePage.Activity -> Glyphs.Activity
                                 PalettePage.Ports, PalettePage.Forwards -> Glyphs.Network

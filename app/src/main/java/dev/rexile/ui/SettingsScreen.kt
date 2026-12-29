@@ -601,7 +601,7 @@ private fun KeyBarPage(s: Settings, set: ((Settings) -> Settings) -> Unit) {
                 ) {
                     IconTap(Glyphs.Minus, "Remove ${k.title}", { set { it.copy(barKeys = it.barKeys - id) } }, tint = rx.danger, size = 18.dp)
                     Text(k.title, Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.bodyLarge)
-                    if (k.label.isNotEmpty()) Text(k.label, Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = rx.tertiary)
+                    if (k.label.isNotEmpty()) Text(k.labelOn(LocalServerOs.current), Modifier.padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium, color = rx.tertiary)
                     Box(
                         Modifier.size(44.dp).semantics {
                             contentDescription = "Reorder ${k.title}"
@@ -639,7 +639,7 @@ private fun KeyBarPage(s: Settings, set: ((Settings) -> Settings) -> Unit) {
 @Composable
 private fun ShortcutsPage(c: Controller) {
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
-    val map = hubs.firstNotNullOfOrNull { it.keymap.collectAsStateWithLifecycle().value } ?: Shortcuts.keymap
+    val map = (hubs.firstNotNullOfOrNull { it.keymap.collectAsStateWithLifecycle().value } ?: Shortcuts.keymap).on(LocalServerOs.current)
     var q by rememberSaveable { mutableStateOf("") }
     SearchField(q, { q = it }, "Search shortcuts")
     if (map.problems.isNotEmpty()) Group("Problems in init.lua") { map.problems.forEachIndexed { i, p -> if (i > 0) RowDivider(); Text(p, Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall, color = rx.warning) } }

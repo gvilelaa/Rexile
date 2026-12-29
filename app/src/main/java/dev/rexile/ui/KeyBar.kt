@@ -1,5 +1,6 @@
 package dev.rexile.ui
 
+import dev.rexile.core.ServerOs
 import android.view.HapticFeedbackConstants
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
@@ -73,6 +74,21 @@ enum class BarKey(val id: String, val title: String, val label: String, val symb
     Palette("palette", "Command Palette", "cmd", "⌘"),
     ;
 
+    /** [label], [symbol], [up] and [hint] as they are for a server on [os]. */
+    fun labelOn(os: ServerOs) = if (os.pc && this == Shortcuts) "^⋯" else label
+
+    fun symbolOn(os: ServerOs) = when {
+        !os.pc -> symbol
+        this == Ctrl || this == Alt || this == Shortcuts -> labelOn(os)
+        else -> symbol
+    }
+
+    fun hintOn(os: ServerOs) = when {
+        os.pc && this == Delete -> "Alt D"
+        os.pc && this == Enter -> "Alt"
+        else -> hint
+    }
+
     companion object {
         fun of(id: String) = entries.firstOrNull { it.id == id }
     }
@@ -84,6 +100,7 @@ fun KeyBar(
     view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, status: ProgramStatus?, composing: Boolean,
     blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit,
 ) {
+    val os = LocalServerOs.current
     var panel by remember { mutableStateOf<BarKey?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     DisposableEffect(view) {
@@ -132,7 +149,7 @@ fun KeyBar(
         // Three groups, as on the desktop's phone app: actions, keys, then the arrows and the keyboard.
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             KeyGroup(ink) {
-                Key("", "Command Palette", ink, icon = Glyphs.Command, onTap = { tap(); onPalette() })
+                Key("", "Command Palette", ink, icon = commandGlyph, onTap = { tap(); onPalette() })
                 if (blockActions) Key("", "Block shortcuts", ink, icon = Glyphs.Keyboard, onTap = { tap(); onBlockActions() })
                 else Key("", "Composer", ink, icon = Glyphs.Compose, active = composing, onTap = { tap(); onComposer() })
             }
@@ -141,8 +158,9 @@ fun KeyBar(
                 // Reading tick redraws the latches after a key uses them up.
                 @Suppress("UNUSED_EXPRESSION") tick
                 settings.barKeys.mapNotNull(BarKey::of).forEach { k ->
-                    val label = if (settings.keySymbols) k.symbol else k.label
-                    val icon = if (settings.keySymbols) symbolOf(k) else null
+                    val label = if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os)
+                    // A drawn symbol stands for the text only where the text is a symbol too.
+                    val icon = if (settings.keySymbols && k.symbolOn(os) == k.symbol) symbolOf(k) else null
                     when (k) {
                         // These two have fixed places in the groups at either end.
                         BarKey.Joystick, BarKey.Palette -> {}
@@ -174,7 +192,7 @@ fun KeyBar(
                         BarKey.Shortcuts, BarKey.Characters -> Key(label, k.title, ink, active = panel == k, onTap = { tap(); panel = if (panel == k) null else k })
                         BarKey.Paste -> Key(label, k.title, ink, icon = icon, onTap = { tap(); view?.pasteClipboard() })
                         else -> Key(
-                            label, k.title, ink, icon = icon, repeats = k.repeats, hint = k.hint, onUp = k.up?.let { up -> { tap(strong = true); KeyInput.parse(up)?.let { view?.send(it) } } },
+                            label, k.title, ink, icon = icon, repeats = k.repeats, hint = k.hintOn(os), onUp = k.up?.let { up -> { tap(strong = true); KeyInput.parse(up)?.let { view?.send(it) } } },
                             onTap = { tap(); KeyInput.parse(k.key!!)?.let { view?.send(it) } },
                         )
                     }

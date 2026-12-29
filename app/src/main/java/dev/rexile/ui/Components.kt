@@ -1,5 +1,7 @@
 package dev.rexile.ui
 
+import dev.rexile.core.ServerOs
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -141,12 +143,18 @@ fun Pill(text: String, color: Color = rx.content, container: Color = rx.control)
     Text(text, color = color, style = MaterialTheme.typography.labelSmall, maxLines = 1, modifier = Modifier.clip(CircleShape).background(container).padding(horizontal = 8.dp, vertical = 3.dp))
 }
 
+/** The system of the server whose keys are on screen. */
+val LocalServerOs = compositionLocalOf { ServerOs.Mac }
+
+/** The command palette's icon: ⌘ for a Mac, which other keyboards don't have. */
+val commandGlyph: ImageVector @Composable get() = if (LocalServerOs.current.pc) Glyphs.Search else Glyphs.Command
+
 /** A key as it looks on a keyboard, for showing shortcuts. */
 @Composable
 fun Keycaps(keys: List<String>, modifier: Modifier = Modifier) = Row(modifier, horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
     keys.forEachIndexed { i, spec ->
         if (i > 0) Spacer(Modifier.width(3.dp))
-        KeySpec.label(spec).forEach {
+        KeySpec.label(spec, LocalServerOs.current).forEach {
             Text(
                 it, color = rx.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1,
                 modifier = Modifier.clip(RoundedCornerShape(5.dp)).background(rx.control).border(0.5.dp, rx.strokeSubtle, RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 2.dp),

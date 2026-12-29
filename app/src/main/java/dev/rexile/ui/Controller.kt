@@ -1,5 +1,6 @@
 package dev.rexile.ui
 
+import dev.rexile.core.ServerOs
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -706,7 +707,14 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var repeats = false
         private set
 
-    fun keymap(): Keymap = (place()?.hub ?: anyHub())?.keymap?.value ?: Shortcuts.keymap
+    /** Whose keys to show: those of the server on screen, in the light of all the others. */
+    fun keyOs(): ServerOs {
+        fun os(h: HostHub) = h.state.value.os ?: h.host.os
+        val shown = place()?.hub ?: (current as? Screen.Overview)?.let { graph.hub(it.hostId) }
+        return ServerOs.keys(shown?.let(::os), graph.hubs.value.mapNotNull(::os))
+    }
+
+    fun keymap(): Keymap = ((place()?.hub ?: anyHub())?.keymap?.value ?: Shortcuts.keymap).on(keyOs())
 
     /** Runs the shortcut that a key belongs to. False when it's just a key. */
     fun onKey(k: KeyInput): Boolean {
