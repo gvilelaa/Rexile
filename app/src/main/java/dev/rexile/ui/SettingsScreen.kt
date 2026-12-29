@@ -100,6 +100,9 @@ private val index = listOf(
     Found("Developer Mode", "developer", "network diagnostics"), Found("Diagnostics", "diagnostics", "debug log connection copy report"), Found("Suggest Recent Screenshots", "developer", "composer attach experimental"), Found("About", "about", "version license"),
 )
 
+/** The name, the page and other words of everything in the settings, for the palette. */
+internal fun settingsFound(): List<Triple<String, String, String>> = index.map { Triple(it.title, it.page, it.words) }
+
 @Composable
 fun SettingsScreen(c: Controller, page: String) {
     val s by c.graph.settings.collectAsStateWithLifecycle()

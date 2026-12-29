@@ -34,6 +34,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.*
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -111,8 +112,11 @@ internal fun RexDialog(
 internal fun RexField(
     label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, hint: String = "", error: String? = null, secret: Boolean = false, lines: Int = 1, mono: Boolean = false, icon: ImageVector? = null,
     keyboard: KeyboardType = KeyboardType.Text, action: ImeAction = ImeAction.Default, onAction: () -> Unit = {}, focus: FocusRequester? = null, capitals: KeyboardCapitalization = KeyboardCapitalization.None,
-    container: Color = rx.card, trailing: @Composable (() -> Unit)? = null,
+    container: Color = rx.card, whole: Boolean = false, trailing: @Composable (() -> Unit)? = null,
 ) {
+    // The cursor starts after what's there. With [whole] all of it is marked, to be typed over.
+    var typed by remember { mutableStateOf(TextFieldValue(value, if (whole) TextRange(0, value.length) else TextRange(value.length))) }
+    val shownText = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
@@ -124,7 +128,7 @@ internal fun RexField(
     val ink = if (error != null) rx.danger else if (focused) rx.accent else rx.secondary
     Column(modifier.fillMaxWidth().shake(error)) {
         BasicTextField(
-            value, onChange, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = label; if (error != null) error(error) },
+            shownText, { typed = it; if (it.text != value) onChange(it.text) }, Modifier.fillMaxWidth().then(if (focus != null) Modifier.focusRequester(focus) else Modifier).semantics { contentDescription = label; if (error != null) error(error) },
             singleLine = lines == 1, minLines = lines, maxLines = if (lines == 1) 1 else 8, interactionSource = source, cursorBrush = SolidColor(rx.accent),
             textStyle = MaterialTheme.typography.bodyLarge.copy(color = rx.content, fontFamily = if (mono) LocalMono.current else MaterialTheme.typography.bodyLarge.fontFamily),
             visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,

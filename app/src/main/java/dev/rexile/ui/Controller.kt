@@ -247,6 +247,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     private val visited = ArrayList<Screen.Terminal>()
     private var visit = -1
 
+    /** Where someone was, the last one first. */
+    internal val recentPlaces: List<Screen.Terminal> get() = visited.asReversed().distinct()
+
     private fun remember(t: Screen.Terminal) {
         if (visited.getOrNull(visit) == t) return
         while (visited.lastIndex > visit) visited.removeAt(visited.lastIndex)
@@ -307,8 +310,8 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     // ---- Sessions, tabs and panes ----
 
-    fun createSession(hub: HostHub, label: String, command: String? = null) = attempt {
-        val (s, b) = hub.newSession(label, command = command)
+    fun createSession(hub: HostHub, label: String, command: String? = null, cwd: String? = null) = attempt {
+        val (s, b) = hub.newSession(label, cwd, command)
         await(hub, b)
         open(hub, s, b)
     }
