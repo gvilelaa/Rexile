@@ -83,6 +83,13 @@ enum class BarKey(val id: String, val title: String, val label: String, val symb
         else -> symbol
     }
 
+    /** PowerShell, the usual shell on Windows, jumps words with Ctrl and the arrows and ignores Alt+B and Alt+F. */
+    fun upOn(os: ServerOs) = when {
+        os == ServerOs.Windows && this == Left -> "ctrl+left"
+        os == ServerOs.Windows && this == Right -> "ctrl+right"
+        else -> up
+    }
+
     fun hintOn(os: ServerOs) = when {
         os.pc && this == Delete -> "Alt D"
         os.pc && this == Enter -> "Alt"
@@ -192,7 +199,7 @@ fun KeyBar(
                         BarKey.Shortcuts, BarKey.Characters -> Key(label, k.title, ink, active = panel == k, onTap = { tap(); panel = if (panel == k) null else k })
                         BarKey.Paste -> Key(label, k.title, ink, icon = icon, onTap = { tap(); view?.pasteClipboard() })
                         else -> Key(
-                            label, k.title, ink, icon = icon, repeats = k.repeats, hint = k.hintOn(os), onUp = k.up?.let { up -> { tap(strong = true); KeyInput.parse(up)?.let { view?.send(it) } } },
+                            label, k.title, ink, icon = icon, repeats = k.repeats, hint = k.hintOn(os), onUp = k.upOn(os)?.let { up -> { tap(strong = true); KeyInput.parse(up)?.let { view?.send(it) } } },
                             onTap = { tap(); KeyInput.parse(k.key!!)?.let { view?.send(it) } },
                         )
                     }

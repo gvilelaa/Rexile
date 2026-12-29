@@ -39,6 +39,9 @@ object Suggestions {
     private val tmux = listOf("c", "n", "p", "d", "z", "[").map { key("^B $it", "ctrl+b", it) }
     private val shell = listOf(key("^R", "ctrl+r", note = "history"), key("^C", "ctrl+c"), text("|"), text("~"), text("/"), text("-"), text(" && ", "&&"), key("^L", "ctrl+l"), key("^D", "ctrl+d"), key("^W", "ctrl+w"), key("^U", "ctrl+u"), key("^A", "ctrl+a"), key("^E", "ctrl+e"))
 
+    // PowerShell has no ^A to the start of the line, ^E, ^U or ^D, and Escape clears the line. Older ones lack &&.
+    private val powershell = listOf(key("^R", "ctrl+r", note = "history"), key("^C", "ctrl+c"), key("esc", "escape", note = "clear"), text("|"), text("~"), text("\\"), text("-"), text("; ", ";"), key("^L", "ctrl+l"), key("^W", "ctrl+w"))
+
     fun of(p: Program, status: ProgramStatus?, os: ServerOs = ServerOs.Mac): List<Suggestion> = when {
         p.agent && status?.state == ActivityState.Blocked -> ask
         p.name == "Claude Code" -> claude(os)
@@ -47,6 +50,7 @@ object Suggestions {
         p.name in setOf("Pager", "Git", "Bat", "Delta") -> pager
         p.name in setOf("Monitor", "htop", "top", "btop") -> monitor
         p.name == "tmux" -> tmux
+        os == ServerOs.Windows -> powershell
         else -> shell
     }
 }
