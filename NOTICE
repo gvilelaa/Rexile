@@ -1,0 +1,14 @@
+Rexile
+Copyright 2026 gvilelaa
+
+Licensed under the Apache License, Version 2.0. See LICENSE.
+
+The license covers Rexile's own source code and documentation. It does not cover
+the third-party software, fonts, themes and artwork that the app includes, which
+keep their own terms. docs/third-party.md lists them.
+
+In particular, the program tiles in app/src/main/res and the names and logos they
+show belong to their respective owners. They are not licensed under Apache-2.0.
+
+Rexile is an independent project. Superlogical did not make it and does not
+endorse it. Rex is a product of Superlogical.
