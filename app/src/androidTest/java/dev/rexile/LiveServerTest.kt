@@ -741,7 +741,8 @@ class LiveServerTest {
             }
             val done = manager.activeNotifications.single { it.tag == "${host.id}/${t.blockId}" }.notification
             assertEquals("Claude Code is done", done.extras.getCharSequence(android.app.Notification.EXTRA_TITLE).toString())
-            assertEquals("All tests passed", done.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
+            // Where it was comes last, on a line of its own.
+            assertEquals("All tests passed", done.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString().lines().first())
             if (screenOff) assertTrue(!power.isInteractive)
             t.type("printf '\\033]7501;state=working:app=claude\\033\\\\'\n")
             withTimeout(5_000) { while (manager.activeNotifications.any { it.tag == "${host.id}/${t.blockId}" }) delay(50) }

@@ -114,6 +114,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     /** Whether the map of the tab's panes is open. */
     var arranging by mutableStateOf(false)
 
+    /** Whether the sessions list is on screen, as a page or at the side, so that alerts needn't repeat what it shows. */
+    @Volatile var listInView = false
+
     /** Goes up to ask the sessions list to start a search. */
     var filterAsked by mutableIntStateOf(0)
     var pairing by mutableStateOf(false)

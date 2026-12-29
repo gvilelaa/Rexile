@@ -93,11 +93,24 @@ internal object Answers {
 
     /** Sends a message to a program that waits for one, as if it were pasted, and presses Return. */
     suspend fun say(hub: HostHub, sessionId: String, blockId: String, text: String) {
-        hub.terminal(sessionId, blockId, "input") {
-            putJsonArray("parts") {
-                add(buildJsonObject { put("paste", text) })
-                add(buildJsonObject { put("key", "enter") })
-            }
+        if ((hub.state.value.apiRevision ?: 0) >= 69) {
+            hub.terminal(sessionId, blockId, "input") { message(text).forEach { (k, v) -> put(k, v) } }
+            return
+        }
+        // An older server only knows the two apart, and the program needs a moment to take the text.
+        hub.type("block.event") {
+            put("session_id", sessionId)
+            put("block_id", blockId)
+            put("event", buildJsonObject { put("type", "paste"); put("payload", buildJsonObject { put("text", text) }) })
+        }
+        delay(if (text.length > 400) 350 else 120)
+        send(hub, sessionId, blockId, listOf(Suggestion.Press("enter")))
+    }
+
+    internal fun message(text: String) = buildJsonObject {
+        putJsonArray("parts") {
+            add(buildJsonObject { put("paste", text) })
+            add(buildJsonObject { put("key", "enter") })
         }
     }
 }
