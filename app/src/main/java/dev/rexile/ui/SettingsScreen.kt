@@ -55,6 +55,9 @@ internal val LocalGuard = staticCompositionLocalOf { Guard() }
 /** Whether the page is beside the list of pages, which is its way back. */
 internal val LocalBeside = compositionLocalOf { false }
 
+/** The name, the page and other words of everything in the settings, for the palette. */
+internal fun settingsFound(): List<Triple<String, String, String>> = index.map { Triple(it.title, it.page, it.words) }
+
 @Composable
 fun SettingsScreen(c: Controller, page: String, find: String? = null) {
     val s by c.graph.settings.collectAsStateWithLifecycle()
