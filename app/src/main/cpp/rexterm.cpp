@@ -17,7 +17,6 @@
 #include <cstring>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -121,6 +120,7 @@ struct Theme {
 
 struct Term {
   std::mutex mu;  // guards the terminal and the render state
+  std::condition_variable uiFirst;
   std::atomic<int> uiWaits{0};  // callers from the app that want mu
   GhosttyTerminal term = nullptr;
   GhosttyRenderState rs = nullptr;
@@ -222,7 +222,8 @@ struct Term {
 
   static bool readSnapshot(void* ud, uint8_t* buf, size_t cap, size_t* n) {
     auto* self = static_cast<Term*>(ud);
-    std::string chunk;
+    // Reuse the live scratch buffer during restore, including small decoder reads.
+    auto& chunk = self->pending;
     if (!self->take(&chunk, cap)) return false;
     memcpy(buf, chunk.data(), chunk.size());
     *n = chunk.size();
@@ -231,6 +232,16 @@ struct Term {
     // Keep a tail only, to recover bytes the decoder read past FINISH.
     if (self->served.size() > (2u << 20)) self->served.erase(0, self->served.size() - (1u << 20));
     return true;
+  }
+
+  // Only the bytes ahead of the decoder can belong to live output. A long history usually
+  // consumes a page at a time. Don't retain megabytes from every concurrent restore.
+  void discardConsumed() {
+    if (served.size() < (64u << 10)) return;
+    size_t offset = 0;
+    if (ghostty_snapshot_decoder_get(decoder, GHOSTTY_SNAPSHOT_DECODER_DATA_SOURCE_OFFSET, &offset) != GHOSTTY_SUCCESS) return;
+    const size_t start = servedTotal - served.size();
+    if (offset > start && offset <= servedTotal) served.erase(0, offset - start);
   }
 
   jint pump() {
@@ -247,6 +258,7 @@ struct Term {
     ghostty_snapshot_decoder_set(decoder, GHOSTTY_SNAPSHOT_DECODER_OPT_KITTY_IMAGE_STORAGE_LIMIT, &kImageLimit);
     GhosttyTerminal t = nullptr;
     if (ghostty_snapshot_decoder_ready(decoder, &t) != GHOSTTY_SUCCESS) return isClosed() ? kEvClosed : kEvFailed;
+    discardConsumed();
     std::lock_guard<std::mutex> l(mu);
     adopt(t);
     // Capture one frame now. The UI draws it while history arrives, without
@@ -260,6 +272,7 @@ struct Term {
   jint decodeHistory() {
     GhosttyResult r;
     while ((r = ghostty_snapshot_decoder_next(decoder)) == GHOSTTY_SUCCESS) {
+      discardConsumed();
     }
     if (r != GHOSTTY_NO_VALUE) return isClosed() ? kEvClosed : kEvFailed;
     size_t offset = servedTotal;
@@ -274,16 +287,20 @@ struct Term {
     restoring = false;
     forceFull = true;
     phase = 2;
-    return drain(&l) | kEvOutput;
+    return drain(&l);
   }
 
   jint live() {
-    std::string chunk;
-    if (!take(&chunk, 256 << 10)) return kEvClosed;
-    if (pending.empty()) pending.swap(chunk);
-    else pending += chunk;
+    // Ping-pong the two allocations on ordinary output. Only a split APC needs an append.
+    if (pending.empty()) {
+      if (!take(&pending, 256 << 10)) return kEvClosed;
+    } else {
+      std::string chunk;
+      if (!take(&chunk, 256 << 10)) return kEvClosed;
+      pending += chunk;
+    }
     std::unique_lock<std::mutex> l(mu);
-    return drain(&l) | kEvOutput;
+    return drain(&l);
   }
 
   bool isClosed() {
@@ -305,17 +322,15 @@ struct Term {
       p += k;
       n -= k;
       if (n && uiWaits.load(std::memory_order_relaxed) > 0) {
-        l->unlock();
-        // A mutex isn't fair. Without this wait, this thread would take it right back.
-        while (uiWaits.load(std::memory_order_relaxed) > 0) std::this_thread::yield();
-        l->lock();
+        // Release the lock and sleep until queued UI callers have had a turn.
+        uiFirst.wait(*l, [this] { return uiWaits.load(std::memory_order_relaxed) == 0; });
       }
     }
   }
 
   // Feeds pending bytes to the terminal, lifting out Rex's own messages.
   jint drain(std::unique_lock<std::mutex>* l) {
-    jint ev = 0;
+    jint ev = kEvOutput;
     size_t pos = 0;
     while (pos < pending.size()) {
       size_t at = pending.find(prefix, pos);
@@ -331,6 +346,9 @@ struct Term {
       size_t body = at + prefix.size();
       size_t end = pending.find("\x1b\\", body);
       if (end == std::string::npos) {
+        // This is a Rex control record with our nonce, never terminal text or a Kitty image.
+        // An unterminated record would otherwise consume all future output and grow forever.
+        if (pending.size() - body > (1u << 20)) return kEvFailed;
         pos = at;
         break;
       }
@@ -459,9 +477,13 @@ struct Term {
     uint16_t cols = 0, rowCount = 0;
     ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_COLS, &cols);
     ghostty_render_state_get(rs, GHOSTTY_RENDER_STATE_DATA_ROWS, &rowCount);
-    jint need = jint(cols) * (rowCount + 2) * kCellInts;
+    // Direct byte buffers have signed 32-bit capacities.
+    const int64_t required = int64_t(cols) * (rowCount + 2) * kCellInts;
+    if (required > INT32_MAX / int64_t(sizeof(int32_t))) return -1;
+    const jint need = jint(required);
     if (need > bufInts || rowCount + 2 > dirtyCap) {
       forceFull = true;
+      meta[1] = rowCount;
       return need;
     }
     GhosttyRenderStateDirty dirty = GHOSTTY_RENDER_STATE_DIRTY_FULL;
@@ -747,7 +769,7 @@ JavaVM* vm = nullptr;
 jclass terminalClass = nullptr;
 jmethodID decodeMethod = nullptr;
 
-// Android reads the PNG. The result is the width, the height, then the pixels as ARGB.
+jmethodID recycleMethod = nullptr;
 bool decodePng(void*, const GhosttyAllocator* allocator, const uint8_t* data, size_t len, GhosttySysImage* out) {
   JNIEnv* env = nullptr;
   // Images arrive on the threads that feed terminals, which are Java's own.
@@ -758,28 +780,33 @@ bool decodePng(void*, const GhosttyAllocator* allocator, const uint8_t* data, si
     return false;
   }
   env->SetByteArrayRegion(in, 0, jsize(len), reinterpret_cast<const jbyte*>(data));
-  auto px = static_cast<jintArray>(env->CallStaticObjectMethod(terminalClass, decodeMethod, in));
+  jobject bitmap = env->CallStaticObjectMethod(terminalClass, decodeMethod, in);
   env->DeleteLocalRef(in);
-  if (env->ExceptionCheck()) env->ExceptionClear(), px = nullptr;
-  if (!px) return false;
+  if (env->ExceptionCheck()) env->ExceptionClear(), bitmap = nullptr;
+  if (!bitmap) return false;
+  AndroidBitmapInfo info{};
+  void* pixels = nullptr;
   bool ok = false;
-  jint* p = env->GetIntArrayElements(px, nullptr);
-  if (p) {
-    const size_t count = size_t(p[0]) * size_t(p[1]);
-    if (uint8_t* rgba = ghostty_alloc(allocator, count * 4)) {
-      for (size_t i = 0; i < count; i++) {
-        const uint32_t c = uint32_t(p[i + 2]);
-        rgba[i * 4] = uint8_t(c >> 16), rgba[i * 4 + 1] = uint8_t(c >> 8), rgba[i * 4 + 2] = uint8_t(c), rgba[i * 4 + 3] = uint8_t(c >> 24);
-      }
-      out->width = uint32_t(p[0]);
-      out->height = uint32_t(p[1]);
+  if (AndroidBitmap_getInfo(env, bitmap, &info) == ANDROID_BITMAP_RESULT_SUCCESS &&
+      info.format == ANDROID_BITMAP_FORMAT_RGBA_8888 &&
+      AndroidBitmap_lockPixels(env, bitmap, &pixels) == ANDROID_BITMAP_RESULT_SUCCESS) {
+    const size_t row = size_t(info.width) * 4;
+    const size_t len = row * info.height;
+    if (uint8_t* rgba = ghostty_alloc(allocator, len)) {
+      for (size_t y = 0; y < info.height; ++y)
+        memcpy(rgba + y * row, static_cast<uint8_t*>(pixels) + y * info.stride, row);
+      out->width = info.width;
+      out->height = info.height;
       out->data = rgba;
-      out->data_len = count * 4;
+      out->data_len = len;
       ok = true;
     }
-    env->ReleaseIntArrayElements(px, p, JNI_ABORT);
+    AndroidBitmap_unlockPixels(env, bitmap);
   }
-  env->DeleteLocalRef(px);
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  env->CallVoidMethod(bitmap, recycleMethod);
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  env->DeleteLocalRef(bitmap);
   return ok;
 }
 
@@ -791,7 +818,7 @@ class Hold {
   explicit Hold(Term* t) : t_(t) {
     t_->uiWaits.fetch_add(1, std::memory_order_relaxed);
     t_->mu.lock();
-    t_->uiWaits.fetch_sub(1, std::memory_order_relaxed);
+    if (t_->uiWaits.fetch_sub(1, std::memory_order_relaxed) == 1) t_->uiFirst.notify_one();
   }
   ~Hold() { t_->mu.unlock(); }
   Hold(const Hold&) = delete;
@@ -816,8 +843,12 @@ extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* java, void*) {
   if (java->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK) return JNI_ERR;
   jclass c = env->FindClass("dev/rexile/term/NativeTerminal");
   if (!c) return JNI_ERR;
-  decodeMethod = env->GetStaticMethodID(c, "decodePng", "([B)[I");
+  decodeMethod = env->GetStaticMethodID(c, "decodePng", "([B)Landroid/graphics/Bitmap;");
   if (!decodeMethod) return JNI_ERR;
+  jclass bitmap = env->FindClass("android/graphics/Bitmap");
+  if (!bitmap) return JNI_ERR;
+  recycleMethod = env->GetMethodID(bitmap, "recycle", "()V");
+  if (!recycleMethod) return JNI_ERR;
   terminalClass = static_cast<jclass>(env->NewGlobalRef(c));
   vm = java;
   ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, reinterpret_cast<const void*>(&decodePng));
@@ -981,22 +1012,27 @@ JNI(void, nSetNonce)(JNIEnv* env, jobject, jlong h, jstring nonce) {
   env->ReleaseStringUTFChars(nonce, c);
 }
 
-JNI(void, nFeed)(JNIEnv* env, jobject, jlong h, jbyteArray data) {
+JNI(void, nFeed)(JNIEnv* env, jobject, jlong h, jbyteArray data, jint offset, jint count) {
   auto* t = T(h);
-  jsize n = env->GetArrayLength(data);
+  constexpr size_t limit = 512u << 10;
   // One producer, one decoder. Block only the IO producer, never the UI.
   std::unique_lock<std::mutex> l(t->qmu);
-  t->qcv.wait(l, [t] { return t->closed || t->queue.size() - t->head < (512u << 10); });
-  if (t->closed) return;
-  // Compact occasionally instead of shifting a whole snapshot after every read.
-  if (t->head >= (256u << 10)) {
-    t->queue.erase(0, t->head);
-    t->head = 0;
+  while (count > 0) {
+    t->qcv.wait(l, [t] { return t->closed || t->queue.size() - t->head < limit; });
+    if (t->closed) return;
+    // Compact occasionally instead of shifting a whole snapshot after every read.
+    if (t->head >= limit / 2) {
+      t->queue.erase(0, t->head);
+      t->head = 0;
+    }
+    const size_t old = t->queue.size();
+    const jint n = std::min(count, jint(limit - (old - t->head)));
+    t->queue.resize(old + n);
+    env->GetByteArrayRegion(data, offset, n, reinterpret_cast<jbyte*>(t->queue.data() + old));
+    offset += n;
+    count -= n;
+    t->qcv.notify_one();
   }
-  size_t old = t->queue.size();
-  t->queue.resize(old + size_t(n));
-  env->GetByteArrayRegion(data, 0, n, reinterpret_cast<jbyte*>(t->queue.data() + old));
-  t->qcv.notify_one();
 }
 
 JNI(void, nCloseInput)(JNIEnv*, jobject, jlong h) {
@@ -1005,7 +1041,22 @@ JNI(void, nCloseInput)(JNIEnv*, jobject, jlong h) {
   T(h)->qcv.notify_all();
 }
 
-JNI(jint, nPump)(JNIEnv*, jobject, jlong h) { return T(h)->pump(); }
+JNI(jint, nPump)(JNIEnv*, jobject, jlong h) {
+  auto* t = T(h);
+  const jint ev = t->pump();
+  if (ev < 0) {
+    // A parked view can outlive its stream. None of this scratch storage is
+    // needed to draw, select or search the retained terminal.
+    t->pending = std::string();
+    t->served = std::string();
+    std::lock_guard<std::mutex> l(t->qmu);
+    t->closed = true;
+    t->head = 0;
+    t->queue = std::string();
+    t->qcv.notify_all();
+  }
+  return ev;
+}
 
 JNI(jint, nUpdate)(JNIEnv* env, jobject, jlong h, jobject buf, jobject dirty, jobject hashes, jintArray meta) {
   auto* t = T(h);
@@ -1018,7 +1069,7 @@ JNI(jint, nUpdate)(JNIEnv* env, jobject, jlong h, jobject buf, jobject dirty, jo
                   static_cast<uint8_t*>(env->GetDirectBufferAddress(dirty)), env->GetDirectBufferCapacity(dirty),
                   static_cast<uint64_t*>(env->GetDirectBufferAddress(hashes)), m);
   }
-  if (r == 0) env->SetIntArrayRegion(meta, 0, kMetaInts, m);
+  if (r >= 0) env->SetIntArrayRegion(meta, 0, kMetaInts, m);
   return r;
 }
 

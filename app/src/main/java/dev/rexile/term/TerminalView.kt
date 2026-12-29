@@ -39,6 +39,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EdgeEffect
 import android.widget.Magnifier
 import android.widget.OverScroller
+import androidx.collection.MutableLongObjectMap
 import androidx.core.widget.EdgeEffectCompat
 import dev.rexile.core.GridSize
 import dev.rexile.core.KeyInput
@@ -131,9 +132,15 @@ class TerminalView(context: Context) : View(context) {
     private val frame = NativeTerminal.Frame()
 
     /** Drawn rows by fingerprint. A row that scrolls keeps its drawing, so a scroll records only what's new. */
-    private val drawn = LinkedHashMap<Long, RenderNode>(256, 0.75f, true)
-    private val shown = ArrayList<RenderNode?>()
-    private val taken = HashSet<Long>()
+    private class Drawing(val hash: Long) {
+        // Accents and tall fallback glyphs may reach a little past their row.
+        val node = RenderNode("row").apply { setClipToBounds(false) }
+        var lastUsed = 0L
+    }
+
+    private val drawn = MutableLongObjectMap<Drawing>()
+    private var use = 0L
+    private val shown = ArrayList<Drawing?>()
     @Volatile private var changed = true
 
     /**
@@ -142,6 +149,7 @@ class TerminalView(context: Context) : View(context) {
      */
     @Volatile private var nextOutput = 0L
     private var frameCost = 0f
+    var constrained = false
     var cursorMotion = true
         set(value) {
             if (field == value) return
@@ -196,7 +204,8 @@ class TerminalView(context: Context) : View(context) {
             if (!changed) {
                 changed = true
                 val wait = nextOutput - SystemClock.uptimeMillis()
-                if (wait <= 0) postInvalidateOnAnimation() else postInvalidateDelayed(wait)
+                if (!wasAtEnd) postOnAnimationDelayed(historyTick, wait.coerceAtLeast(0))
+                else if (wait <= 0) postInvalidateOnAnimation() else postInvalidateDelayed(wait)
             }
         }
 
@@ -314,6 +323,37 @@ class TerminalView(context: Context) : View(context) {
 
     // ---- Drawing ----
 
+    // Reserve the next output frame before the decoder can schedule another one.
+    // In power saving, request the draw slightly ahead of the 33 ms target so it
+    // catches that vsync. Gestures and input still invalidate directly.
+    private fun beginOutput(at: Long) {
+        val interval = (frameCost * 4).toLong().coerceIn(if (constrained) 33 else 10, 50)
+        nextOutput = at + if (constrained) interval - 5 else interval
+        changed = false
+    }
+
+    // When reading earlier lines the visible screen can stay identical while thousands
+    // of lines arrive. Check the engine on the UI thread before waking RenderThread.
+    private val prior = IntArray(frame.meta.size)
+    private val historyTick = Runnable {
+        if (changed && isShown && !consumeUnchangedHistory()) invalidate()
+    }
+
+    private fun consumeUnchangedHistory(): Boolean {
+        val t = term ?: return false
+        val f = frame
+        if (wasAtEnd || reflow != null || painter == null || painterFor !== t || session?.sharedView != false ||
+            f.restoring || f.hasSelection || f.altScreen || searching || placements.isNotEmpty() ||
+            barAlpha() > 0f || !isHardwareAccelerated || shown.size != f.rows + 1) return false
+        f.meta.copyInto(prior)
+        beginOutput(SystemClock.uptimeMillis())
+        if (t.update(f) && f.matchesHistory(prior) { y -> shown[y + 1]?.hash ?: 0L }) return true
+        // update consumed the dirty bits. Give the draw pass a complete frame.
+        t.invalidate()
+        changed = true
+        return false
+    }
+
     override fun onDraw(canvas: Canvas) {
         // Compose doesn't clip its views, so a fill would paint over the header.
         canvas.clipRect(0, 0, width, height)
@@ -324,9 +364,17 @@ class TerminalView(context: Context) : View(context) {
             return
         }
         if (painter == null || painterFor !== t) {
+            if (painterFor !== t) {
+                // Image IDs and generations are local to a snapshot, including during restore.
+                pictures.clear()
+                placements = emptyList()
+                removeCallbacks(imageTick)
+            }
+            imagesSeen = -1
             painter = GridPainter(t, m, theme)
             painterFor = t
             drawn.clear()
+            shown.clear()
             curX = -1f
             t.invalidate()
             changed = true
@@ -336,16 +384,20 @@ class TerminalView(context: Context) : View(context) {
         val lines = takeScroll(t, m)
         val began = System.nanoTime()
         val fresh = changed
+        var rowsChanged = false
         if (fresh) {
-            changed = false
+            beginOutput(drawingTime)
             val cols = f.cols
             val rows = f.rows
             // Reading dirty rows consumes them. Each window needs its own complete frame.
             if (session?.sharedView == true && t === term) t.invalidate()
             if (!t.update(f)) return
             val resized = cols != f.cols || rows != f.rows
-            if (resized) curX = -1f
-            if (resized || f.meta[2] != 0 || shown.isEmpty()) record(canvas, m)
+            if (resized) {
+                curX = -1f
+                shown.clear()
+            }
+            rowsChanged = resized || f.meta[2] != 0
             watchState()
         }
         if (lines != null) limitScroll(m, lines, f.scrollOffset - before)
@@ -383,32 +435,46 @@ class TerminalView(context: Context) : View(context) {
             canvas.translate(0f, -max(0f, min(f.rows, f.used() + 1) * m.cellH - height / scale))
         }
         val first = if ((shift > 0 || gridTop > 0) && f.overscanAbove > 0) -1 else 0
-        syncImages(f, m)
+        if (fresh) syncImages(t, f, m)
         // Below everything, or between the colors of the cells and their text.
         drawImages(canvas, m, BELOW_BACKGROUND)
         val between = placements.any { it.layer == BELOW_TEXT }
+        val offset = slide
         if (between) {
             for (y in first until f.rows) {
                 canvas.save()
-                canvas.translate(0f, y * m.cellH + slide)
+                canvas.translate(0f, y * m.cellH + offset)
                 painter!!.backgrounds(canvas, f, y)
                 canvas.restore()
             }
             drawImages(canvas, m, BELOW_TEXT)
         }
-        for (y in first until f.rows) {
-            // The kept drawings hold a row's colors and text together, so they can't go around an image.
-            val hard = canvas.isHardwareAccelerated && !between
-            val node = if (hard) shown.getOrNull(y + 1) ?: continue else null
-            val at = y * m.cellH + slide
-            if ((at + m.cellH) * scale + gridTop < -m.cellH || at * scale + gridTop > height + m.cellH) continue
+        // The kept drawings hold a row's colors and text together, so they can't go around an image.
+        val hard = canvas.isHardwareAccelerated && !between
+        if (hard && (rowsChanged || shown.isEmpty())) matchRows(m)
+        if (!hard && rowsChanged) shown.clear()
+        // Each RenderNode already knows its row. Only fractional scrolling moves the whole grid.
+        val shifted = hard && offset != 0f
+        if (shifted) {
             canvas.save()
-            canvas.translate(0f, at)
-            // Android drops the drawing of a row that stayed out of sight, as rows above a shortened view do.
-            if (node != null && !node.hasDisplayList()) paint(node, y, f.cols * m.cellW + m.cellW, m.cellH)
-            if (node != null) canvas.drawRenderNode(node) else if (between) painter!!.letters(canvas, f, y) else painter!!.row(canvas, f, y)
-            canvas.restore()
+            canvas.translate(0f, offset)
         }
+        for (y in first until f.rows) {
+            val at = y * m.cellH + offset
+            if ((at + m.cellH) * scale + gridTop < -m.cellH || at * scale + gridTop > height + m.cellH) continue
+            if (hard) {
+                val node = shown[y + 1]?.node ?: continue
+                // Record only visible rows. Android may discard previously recorded lists.
+                if (!node.hasDisplayList()) paint(node, y)
+                canvas.drawRenderNode(node)
+            } else {
+                canvas.save()
+                canvas.translate(0f, at)
+                if (between) painter!!.letters(canvas, f, y) else painter!!.row(canvas, f, y)
+                canvas.restore()
+            }
+        }
+        if (shifted) canvas.restore()
         drawImages(canvas, m, ABOVE_TEXT)
         if (preview == null) {
             drawCursor(canvas, m)
@@ -420,7 +486,6 @@ class TerminalView(context: Context) : View(context) {
         drawEdges(canvas)
         if (fresh) {
             frameCost += ((System.nanoTime() - began) / 1_000_000f - frameCost) * 0.2f
-            nextOutput = drawingTime + (frameCost * 4).toLong().coerceIn(10, 50)
         }
     }
 
@@ -441,7 +506,7 @@ class TerminalView(context: Context) : View(context) {
     /** Height of the rows that [restTop] puts above the view, in the grid's own pixels. */
     private fun hiddenAbove(m: CellMetrics) = max(0f, -restTop(frame, m)) / scale
 
-    private var wasAtEnd = true
+    @Volatile private var wasAtEnd = true
     private var wasPassword = false
 
     /** Passes on the changes in a new frame that matter outside the drawing. */
@@ -470,32 +535,46 @@ class TerminalView(context: Context) : View(context) {
         return if (c != 0 && c == f.cells.get(f.index(f.cols - 1, 0) + 2)) c else f.background
     }
 
-    private fun record(canvas: Canvas, m: CellMetrics) {
+    private fun matchRows(m: CellMetrics) {
         val f = frame
-        if (!canvas.isHardwareAccelerated) return
-        shown.clear()
-        taken.clear()
-        val w = f.cols * m.cellW + m.cellW
+        if (shown.size != f.rows + 1) {
+            shown.clear()
+            repeat(f.rows + 1) { shown.add(null) }
+        }
+        val start = use
+        val width = (f.cols + 1) * m.cellW
         for (y in -1 until f.rows) {
-            var key = if (y < 0 && f.overscanAbove == 0) 0 else f.hash(y)
-            if (key == 0L) {
-                shown += null
+            val hash = f.visibleHash(y)
+            val i = y + 1
+            if (hash == 0L) {
+                shown[i] = null
                 continue
             }
-            // Rows that look the same still need a drawing each, because a node can only be in one place.
-            while (!taken.add(key)) key = key * 31 + 17
-            val node = drawn.getOrPut(key) { RenderNode("row") }
-            if (!node.hasDisplayList()) paint(node, y, w, m.cellH)
-            shown += node
+            // Most output leaves most rows exactly where they were. Skip the map for those rows.
+            var row = shown[i]
+            if (row == null || row.hash != hash || row.lastUsed > start) {
+                // A node can appear only once. Identical lines need separate drawings.
+                var key = hash
+                row = drawn[key]
+                while (row != null && (row.lastUsed > start || row.hash != hash)) {
+                    key = key * 31 + 17
+                    row = drawn[key]
+                }
+                if (row == null) {
+                    row = Drawing(hash)
+                    drawn[key] = row
+                }
+                row.node.setPosition(0, y * m.cellH, width, (y + 1) * m.cellH)
+                shown[i] = row
+            }
+            row.lastUsed = ++use
         }
-        val spare = drawn.size - max(96, f.rows * 2)
-        if (spare > 0) drawn.entries.iterator().let { i -> repeat(spare) { i.next(); i.remove() } }
+        // Drop old drawings together. The current frame always fits, including its overscan row.
+        val limit = max(96, f.rows * 2)
+        if (drawn.size > limit) drawn.removeIf { _, row -> row.lastUsed <= use - limit }
     }
 
-    private fun paint(node: RenderNode, y: Int, w: Int, h: Int) {
-        node.setPosition(0, 0, w, h)
-        // Accents and tall fallback glyphs may reach a little past their row.
-        node.setClipToBounds(false)
+    private fun paint(node: RenderNode, y: Int) {
         val c = node.beginRecording()
         try {
             painter!!.row(c, frame, y)
@@ -508,19 +587,16 @@ class TerminalView(context: Context) : View(context) {
 
     private var placements: List<NativeTerminal.Placement> = emptyList()
     private val pictures = HashMap<Pair<Long, Long>, Bitmap>()
-    private var imagesSeen = 0
-    private var imagesFrom: NativeTerminal? = null
+    private var imagesSeen = -1
     private val picturePaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val source = Rect()
     private val imageTick = Runnable { refresh() }
 
     /** Follows the images that the program shows. Pictures stay in memory only while they're on screen. */
-    private fun syncImages(f: NativeTerminal.Frame, m: CellMetrics) {
-        val t = term ?: return
+    private fun syncImages(t: NativeTerminal, f: NativeTerminal.Frame, m: CellMetrics) {
         if (f.restoring) return
-        if (f.imageChanges != imagesSeen || imagesFrom !== t) {
+        if (f.imageChanges != imagesSeen) {
             imagesSeen = f.imageChanges
-            imagesFrom = t
             placements = t.placements(m.cellW, m.cellH)
             val wanted = placements.mapTo(HashSet()) { it.id to it.generation }
             pictures.keys.retainAll(wanted)
@@ -726,10 +802,13 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private var barUntil = 0L
+    private val fadeBar = Runnable { invalidate() }
     private var grab = -1f
 
     private fun showBar() {
         barUntil = SystemClock.uptimeMillis() + 900
+        removeCallbacks(fadeBar)
+        postDelayed(fadeBar, 900)
     }
 
     private fun barAlpha() = if (grab >= 0) 1f else ((barUntil + 250 - SystemClock.uptimeMillis()) / 250f).coerceIn(0f, 1f)
@@ -752,7 +831,7 @@ class TerminalView(context: Context) : View(context) {
         fill.alpha = ((if (grab >= 0) 170 else 100) * alpha).toInt()
         c.drawRoundRect(rect, 3 * density, 3 * density, fill)
         fill.alpha = 255
-        if (alpha < 1f) postInvalidateOnAnimation() else if (grab < 0) postInvalidateDelayed(max(1L, barUntil - SystemClock.uptimeMillis()))
+        if (grab < 0 && SystemClock.uptimeMillis() >= barUntil) postInvalidateOnAnimation()
     }
 
     private fun dragBar(y: Float) {
@@ -1306,7 +1385,11 @@ class TerminalView(context: Context) : View(context) {
 
     override fun computeScroll() {
         val busy = scroller.computeScrollOffset()
-        if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = if (busy || dragging || grab >= 0 || gliding) REQUESTED_FRAME_RATE_CATEGORY_HIGH else REQUESTED_FRAME_RATE_CATEGORY_NORMAL
+        if (Build.VERSION.SDK_INT >= 35) requestedFrameRate = when {
+            busy || dragging || grab >= 0 || gliding -> REQUESTED_FRAME_RATE_CATEGORY_HIGH
+            constrained -> 30f
+            else -> REQUESTED_FRAME_RATE_CATEGORY_NORMAL
+        }
         if (!busy) return
         val dy = scroller.currY - flingY
         flingY = scroller.currY
@@ -1643,7 +1726,17 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        if (isVisible) refresh() else stopTicks()
+        if (isVisible) refresh() else {
+            stopTicks()
+            // Native history is still available. Release the UI's second copy of large images.
+            clearImages()
+        }
+    }
+
+    private fun clearImages() {
+        placements = emptyList()
+        pictures.clear()
+        imagesSeen = -1
     }
 
     private fun stopTicks() {
@@ -1652,16 +1745,16 @@ class TerminalView(context: Context) : View(context) {
         endReflow()
         removeCallbacks(blinkTick)
         removeCallbacks(edgeScroll)
+        removeCallbacks(fadeBar)
         removeCallbacks(imageTick)
+        removeCallbacks(historyTick)
     }
 
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         stopTicks()
         removeCallbacks(gridUpdate)
-        placements = emptyList()
-        pictures.clear()
-        imagesFrom = null
+        clearImages()
         magnifier.dismiss()
         actionMode?.finish()
         session?.unwatch(watcher)

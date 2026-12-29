@@ -94,13 +94,42 @@ class NativeTerminalTest {
 
     /** The frame's first buffer is small. A big grid has to grow it, never write past it. */
     @Test fun growsTheFrameForBigGrids() {
-        for ((cols, rows) in listOf(80 to 24, 81 to 40, 300 to 120, 500 to 200)) {
+        for ((cols, rows) in listOf(80 to 24, 81 to 40, 300 to 120, 500 to 200, 2 to 600)) {
             val t = open(cols, rows, "\u001b[${rows};${cols}HX")
             val f = NativeTerminal.Frame()
             assertTrue(t.update(f))
             assertEquals(cols, f.cols)
             assertTrue(f.cells.capacity() >= cols * (rows + 2) * 4)
+            assertTrue(f.dirty.capacity() in (rows + 2)..maxOf(256, (rows + 2) * 2))
+            assertEquals(f.dirty.capacity() * 8, f.hashBytes.capacity())
             assertEquals('X'.code, f.cells.get(f.index(cols - 1, rows - 1)))
+            t.free()
+        }
+    }
+
+    @Test fun splitControlRecordsAndUnterminatedInput() {
+        val t = NativeTerminal()
+        try {
+            assertTrue(t.openLocal(80, 24))
+            t.setNonce(123u)
+            val prefix = "\u001b_rex1;123;"
+            val resize = prefix + """{"type":"resize","cols":90,"rows":36}""" + "\u001b\\"
+            for (byte in resize.encodeToByteArray()) {
+                t.feed(byteArrayOf(byte))
+                assertTrue(t.pump() >= 0)
+            }
+            val frame = NativeTerminal.Frame()
+            assertTrue(t.update(frame))
+            assertEquals(90, frame.cols)
+            assertEquals(36, frame.rows)
+            // Never allow a damaged control record to retain unbounded future output.
+            t.feed(prefix.encodeToByteArray())
+            assertTrue(t.pump() >= 0)
+            val part = ByteArray(64 * 1024)
+            repeat(16) { t.feed(part); assertTrue(t.pump() >= 0) }
+            t.feed(part)
+            assertEquals(NativeTerminal.EV_FAILED, t.pump())
+        } finally {
             t.free()
         }
     }
@@ -151,6 +180,36 @@ class NativeTerminalTest {
         t.update(f)
         assertNotEquals("A selection changes how a row looks", before[0], f.hash(0))
         t.free()
+    }
+
+    @Test fun onlyUnchangedHistoryCanSkipDrawing() {
+        val t = open(28, 5, (1..180).joinToString("\r\n") { "history $it" })
+        val f = NativeTerminal.Frame()
+        try {
+            t.scroll(-80)
+            assertTrue(t.update(f) && !f.atBottom)
+            val prior = f.meta.copyOf()
+            val rows = LongArray(f.rows + 1) { f.visibleHash(it - 1) }
+            fun matches(meta: IntArray = prior) = f.matchesHistory(meta) { y -> rows[y + 1] }
+            repeat(10) {
+                t.writeLocal("\r\nnew line $it".encodeToByteArray())
+                assertTrue(t.update(f) && matches())
+            }
+            // Include geometry, cursor and password state, selection, colors and image generation.
+            for (i in prior.indices) if (i != 2 && i !in 13..15) {
+                assertTrue("Ignored metadata field $i", !matches(prior.copyOf().apply { this[i]++ }))
+            }
+            t.selectWord(0, 0)
+            assertTrue(t.update(f) && f.hasSelection && !matches())
+            t.clearSelection()
+            t.scroll(-1)
+            assertTrue(t.update(f) && !matches())
+            t.scrollToBottom()
+            assertTrue(t.update(f) && f.atBottom)
+            assertTrue(!f.matchesHistory(f.meta) { y -> f.visibleHash(y) })
+        } finally {
+            t.free()
+        }
     }
 
     @Test fun scrollingHighlightStaysInItsRow() {
@@ -317,6 +376,15 @@ class NativeTerminalTest {
                 assertEquals("z=$z", 0xFF00FF00.toInt(), image.getPixel(120, 20))
                 assertEquals(Themes.builtIn.first().background, image.getPixel(400, 20))
                 t.free()
+                val red = ByteArray(4 * 4 * 3) { if (it % 3 == 0) 0xff.toByte() else 0 }
+                val next = open(20, 8, kitty("a=T,f=24,s=4,v=4,c=10,r=4,C=1,z=$z", red))
+                try {
+                    view.showPreview(next)
+                    view.draw(Canvas(image))
+                    assertEquals("IDs can repeat across snapshots", 0xffff0000.toInt(), image.getPixel(120, 20))
+                } finally {
+                    next.free()
+                }
             }
         }
         assertEquals(null, NativeTerminal.decodePng("not a png".encodeToByteArray()))

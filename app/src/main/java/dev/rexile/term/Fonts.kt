@@ -5,8 +5,8 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
+import android.util.LruCache
 import java.io.File
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -16,23 +16,35 @@ class TermTypefaces(val regular: Typeface, val bold: Typeface, val italic: Typef
 
 object Fonts {
     val bundled = listOf("JetBrains Mono", "Geist Mono", "Iosevka Term", "System Mono")
-    private val cache = ConcurrentHashMap<String, TermTypefaces>()
+    private val cache = LruCache<String, TermTypefaces>(8)
+    @Volatile private var symbols: FontFamily? = null
 
     fun names(dir: File): List<String> = bundled + custom(dir).map { it.nameWithoutExtension }
     fun custom(dir: File): List<File> = dir.listFiles { f -> f.extension.lowercase() in setOf("ttf", "otf") }?.sortedBy { it.name }.orEmpty()
 
-    fun load(context: Context, dir: File, name: String): TermTypefaces = cache.getOrPut(name) {
-        runCatching { build(context, dir, name) }.getOrElse { system() }
+    fun load(context: Context, dir: File, name: String): TermTypefaces {
+        cache.get(name)?.let { return it }
+        return synchronized(this) {
+            cache.get(name) ?: runCatching { build(context, dir, name) }.getOrElse { system() }.also { cache.put(name, it) }
+        }
     }
 
+    fun trim() {
+        cache.evictAll()
+        symbols = null
+    }
+
+    @Synchronized
     fun forget(name: String) = cache.remove(name)
 
     private fun system() = TermTypefaces(Typeface.MONOSPACE, Typeface.create(Typeface.MONOSPACE, Typeface.BOLD), Typeface.MONOSPACE, Typeface.create(Typeface.MONOSPACE, Typeface.BOLD), false, true)
 
     private fun build(c: Context, dir: File, name: String): TermTypefaces {
         val am = c.assets
-        val symbols = FontFamily.Builder(Font.Builder(am, "fonts/SymbolsNerdFontMono.ttf").build()).build()
-        fun face(f: Font) = Typeface.CustomFallbackBuilder(FontFamily.Builder(f).build()).addCustomFallback(symbols).setSystemFallback("monospace").build()
+        fun face(f: Font): Typeface {
+            val fallback = symbols ?: FontFamily.Builder(Font.Builder(am, "fonts/SymbolsNerdFontMono.ttf").build()).build().also { symbols = it }
+            return Typeface.CustomFallbackBuilder(FontFamily.Builder(f).build()).addCustomFallback(fallback).setSystemFallback("monospace").build()
+        }
         fun asset(p: String) = face(Font.Builder(am, "fonts/$p").build())
         return when (name) {
             "JetBrains Mono" -> TermTypefaces(

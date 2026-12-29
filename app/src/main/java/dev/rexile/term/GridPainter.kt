@@ -2,7 +2,7 @@ package dev.rexile.term
 
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.util.SparseArray
+import androidx.collection.MutableIntFloatMap
 
 /** Turns the cells of a frame into drawing calls, one row at a time. */
 class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, private val theme: TermTheme) {
@@ -13,7 +13,7 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
 
     private val fill = Paint()
     private var chars = CharArray(256)
-    private val fit = SparseArray<Float>()
+    private val fit = MutableIntFloatMap()
 
     private var cells = IntArray(0)
     private val one = CharArray(2)
@@ -130,7 +130,11 @@ class GridPainter(private val term: NativeTerminal, private val m: CellMetrics, 
         val key = cp * 4 + (span - 1) * 2 + (if (p === m.paint(1)) 1 else 0)
         val spacing = p.letterSpacing
         p.letterSpacing = 0f
-        val width = if (cp != 0) fit.get(key) ?: p.measureText(s, 0, n).also { fit.put(key, it) } else p.measureText(s, 0, n)
+        val width = if (cp == 0) p.measureText(s, 0, n) else fit.getOrElse(key) {
+            // A long multilingual history may contain many thousands of distinct characters.
+            if (fit.size >= 4096) fit.clear()
+            p.measureText(s, 0, n).also { fit[key] = it }
+        }
         val left = x * m.cellW.toFloat()
         if (width > room + 0.5f) {
             val old = p.textScaleX

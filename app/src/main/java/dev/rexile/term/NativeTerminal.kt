@@ -33,7 +33,17 @@ class NativeTerminal {
 
     fun writeLocal(data: ByteArray) = alive(Unit) { nWriteLocal(it, data) }
     fun setNonce(nonce: ULong) = alive(Unit) { nSetNonce(it, nonce.toString()) }
-    fun feed(data: ByteArray) = alive(Unit) { nFeed(it, data) }
+    // ByteString.write exposes each segment for the duration of write(). JNI copies just that
+    // range into the bounded native queue before returning. Never hold a pinned array while waiting.
+    internal val input = object : java.io.OutputStream() {
+        override fun write(b: Int) = feed(byteArrayOf(b.toByte()))
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            require(off >= 0 && len >= 0 && len <= b.size - off)
+            alive(Unit) { nFeed(it, b, off, len) }
+        }
+    }
+
+    fun feed(data: ByteArray) { input.write(data) }
     fun closeInput() = alive(Unit) { nCloseInput(it) }
 
     /** Blocks until there's input, then applies it. Returns EV_ bits, or a negative value at the end. */
@@ -42,7 +52,7 @@ class NativeTerminal {
     fun update(frame: Frame): Boolean = alive(false) {
         val need = nUpdate(it, frame.cellBytes, frame.dirty, frame.hashBytes, frame.meta)
         if (need > 0) {
-            frame.grow(need)
+            frame.grow(need, frame.meta[1] + 2)
             nUpdate(it, frame.cellBytes, frame.dirty, frame.hashBytes, frame.meta) == 0
         } else {
             need == 0
@@ -141,13 +151,18 @@ class NativeTerminal {
         private var hashes: LongBuffer = hashBytes.asLongBuffer()
         val meta = IntArray(24)
 
-        fun grow(ints: Int) {
-            cellBytes = alloc(ints + ints / 4)
-            cells = cellBytes.asIntBuffer()
-            val rows = maxOf(256, ints / 4 + 2).coerceAtMost(70_000)
-            dirty = ByteBuffer.allocateDirect(rows)
-            hashBytes = longs(rows)
-            hashes = hashBytes.asLongBuffer()
+        // Cell capacity scales with area. Dirty flags and fingerprints scale only with height.
+        internal fun grow(ints: Int, rows: Int) {
+            if (cellBytes.capacity() / 4 < ints) {
+                cellBytes = alloc((ints + ints / 4).coerceAtMost(Int.MAX_VALUE / 4))
+                cells = cellBytes.asIntBuffer()
+            }
+            if (dirty.capacity() < rows) {
+                val capacity = rows + rows / 4
+                dirty = ByteBuffer.allocateDirect(capacity)
+                hashBytes = longs(capacity)
+                hashes = hashBytes.asLongBuffer()
+            }
         }
 
         private fun longs(n: Int) = ByteBuffer.allocateDirect(n * 8).order(ByteOrder.nativeOrder())
@@ -183,6 +198,16 @@ class NativeTerminal {
         val nextImageFrame get() = meta[23]
         val atBottom get() = scrollOffset + scrollLen >= scrollTotal
 
+        internal fun visibleHash(y: Int) = if (y < 0 && overscanAbove == 0) 0L else hash(y)
+
+        /** Compare the screen to the recorded rows, ignoring only dirty flags and the hidden scrollbar. */
+        internal inline fun matchesHistory(previous: IntArray, shownHash: (Int) -> Long): Boolean {
+            if (atBottom) return false
+            for (i in meta.indices) if (i != 2 && i !in 13..15 && previous[i] != meta[i]) return false
+            for (y in -1 until rows) if (visibleHash(y) != shownHash(y)) return false
+            return true
+        }
+
         /** Identifies what a row looks like, wherever it is. Zero for a row with nothing on it. */
         fun hash(y: Int): Long = hashes.get(y + 1)
 
@@ -212,7 +237,7 @@ class NativeTerminal {
     private external fun nWriteLocal(h: Long, data: ByteArray)
     private external fun nFree(h: Long)
     private external fun nSetNonce(h: Long, nonce: String)
-    private external fun nFeed(h: Long, data: ByteArray)
+    private external fun nFeed(h: Long, data: ByteArray, offset: Int, count: Int)
     private external fun nCloseInput(h: Long)
     private external fun nPump(h: Long): Int
     private external fun nUpdate(h: Long, cells: ByteBuffer, dirty: ByteBuffer, hashes: ByteBuffer, meta: IntArray): Int
@@ -239,21 +264,19 @@ class NativeTerminal {
         private const val PLACEMENT = 14
         private const val MAX_PIXELS = 16_000_000L
 
-        /** Reads a PNG for the engine: its width, its height, and its pixels. Null if it isn't one, or is too large. */
+        /** JNI copies straight from this temporary bitmap into Ghostty's unpremultiplied RGBA storage. */
         @JvmStatic
         @Suppress("unused")
-        fun decodePng(data: ByteArray): IntArray? = try {
+        fun decodePng(data: ByteArray): Bitmap? = try {
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, o)
             if (o.outMimeType != "image/png" || o.outWidth <= 0 || o.outHeight <= 0 || o.outWidth.toLong() * o.outHeight > MAX_PIXELS) null
-            else BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inPremultiplied = false; inScaled = false; inPreferredConfig = Bitmap.Config.ARGB_8888 })?.let { b ->
-                IntArray(b.width * b.height + 2).also {
-                    it[0] = b.width
-                    it[1] = b.height
-                    b.getPixels(it, 2, b.width, 0, 0, b.width, b.height)
-                    b.recycle()
-                }
-            }
+            else BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply {
+                inPremultiplied = false
+                inScaled = false
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+                inPreferredColorSpace = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)
+            })
         } catch (_: OutOfMemoryError) {
             null
         }
