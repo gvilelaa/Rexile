@@ -19,12 +19,8 @@ import dev.rexile.net.DeviceKey
 import dev.rexile.net.RexLink
 
 @Composable
-fun Field(label: String, value: String, onChange: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1, keyboard: KeyboardType = KeyboardType.Text, error: String? = null) = OutlinedTextField(
-    value, onChange, Modifier.fillMaxWidth().padding(bottom = 10.dp), label = { Text(label) }, placeholder = { if (hint.isNotEmpty()) Text(hint, color = rx.tertiary) },
-    singleLine = lines == 1, minLines = lines, shape = MaterialTheme.shapes.medium, isError = error != null, supportingText = error?.let { { Text(it) } },
-    visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-    keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = if (secret) KeyboardType.Password else keyboard),
-)
+fun Field(label: String, value: String, onChange: (String) -> Unit, hint: String = "", secret: Boolean = false, lines: Int = 1, keyboard: KeyboardType = KeyboardType.Text, error: String? = null) =
+    RexField(label, value, onChange, Modifier.padding(bottom = 10.dp), hint, error, secret, lines, keyboard = keyboard)
 
 @Composable
 fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {

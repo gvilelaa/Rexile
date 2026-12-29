@@ -55,6 +55,11 @@ class Tokens(t: TermTheme) {
 
     /** What floats over other things: bars, buttons, menus and sheets. */
     val raised = if (isDark) mix(0.078) else c(blend(bg, 0xFFFFFFFF.toInt(), 0.85))
+    /** Sunk into what's around it: code, and tracks that something runs along. */
+    val well = if (isDark) c(blend(bg, 0xFF000000.toInt(), 0.34)) else mix(0.045)
+
+    /** The hairline on the edge of what floats, which catches the light. */
+    val sheen = if (isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.055f)
     val control = pick(0.125, 0.055)
     val pressed = pick(0.19, 0.125)
     val strokeSubtle = pick(0.115, 0.1)
@@ -75,7 +80,9 @@ class Tokens(t: TermTheme) {
     val danger = c(red)
     val dangerSoft = c(blend(bg, red, if (isDark) 0.17 else 0.11))
     val onDanger = if (contrast(0xFFFFFFFF.toInt(), red) >= 3) Color.White else Color(0xFF0D1117)
-    val success = c(ink(t.ansi[2], 2.5))
+    private val green = ink(t.ansi[2], 2.5)
+    val success = c(green)
+    val successSoft = c(blend(bg, green, if (isDark) 0.17 else 0.13))
     private val yellow = ink(t.ansi[3], 2.5)
     val warning = c(yellow)
     val warningSoft = c(blend(bg, yellow, if (isDark) 0.17 else 0.13))
@@ -101,6 +108,9 @@ private fun inter(opticalSize: Float) = FontFamily(
     },
 )
 
+/** For code, paths and numbers that change in place. It's the terminal's first font, whatever font that has now. */
+internal val LocalMono = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }
+
 private val textFamily = inter(14f)
 private val displayFamily = inter(32f)
 
@@ -125,7 +135,9 @@ val Sheet = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 fun RexileTheme(term: TermTheme, dark: Boolean, tint: Boolean, content: @Composable () -> Unit) {
     val base = if (tint && term.isDark == dark) term else Themes.builtIn[if (dark) 0 else 1]
     val tokens = remember(base) { Tokens(base) }
-    CompositionLocalProvider(LocalTermTheme provides term, LocalTokens provides tokens) {
+    val assets = androidx.compose.ui.platform.LocalContext.current.assets
+    val mono = remember(assets) { FontFamily(Font("fonts/JetBrainsMono-Regular.ttf", assets), Font("fonts/JetBrainsMono-Bold.ttf", assets, FontWeight.Bold)) }
+    CompositionLocalProvider(LocalTermTheme provides term, LocalTokens provides tokens, LocalMono provides mono) {
         MaterialTheme(
             colorScheme = remember(tokens) { scheme(tokens) }, typography = type,
             shapes = Shapes(extraSmall = RoundedCornerShape(16.dp), small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(16.dp), large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(28.dp)),

@@ -1,6 +1,10 @@
 package dev.rexile.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.drawBehind
@@ -175,7 +179,7 @@ fun Keycaps(keys: List<String>, modifier: Modifier = Modifier) = Row(modifier, h
 /** What floats above content: a hairline that catches the light, and a soft shadow under it. */
 @Composable
 fun Floating(modifier: Modifier = Modifier, shape: Shape = CircleShape, color: Color = rx.raised, elevation: Dp = 6.dp, content: @Composable () -> Unit) =
-    Surface(modifier, shape, color, contentColor = rx.content, shadowElevation = elevation, border = BorderStroke(0.75.dp, if (rx.isDark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.055f)), content = content)
+    Surface(modifier, shape, color, contentColor = rx.content, shadowElevation = elevation, border = BorderStroke(0.75.dp, rx.sheen), content = content)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -209,7 +213,7 @@ fun IconTap(icon: ImageVector, label: String, onClick: () -> Unit, modifier: Mod
 
 /** A wide button. The main one of a screen is solid ink on paper, and the rest stay quiet. */
 @Composable
-fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, main: Boolean = true, enabled: Boolean = true, danger: Boolean = false, height: Dp = 52.dp, quiet: Color = rx.control) {
+fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, main: Boolean = true, enabled: Boolean = true, danger: Boolean = false, height: Dp = 52.dp, quiet: Color = rx.control, busy: Boolean = false) {
     val source = remember { MutableInteractionSource() }
     val back = when {
         danger -> rx.dangerSoft
@@ -225,10 +229,11 @@ fun BigButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
     val words by animateColorAsState(ink, moving(Motion.tint()), label = "button ink")
     Row(
         modifier.springy(source, 0.96f).heightIn(min = height).clip(CircleShape).background(fill)
-            .clickable(source, null, enabled, role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
+            .clickable(source, null, enabled && !busy, role = Role.Button, onClick = onClick).padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center,
     ) {
-        if (icon != null) Icon(icon, null, Modifier.padding(end = 9.dp).size(19.dp), tint = words)
+        if (busy) Spinner(Modifier.padding(end = 10.dp).size(17.dp), words, 2.dp)
+        else if (icon != null) Icon(icon, null, Modifier.padding(end = 9.dp).size(19.dp), tint = words)
         Swap(text, from = 0.96f) { Text(it, color = words, style = MaterialTheme.typography.labelLarge, maxLines = 1) }
     }
 }
@@ -285,28 +290,64 @@ class MenuScope(private val close: () -> Unit) {
         note: String? = null, more: Boolean = false, stay: Boolean = false, onClick: () -> Unit,
     ) {
         val ink = if (danger) rx.danger else rx.content
-        DropdownMenuItem(
-            {
-                Column(Modifier.padding(vertical = if (note != null) 6.dp else 0.dp)) {
-                    Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), color = if (enabled) ink else rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            },
+        val source = remember { MutableInteractionSource() }
+        Row(
             // [stay] is for items that open a second page of the same menu.
-            { if (!stay) close(); onClick() }, enabled = enabled,
-            leadingIcon = leading ?: icon?.let { { Icon(it, null, Modifier.size(18.dp), tint = if (!enabled) rx.tertiary else if (danger) rx.danger else rx.secondary) } },
-            trailingIcon = if (more) { { Icon(Glyphs.ChevronRight, null, Modifier.size(16.dp), tint = rx.tertiary) } } else keys?.let { { Keycaps(it) } },
-        )
+            Modifier.padding(horizontal = 6.dp).fillMaxWidth().clip(RoundedCornerShape(13.dp)).clickable(source, LocalIndication.current, enabled, role = Role.Button) { if (!stay) close(); onClick() }
+                .heightIn(min = 45.dp).padding(horizontal = 11.dp, vertical = 7.dp).alpha(if (enabled) 1f else 0.4f),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leading != null || icon != null) Box(Modifier.springy(source, 0.82f).padding(end = 13.dp).size(20.dp), contentAlignment = Alignment.Center) {
+                if (leading != null) leading() else icon?.let { Icon(it, null, Modifier.size(18.dp), tint = if (danger) rx.danger else rx.secondary) }
+            }
+            Column(Modifier.weight(1f, fill = false)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (more || keys != null && hasKeyboard()) Spacer(Modifier.weight(1f).widthIn(min = 14.dp))
+            if (more) Icon(Glyphs.ChevronRight, null, Modifier.size(16.dp), tint = rx.tertiary) else if (keys != null && hasKeyboard()) Keycaps(keys)
+        }
     }
 
+    /** What's used most, side by side and larger, at the head of a long menu. */
     @Composable
-    fun line() = HorizontalDivider(Modifier.padding(vertical = 5.dp), thickness = 0.75.dp, color = rx.strokeSubtle)
+    fun tiles(content: @Composable TileScope.() -> Unit) = Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp).padding(top = 2.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) { TileScope(this, close).content() }
+
+    /** Names what the items under it are about. */
+    @Composable
+    fun label(text: String) = Text(text, Modifier.padding(start = 17.dp, end = 17.dp, top = 8.dp, bottom = 4.dp), style = MaterialTheme.typography.labelMedium, color = rx.tertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+    @Composable
+    fun line() = HorizontalDivider(Modifier.padding(horizontal = 17.dp, vertical = 5.dp), thickness = 0.75.dp, color = rx.strokeSubtle)
+}
+
+class TileScope(private val row: RowScope, private val close: () -> Unit) {
+    @Composable
+    fun tile(title: String, icon: ImageVector, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) = with(row) {
+        ActionTile(title, icon, Modifier.weight(1f), enabled, danger) { close(); onClick() }
+    }
+}
+
+/** An action with its icon over its name, for a few of them side by side. */
+@Composable
+fun ActionTile(title: String, icon: ImageVector, modifier: Modifier = Modifier, enabled: Boolean = true, danger: Boolean = false, on: Boolean = false, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val shown by animateFloatAsState(if (enabled) 1f else 0.35f, moving(Motion.tint()), label = "tile")
+    val back by animateColorAsState(if (on) rx.accentSoft else if (danger) rx.dangerSoft else rx.control, moving(Motion.tint()), label = "tile back")
+    val ink by animateColorAsState(if (on) rx.accent else if (danger) rx.danger else rx.content, moving(Motion.tint()), label = "tile ink")
+    Column(
+        modifier.springy(source, 0.93f).clip(RoundedCornerShape(16.dp)).background(back).clickable(source, LocalIndication.current, enabled, role = Role.Button, onClick = onClick).heightIn(min = 66.dp).padding(horizontal = 4.dp, vertical = 11.dp).alpha(shown),
+        Arrangement.Center, Alignment.CenterHorizontally,
+    ) {
+        SwapIcon(icon, ink, Modifier.size(20.dp))
+        Swap(title, Modifier.padding(top = 6.dp), 0.96f) { Text(it, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+    }
 }
 
 @Composable
 fun Menu(open: Boolean, onClose: () -> Unit, offset: DpOffset = DpOffset(0.dp, 6.dp), content: @Composable MenuScope.() -> Unit) = DropdownMenu(
-    open, onClose, Modifier.widthIn(min = 210.dp, max = 320.dp), offset, shape = RoundedCornerShape(18.dp), containerColor = rx.raised, shadowElevation = 14.dp, tonalElevation = 0.dp,
-    border = BorderStroke(0.75.dp, rx.strokeSubtle),
+    open, onClose, Modifier.widthIn(min = 220.dp, max = 330.dp), offset, shape = RoundedCornerShape(22.dp), containerColor = rx.raised, shadowElevation = 18.dp, tonalElevation = 0.dp,
+    border = BorderStroke(0.75.dp, rx.sheen),
 ) { MenuScope(onClose).content() }
 
 // ---- Settings rows ----
@@ -355,12 +396,12 @@ fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = M
     val rowTouched by (row ?: own).collectIsPressedAsState()
     val at = animateFloatAsState(if (checked) 1f else 0f, moving(spring(0.74f, 640f)), label = "toggle")
     val held = animateFloatAsState(if (touched || rowTouched) 1f else 0f, moving(spring(0.8f, 900f)), label = "held")
-    val tap = LocalTap.current
+    val feel = LocalFeel.current
     val off = rx.pressed
     val on = rx.accent
     val thumbOff = if (rx.isDark) rx.secondary else Color.White
     val thumbOn = rx.onAccent
-    Canvas(modifier.toggleable(checked, own, null, role = Role.Switch) { tap(false); onChange(it) }.minimumInteractiveComponentSize().size(50.dp, 30.dp)) {
+    Canvas(modifier.toggleable(checked, own, null, role = Role.Switch) { feel(if (it) Feel.On else Feel.Off); onChange(it) }.minimumInteractiveComponentSize().size(50.dp, 30.dp)) {
         val k = at.value
         val tone = k.coerceIn(0f, 1f)
         drawRoundRect(lerp(off, on, tone), cornerRadius = CornerRadius(size.height / 2))
@@ -368,15 +409,28 @@ fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = M
         val tall = size.height - inset * 2
         val wide = tall + 5.dp.toPx() * held.value
         val x = inset + (size.width - inset * 2 - wide) * k
-        drawRoundRect(lerp(thumbOff, thumbOn, tone), Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - x - wide else x, inset), Size(wide, tall), CornerRadius(tall / 2))
+        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - x - wide else x
+        drawRoundRect(lerp(thumbOff, thumbOn, tone), Offset(left, inset), Size(wide, tall), CornerRadius(tall / 2))
+        // The mark writes itself in the thumb once it's most of the way there.
+        val mark = ((k - 0.55f) / 0.45f).coerceIn(0f, 1f)
+        if (mark > 0f) {
+            val u = tall / 24f
+            val o = Offset(left + (wide - tall) / 2, inset)
+            val a = o + Offset(7.2f * u, 12.4f * u)
+            val b = o + Offset(10.7f * u, 15.8f * u)
+            val c = o + Offset(17f * u, 8.8f * u)
+            val stroke = 2.4f * u
+            drawLine(on, a, a + (b - a) * (mark / 0.35f).coerceAtMost(1f), stroke, StrokeCap.Round)
+            if (mark > 0.35f) drawLine(on, b, b + (c - b) * ((mark - 0.35f) / 0.65f), stroke, StrokeCap.Round)
+        }
     }
 }
 
 @Composable
 fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
     val source = remember { MutableInteractionSource() }
-    val tap = LocalTap.current
-    SettingRow(title, subtitle, onClick = { tap(false); onChange(!checked) }, chevron = false, source = source) { Toggle(checked, onChange, Modifier.padding(start = 12.dp), source) }
+    val feel = LocalFeel.current
+    SettingRow(title, subtitle, onClick = { feel(if (checked) Feel.Off else Feel.On); onChange(!checked) }, chevron = false, source = source) { Toggle(checked, onChange, Modifier.padding(start = 12.dp), source) }
 }
 
 @Composable
@@ -423,17 +477,12 @@ fun <T> SegmentRow(title: String, options: List<Pair<T, String>>, selected: T, o
 @Composable
 fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int = 0, show: (Float) -> String, live: Boolean = false, onChange: (Float) -> Unit) {
     var at by remember(value) { mutableFloatStateOf(value) }
-    val tap = LocalTap.current
-    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
-        Row {
+    Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 7.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(show(at), style = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace), color = rx.secondary)
+            Text(show(at), Modifier.clip(RoundedCornerShape(8.dp)).background(rx.control).padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMono.current), color = rx.secondary)
         }
-        Slider(
-            // Each stop can be felt. A slider without them, or with too many to tell apart, stays quiet.
-            at, { v -> if (steps in 1..50 && v != at) tap(false); at = v; if (live) onChange(v) }, valueRange = range, steps = steps, onValueChangeFinished = { onChange(at) },
-            colors = SliderDefaults.colors(thumbColor = rx.accent, activeTrackColor = rx.accent, inactiveTrackColor = rx.pressed, activeTickColor = Color.Transparent, inactiveTickColor = Color.Transparent),
-        )
+        RexSlider(at, { v -> at = v; if (live) onChange(v) }, range, steps = steps, label = title, say = show, onDone = { onChange(at) })
     }
 }
 
@@ -451,19 +500,30 @@ fun Fade(height: Dp, modifier: Modifier = Modifier, down: Boolean = true, color:
     Box(modifier.fillMaxWidth().height(height).background(Brush.verticalGradient(if (down) listOf(clear, color.copy(alpha = 0.86f), color) else listOf(color, color.copy(alpha = 0.86f), clear))))
 }
 
-/** A page with a title bar that scrolls as one. */
+/**
+ * A page whose title starts out large and folds into the bar once it's scrolled. A page that scrolls by itself, such as a
+ * long list, passes [scroll] false and gives the bar its small title from the start, or [folded] to say when.
+ */
 @Composable
-fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, scroll: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}, scroll: Boolean = true, subtitle: String? = null, back: Boolean = true, folded: (() -> Boolean)? = null, content: @Composable ColumnScope.() -> Unit) {
+    val state = rememberScrollState()
+    val edge = with(LocalDensity.current) { 44.dp.toPx() }
+    val small by remember(scroll, folded) { derivedStateOf { if (folded != null) folded() else !scroll || state.value > edge } }
+    val k = animateFloatAsState(if (small) 1f else 0f, moving(spring(0.9f, 520f)), label = "title")
     Column(Modifier.fillMaxSize().background(rx.page).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            RoundButton(Glyphs.ChevronLeft, "Back", onBack, size = 44.dp)
-            Text(title, Modifier.weight(1f).padding(horizontal = 14.dp), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (back) RoundButton(Glyphs.ChevronLeft, "Back", onBack, size = 44.dp)
+            Text(
+                title, Modifier.weight(1f).padding(horizontal = 14.dp).graphicsLayer { alpha = k.value.coerceIn(0f, 1f); translationY = (1f - k.value) * 10.dp.toPx() }.then(if (small) Modifier else Modifier.clearAndSetSemantics {}),
+                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
             actions()
         }
         Box(Modifier.fillMaxWidth().weight(1f)) {
             val inner = Modifier.fillMaxSize()
-            Column(if (scroll) inner.verticalScroll(rememberScrollState()) else inner, horizontalAlignment = Alignment.CenterHorizontally) {
-                Column(Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp).padding(top = 14.dp)) {
+            Column(if (scroll) inner.verticalScroll(state) else inner, horizontalAlignment = Alignment.CenterHorizontally) {
+                Column(Modifier.widthIn(max = 720.dp).padding(horizontal = 16.dp).padding(top = if (scroll) 6.dp else 0.dp)) {
+                    if (scroll) PageTitle(title, subtitle)
                     content()
                     if (scroll) Spacer(Modifier.height(WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 24.dp))
                 }
@@ -471,4 +531,11 @@ fun Page(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> 
             Fade(14.dp, down = false)
         }
     }
+}
+
+/** The large title of a page, for pages that scroll by themselves and put it first in their list. */
+@Composable
+fun PageTitle(title: String, subtitle: String? = null) = Column(Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 18.dp)) {
+    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineLarge)
+    if (subtitle != null) Text(subtitle, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
 }

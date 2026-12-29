@@ -145,14 +145,12 @@ private fun SetupField(
     label: String, value: String, onChange: (String) -> Unit, hint: String, keyboard: KeyboardType, error: String? = null, secret: Boolean = false, next: Boolean = false, focused: Boolean = false, onGo: () -> Unit = {},
 ) {
     val focus = remember { FocusRequester() }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     LaunchedEffect(Unit) { if (focused) { delay(220); runCatching { focus.requestFocus() } } }
-    OutlinedTextField(
-        value, onChange, Modifier.fillMaxWidth().padding(bottom = 10.dp).focusRequester(focus), label = { Text(label) }, placeholder = { Text(hint, color = rx.tertiary) },
-        singleLine = true, shape = MaterialTheme.shapes.medium, isError = error != null, supportingText = error?.let { { Text(it, Modifier.semantics { liveRegion = LiveRegionMode.Polite }) } },
-        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = keyboard, imeAction = if (next) ImeAction.Next else ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { onGo() }),
-        colors = OutlinedTextFieldDefaults.colors(unfocusedBorderColor = rx.stroke, focusedContainerColor = rx.card, unfocusedContainerColor = rx.card, errorContainerColor = rx.card),
+    RexField(
+        label, value, onChange, Modifier.padding(bottom = 10.dp), hint, error, secret, keyboard = keyboard, action = if (next) ImeAction.Next else ImeAction.Go, focus = focus,
+        // Next goes on by itself, unless something else is asked of it.
+        onAction = if (next) ({ focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Down); Unit }) else onGo,
     )
 }
 

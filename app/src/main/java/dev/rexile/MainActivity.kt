@@ -244,7 +244,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
     RecentShortcuts(c)
 
     val flight = remember { Flight() }
-    KeyOs(c) { RexileTheme(theme, dark, look.tint) { CompositionLocalProvider(LocalMotion provides motion, LocalTap provides rememberTap(c), LocalFlight provides flight) {
+    KeyOs(c) { RexileTheme(theme, dark, look.tint) { CompositionLocalProvider(LocalMotion provides motion, LocalTap provides rememberTap(c), LocalFeel provides rememberFeel(c), LocalFlight provides flight) {
         SystemBars(c)
         BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
             val wide = maxWidth >= 840.dp
