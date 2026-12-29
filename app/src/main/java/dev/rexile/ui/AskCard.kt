@@ -222,11 +222,11 @@ private fun AnswerKeys(keys: List<Suggestion>, tight: Boolean, press: (Suggestio
     keys.forEach { k ->
         val source = remember(k) { MutableInteractionSource() }
         Row(
-            Modifier.weight(1f).widthIn(min = if (k.note != null) 84.dp else 52.dp).springy(source, 0.94f).height(46.dp).clip(RoundedCornerShape(16.dp)).background(rx.control)
+            Modifier.weight(1f).widthIn(min = if (k.note != null) 96.dp else 52.dp).springy(source, 0.94f).height(46.dp).clip(RoundedCornerShape(16.dp)).background(rx.control)
                 .clickable(source, LocalIndication.current, role = Role.Button) { feel(Feel.Key); press(k) }.padding(horizontal = 10.dp).semantics(mergeDescendants = true) {},
             Arrangement.Center, Alignment.CenterVertically,
         ) {
-            Text(k.label, style = MaterialTheme.typography.labelLarge.copy(fontFamily = LocalMono.current), color = rx.content, maxLines = 1)
+            Text(k.label, style = MaterialTheme.typography.labelLarge, color = rx.content, maxLines = 1, softWrap = false)
             if (k.note != null) Text(k.note, Modifier.padding(start = 7.dp), style = MaterialTheme.typography.labelMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
