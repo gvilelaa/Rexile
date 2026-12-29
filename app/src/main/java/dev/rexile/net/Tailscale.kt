@@ -22,6 +22,8 @@ import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.text.Normalizer
+import java.util.Locale
 
 @Serializable
 data class TailPeer(val name: String = "", val dnsName: String = "", val ip: String = "", val os: String = "", val online: Boolean = false, val direct: String = "", val relay: String = "")
@@ -35,6 +37,20 @@ data class TailStatus(
 data class TailState(val running: Boolean = false, val backend: String = "Stopped", val authUrl: String? = null, val error: String? = null, val log: List<String> = emptyList()) {
     val connected get() = backend == "Running"
 }
+
+/** The name the phone has in Android's settings, such as "S25 Ultra de Guilherme", made into a hostname. */
+fun defaultTailnetName(context: Context): String =
+    tailnetName(android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME), Build.MODEL)
+
+/** Falls back to the model when nothing of the phone's name fits in a hostname, as with a name in Chinese. */
+internal fun tailnetName(deviceName: String?, model: String?): String {
+    val name = listOf(deviceName, model).firstNotNullOfOrNull { hostnamePart(it.orEmpty()).ifEmpty { null } } ?: "phone"
+    return "rexile-$name".take(63).trimEnd('-')
+}
+
+private fun hostnamePart(name: String): String =
+    Normalizer.normalize(name, Normalizer.Form.NFD).replace(Regex("[\\p{M}'’]"), "")
+        .lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "-").trim('-')
 
 /** The embedded Tailscale node. It needs no VPN permission and no Tailscale app. */
 class Tailscale(private val context: Context) {
@@ -72,7 +88,7 @@ class Tailscale(private val context: Context) {
         withContext(Dispatchers.IO) {
             try {
                 val dir = File(context.filesDir, "tailscale").apply { mkdirs() }
-                val name = s.tailscaleHostname.ifBlank { "rexile-" + Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-') }
+                val name = s.tailscaleHostname.ifBlank { defaultTailnetName(context) }
                 Tsbridge.start(dir.path, name.take(63), s.tailscaleControlUrl.trim(), s.tailscaleLogs, interfaces, listener)
                 mutable.update { it.copy(running = true, error = null) }
             } catch (e: Exception) {
