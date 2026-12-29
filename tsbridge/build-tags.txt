@@ -1,0 +1,10 @@
+ts_omit_aws
+ts_omit_kube
+ts_omit_tap
+ts_omit_ssh
+ts_omit_taildrop
+ts_omit_webclient
+ts_omit_completion
+ts_omit_systray
+ts_omit_serve
+ts_omit_acme

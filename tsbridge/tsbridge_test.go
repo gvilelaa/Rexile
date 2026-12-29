@@ -56,6 +56,13 @@ func TestNetworkChangedLooksAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer Stop()
+	proxy, err := netip.ParseAddrPort(ProxyAddr())
+	if err != nil || !proxy.Addr().IsLoopback() || proxy.Port() == 0 || ProxyPassword() == "" {
+		t.Fatal("expected a credentialed loopback proxy")
+	}
+	if _, err := StatusJSON(); err != nil {
+		t.Fatalf("local status unavailable: %v", err)
+	}
 	// Let the questions that come with starting pass.
 	for settled := false; !settled; {
 		select {

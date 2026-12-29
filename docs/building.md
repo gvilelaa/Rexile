@@ -28,7 +28,10 @@ scripts/bootstrap.sh            # the native libraries, once
 - `app/src/main/cpp/ghostty`, from the Ghostty commit in `scripts/ghostty.commit`
 - `app/libs/tsbridge.aar`, from `tsbridge`
 
-Run it again when either of those changes.
+Run it again when either of those changes. For a change to the bridge alone, including
+[`tsbridge/build-tags.txt`](../tsbridge/build-tags.txt), run `scripts/build-tsbridge.sh`. Gradle packages the
+local AAR as it stands. The build and Go tests share the tag list. Rexile uses Tailscale for outbound
+connections, so the bridge leaves out serving websites, Funnel and provisioning certificates for servers.
 
 There are APKs for `arm64-v8a` (devices) and `x86_64` (emulators).
 

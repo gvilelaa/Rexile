@@ -11,10 +11,13 @@ cd "$root/tsbridge"
 go build -o "$work/bin/" golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
 export PATH="$work/bin:$PATH"
 
+# The node dials out through SOCKS. It never hosts Tailscale Serve/Funnel or
+# provisions server certificates. Keep TLS verification and trust roots intact.
+tags=$(paste -sd, build-tags.txt)
 bind() { # abi
   gomobile bind -target="android/$1" -androidapi 29 -javapkg dev.rexile.ts \
     -trimpath -ldflags="-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" \
-    -tags "ts_omit_aws,ts_omit_kube,ts_omit_tap,ts_omit_ssh,ts_omit_taildrop,ts_omit_webclient,ts_omit_completion,ts_omit_systray" \
+    -tags "$tags" \
     -o "$work/$1.aar" .
 }
 # Each ABI is independent, so build them side by side and merge the results.
