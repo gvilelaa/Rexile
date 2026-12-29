@@ -1,0 +1,16 @@
+* text=auto eol=lf
+*.bat text eol=crlf
+
+*.png binary
+*.webp binary
+*.ttf binary
+*.otf binary
+*.jar binary
+
+# Generated or vendored, so they stay out of the language statistics and collapse in diffs.
+app/src/main/baseline-prof.txt linguist-generated
+app/src/main/resources/dev/rexile/term/themes.tsv linguist-vendored
+app/src/main/assets/** linguist-vendored
+tsbridge/go.sum linguist-generated
+gradlew linguist-vendored
+gradlew.bat linguist-vendored
