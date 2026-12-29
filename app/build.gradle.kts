@@ -22,8 +22,8 @@ android {
         applicationId = "dev.rexile"
         minSdk = 29
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.6.0"
+        versionCode = 80061
+        versionName = "0.8.0-rc.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         externalNativeBuild {
             cmake {
