@@ -64,7 +64,7 @@ internal fun ConnectStep(c: Controller, s: Setup) {
         actions = {
             if (s.way == ConnectWay.Scan) BigButton("Scan the code", { c.push(Screen.Scanner) }, Modifier.fillMaxWidth(), Glyphs.Scan, height = 54.dp)
             else BigButton("Connect", { s.connect() }, Modifier.fillMaxWidth(), enabled = (if (s.way == ConnectWay.Ssh) s.login else s.address).isNotBlank(), height = 54.dp)
-            SideButton("I don't have Rex yet") { c.visit("https://www.superlogical.com/rex/docs/installation") }
+            SideButton("I don’t have Rex yet") { c.visit("https://www.superlogical.com/rex/docs/installation") }
         },
     ) {
         Segments(ConnectWay.entries.map { it to it.label }, s.way, { s.way = it; s.problem = null }, Modifier.padding(bottom = 18.dp))
@@ -75,7 +75,7 @@ internal fun ConnectStep(c: Controller, s: Setup) {
                     ConnectWay.Ssh -> SshWay(c, s)
                     ConnectWay.Address -> {
                         SetupField("Address", s.address, { s.address = it; s.problem = null }, "studio-rex.your-tailnet.ts.net", KeyboardType.Uri, s.problem, focused = true, onGo = { s.connect() })
-                        Hint("A web address or the name of the computer. Rexile tries HTTPS first, and then Rex's own port, 7297.")
+                        Hint("A web address or the name of the computer. Rexile tries HTTPS first, and then Rex’s own port, 7297.")
                     }
                 }
             }
@@ -110,7 +110,7 @@ private fun ScanWay(c: Controller) {
         Spacer(Modifier.height(20.dp))
         Numbered(2, "Scan the code that it shows")
     }
-    Hint("They meet over Tailscale. If this phone isn't on your tailnet yet, Rexile helps with that next.", Modifier.padding(top = 12.dp))
+    Hint("They meet over Tailscale. If this phone isn’t on your tailnet yet, Rexile helps with that next.", Modifier.padding(top = 12.dp))
 }
 
 @Composable
@@ -130,9 +130,9 @@ private fun SshWay(c: Controller, s: Setup) {
     LaunchedEffect(Unit) { key = withContext(Dispatchers.IO) { runCatching { if (DeviceKey.exists()) DeviceKey.publicLine() else null }.getOrNull() } }
     Column(Modifier.padding(top = 4.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(rx.card)) {
         val line = key
-        if (line == null) SettingRow("Create a key for this phone", "Safer than a password. It can't leave this phone.", { IconTile(Glyphs.Lock, 0xFF6C8CF0, 0xFF3B57C4) }, chevron = false, onClick = {
+        if (line == null) SettingRow("Create a key for this phone", "Safer than a password. It can’t leave this phone.", { IconTile(Glyphs.Lock, 0xFF6C8CF0, 0xFF3B57C4) }, chevron = false, onClick = {
             c.attempt { key = withContext(Dispatchers.IO) { DeviceKey.create(); DeviceKey.publicLine() } }
-        }) else SettingRow("Send this phone's public key", "Add it to ~/.ssh/authorized_keys on the computer.", { IconTile(Glyphs.Lock, 0xFF6C8CF0, 0xFF3B57C4) }, chevron = false, onClick = {
+        }) else SettingRow("Send this phone’s public key", "Add it to ~/.ssh/authorized_keys on the computer.", { IconTile(Glyphs.Lock, 0xFF6C8CF0, 0xFF3B57C4) }, chevron = false, onClick = {
             c.context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, line), null))
         }) { Icon(Glyphs.Share, null, Modifier.padding(start = 8.dp).size(18.dp), tint = rx.tertiary) }
         RowDivider()
@@ -200,18 +200,18 @@ internal fun LinkStep(c: Controller, s: Setup) {
 
     StepPage(
         when (leg) {
-            Leg.Online -> "You're connected"
+            Leg.Online -> "You’re connected"
             Leg.Tailnet -> "Join your tailnet"
             Leg.SigningIn -> "Signing in to Tailscale"
             Leg.Approval -> "Waiting for approval"
-            Leg.Failed -> if (network) "Can't reach $name" else "No internet connection"
+            Leg.Failed -> if (network) "Can’t reach $name" else "No internet connection"
             Leg.Trying -> "Connecting to $name"
         },
         when (leg) {
             Leg.Online -> arrival(name, st, s.brief)
             Leg.Tailnet -> "$name is on a private Tailscale network. Sign in once, and Rexile can reach it from anywhere. It needs no VPN and no other app."
             Leg.SigningIn -> if (ts.authUrl != null) "Finish on the page that opened, and come back. Rexile connects by itself." else "One moment. The sign-in page opens by itself."
-            Leg.Approval -> "You're signed in. Someone who runs the tailnet has to let this phone join, and then Rexile connects by itself."
+            Leg.Approval -> "You’re signed in. Someone who runs the tailnet has to let this phone join, and then Rexile connects by itself."
             Leg.Failed -> if (network) "Check that the computer is on and that Rex is running there." else "Rexile goes on as soon as this phone is back online."
             Leg.Trying -> if (slow) "This is taking longer than usual. Is the computer awake?" else "This only takes a moment."
         },
@@ -249,8 +249,8 @@ internal fun LinkStep(c: Controller, s: Setup) {
                 var said by remember { mutableStateOf("") }
                 (ts.error ?: st.error)?.let { said = it }
                 SettingRow("What went wrong", said.ifEmpty { "Nothing answered." }, { Icon(Glyphs.Info, null, Modifier.size(20.dp), tint = rx.warning) })
-                if (st.blockedByRules && settings.tailscaleControlUrl.isBlank()) { RowDivider(); SettingRow("Open the tailnet's access rules", onClick = { c.visit("https://login.tailscale.com/admin/acls") }) }
-                if (onTailnet && !settings.tailscaleEnabled) { RowDivider(); SettingRow("Use Rexile's own Tailscale", "Instead of the Tailscale app", onClick = s::signIn) }
+                if (st.blockedByRules && settings.tailscaleControlUrl.isBlank()) { RowDivider(); SettingRow("Open the tailnet’s access rules", onClick = { c.visit("https://login.tailscale.com/admin/acls") }) }
+                if (onTailnet && !settings.tailscaleEnabled) { RowDivider(); SettingRow("Use Rexile’s own Tailscale", "Instead of the Tailscale app", onClick = s::signIn) }
                 RowDivider()
                 SettingRow("More options", "Jump hosts, proxies and other addresses", onClick = { c.push(Screen.HostEditor(hub.host.id)) })
             }
@@ -260,8 +260,8 @@ internal fun LinkStep(c: Controller, s: Setup) {
 
 private fun arrival(name: String, st: HostState, brief: Boolean): String = when (val n = st.sessions.size) {
     0 -> if (brief) "$name is ready. Nothing is running there yet." else "$name is ready. Nothing is running there yet, so your first terminal comes right after this."
-    1 -> "One session is running on $name. It's here now too."
-    else -> "$n sessions are running on $name. They're all here now too."
+    1 -> "One session is running on $name. It’s here now too."
+    else -> "$n sessions are running on $name. They’re all here now too."
 }
 
 /** The phone, the computer and what goes on between them, with the dinosaur looking on. */
@@ -331,7 +331,7 @@ internal fun AlertsStep(c: Controller, s: Setup) {
     // Allowed after all, in Android's settings.
     LaunchedEffect(access.enabled) { if (denied && access.enabled) { denied = false; away = true } }
     StepPage(
-        "Know when you're needed", "An agent can work for an hour, and then wait for one word from you.",
+        "Know when you’re needed", "An agent can work for an hour, and then wait for one word from you.",
         actions = {
             BigButton("Continue", { if (away && !access.enabled) access.request() else { save(away); s.next() } }, Modifier.fillMaxWidth(), height = 54.dp)
         },
@@ -341,12 +341,12 @@ internal fun AlertsStep(c: Controller, s: Setup) {
                 "Wherever I am", "When an agent needs you, fails or finishes. Rexile stays connected, which uses more battery and shows a quiet notice.",
                 Glyphs.Bell, away,
             ) { away = true }
-            Option("Only while Rexile is open", "You'll see who's waiting when you come back.", Glyphs.Eye, !away) { away = false }
+            Option("Only while Rexile is open", "You’ll see who’s waiting when you come back.", Glyphs.Eye, !away) { away = false }
         }
         AnimatedVisibility(denied) {
             Column(Modifier.padding(top = 14.dp)) {
-                Hint("Android doesn't let Rexile send notifications. You can allow them in Android's settings, now or later.")
-                BigButton("Open Android's settings", access.openSettings, Modifier.padding(top = 10.dp), main = false, height = 44.dp)
+                Hint("Android doesn’t let Rexile send notifications. You can allow them in Android’s settings, now or later.")
+                BigButton("Open Android’s settings", access.openSettings, Modifier.padding(top = 10.dp), main = false, height = 44.dp)
             }
         }
         if (!denied) Hint(if (away && !access.enabled) "Android asks for your permission next." else "You can change this at any time in Settings.", Modifier.padding(top = 14.dp))

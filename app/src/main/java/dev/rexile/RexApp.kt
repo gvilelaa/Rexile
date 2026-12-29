@@ -381,7 +381,7 @@ class Graph(private val app: Application) {
         if (!settings.value.remoteControl) {
             hub.reply(s.callId, errorCode = "refused", message = "Remote Control is off on this device. Turn it on in Settings > General.")
         } else if (!foreground.value || window == null) {
-            hub.reply(s.callId, errorCode = "refused", message = "Rexile isn't on screen on this device.")
+            hub.reply(s.callId, errorCode = "refused", message = "Rexile isn’t on screen on this device.")
         } else {
             window.perform(hub, s)
         }

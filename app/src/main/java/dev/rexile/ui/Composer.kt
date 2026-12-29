@@ -69,7 +69,7 @@ internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String
             uris.map { uri ->
                 val name = uploadName(displayName(context, uri), context.contentResolver.getType(uri))
                 val copy = File.createTempFile("upload-", null, context.cacheDir).also { copies += it }
-                val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn't read $name.")
+                val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn’t read $name.")
                 input.use { source -> copy.outputStream().use { source.copyCancellable(it) } }
                 UploadItem(name, copy.length()) { copy.inputStream() }
             }
@@ -169,7 +169,7 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                 if (c.current == Screen.Terminal(hub.host.id, sessionId, pane) && text.isEmpty() && files.isEmpty()) onSent()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                error = e.message ?: "That couldn't be sent."
+                error = e.message ?: "That couldn’t be sent."
             } finally {
                 progress = null
             }
@@ -198,7 +198,7 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                     Thumbnail(s, 44.dp) { add(listOf(s)); suggested = null }
                     Text("You just took a screenshot", Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
                     BigButton("Attach", { add(listOf(s)); suggested = null }, height = 34.dp, main = false)
-                    IconTap(Glyphs.Close, "Don't attach the screenshot", { passed = s; suggested = null }, size = 14.dp, reach = 34.dp)
+                    IconTap(Glyphs.Close, "Don’t attach the screenshot", { passed = s; suggested = null }, size = 14.dp, reach = 34.dp)
                 }
             }
             if (files.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

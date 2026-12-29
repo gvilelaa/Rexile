@@ -295,7 +295,7 @@ private fun EmptyHost(c: Controller, hub: HostHub, st: HostState, settings: Sett
                 Mascot(48.dp, mood = Mood.Asleep)
                 Column(Modifier.padding(start = 14.dp)) {
                     val network by c.graph.network.collectAsStateWithLifecycle()
-                    Text(if (network) "Can't connect" else "No internet connection", style = MaterialTheme.typography.titleSmall)
+                    Text(if (network) "Can’t connect" else "No internet connection", style = MaterialTheme.typography.titleSmall)
                     Text(st.error.orEmpty(), Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
                 }
             }

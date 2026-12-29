@@ -116,9 +116,9 @@ class Tailscale(private val context: Context) {
         "acl" -> {
             val me = runCatching { RexJson.decodeFromString(TailStatus.serializer(), Tsbridge.statusJSON()) }.getOrNull()
             val who = listOfNotNull(me?.dnsName?.substringBefore('.')?.ifEmpty { null }, me?.ip?.ifEmpty { null }?.let { "($it)" }).joinToString(" ").ifEmpty { "this device" }
-            TailnetBlocked("Built-in Tailscale works, but your tailnet's access rules don't let $who reach $host on port $port. Allow it in the rules. It's a separate device from the Tailscale app.", byRules = true)
+            TailnetBlocked("Built-in Tailscale works, but your tailnet’s access rules don’t let $who reach $host on port $port. Allow it in the rules. It’s a separate device from the Tailscale app.", byRules = true)
         }
         "shields" -> TailnetBlocked("$host blocks incoming connections in its own Tailscale settings.", byRules = false)
-        else -> IOException("Built-in Tailscale is connected, but $host didn't answer on port $port. Check that the server is on.")
+        else -> IOException("Built-in Tailscale is connected, but $host didn’t answer on port $port. Check that the server is on.")
     }
 }

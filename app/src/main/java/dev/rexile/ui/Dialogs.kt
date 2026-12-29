@@ -49,10 +49,10 @@ fun Dialogs(c: Controller) {
     c.newSessionOn?.let { h -> TextDialog("New session on ${h.host.name}", "", "Name, such as a project", "Start", { c.newSessionOn = null }, allowEmpty = true) { v -> c.createSession(h, v) } }
     c.relayNotice?.let { name ->
         AlertDialog(
-            { c.relayNotice = null }, title = { Text("Rexile can't use this code") },
+            { c.relayNotice = null }, title = { Text("Rexile can’t use this code") },
             text = {
                 Text(
-                    "The code pairs directly with $name through Superlogical's relays. How a device proves itself inside that connection isn't published, so only Rex's own apps can use it.\n\n" +
+                    "The code pairs directly with $name through Superlogical’s relays. How a device proves itself inside that connection isn’t published, so only Rex’s own apps can use it.\n\n" +
                         "You can still connect: turn on Tailscale for the server with\nrex server tailscale on\nand scan the code from\nrex server tailscale pair\n\nOr add the machine with its ssh:// address.",
                 )
             },
@@ -89,7 +89,7 @@ fun Dialogs(c: Controller) {
                     Text(k.fingerprint, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { TextButton({ k.answer.complete(true) }) { Text("Trust") } }, dismissButton = { TextButton({ k.answer.complete(false) }) { Text("Don't connect") } },
+            confirmButton = { TextButton({ k.answer.complete(true) }) { Text("Trust") } }, dismissButton = { TextButton({ k.answer.complete(false) }) { Text("Don’t connect") } },
         )
     }
 }
@@ -111,7 +111,7 @@ private fun ConnectSheet(c: Controller) = ModalBottomSheet({ c.pairing = false }
                 BigButton("Enter address", { c.pairing = false; c.push(Screen.HostEditor(null)) }, Modifier.weight(1f), main = false)
                 BigButton("Paste link", {
                     val link = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(c.context)?.toString()?.let(RexLink::parse)
-                    if (link != null) c.handle(link) else c.toast("There's no Rex link on the clipboard")
+                    if (link != null) c.handle(link) else c.toast("There’s no Rex link on the clipboard")
                 }, Modifier.weight(1f), main = false)
             }
         }
@@ -201,7 +201,7 @@ private fun ServerPrompt(c: Controller, p: PendingPrompt) {
     fun cancel() = answer { put("cancelled", true) }
     LaunchedEffect(p.request.callId) {
         if (kind != "input" && kind != "pick") {
-            p.hub.reply(p.request.callId, errorCode = "not_supported", message = "Rexile can't show this kind of prompt.")
+            p.hub.reply(p.request.callId, errorCode = "not_supported", message = "Rexile can’t show this kind of prompt.")
             finish()
         } else {
             delay(p.request.timeoutMs)
@@ -230,7 +230,7 @@ private fun ServerPrompt(c: Controller, p: PendingPrompt) {
                 )
                 if (kind == "pick") {
                     val shown = items.filter { i -> fuzzy(field.text, "${i.str("title") ?: i.str("id")} ${i.str("subtitle").orEmpty()}") > 0 }
-                    if (shown.isEmpty()) Text(if (items.isEmpty()) "There's nothing to choose from." else "Nothing matches.", Modifier.padding(vertical = 12.dp), color = rx.secondary)
+                    if (shown.isEmpty()) Text(if (items.isEmpty()) "There’s nothing to choose from." else "Nothing matches.", Modifier.padding(vertical = 12.dp), color = rx.secondary)
                     LazyColumn(Modifier.heightIn(max = 360.dp)) {
                         items(shown) { i ->
                             val id = i.str("id").orEmpty()

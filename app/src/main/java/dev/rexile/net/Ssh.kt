@@ -251,10 +251,10 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         val m = e.message.orEmpty()
         return when {
             "timeout" in m.lowercase() -> "The server took too long to answer."
-            "Auth fail" in m || "Auth cancel" in m -> "The server refused the sign-in. Add this device's public key to authorized_keys there, or set a password."
+            "Auth fail" in m || "Auth cancel" in m -> "The server refused the sign-in. Add this device’s public key to authorized_keys there, or set a password."
             "HostKey has been changed" in m || "changed" in m && "host key" in m.lowercase() ->
-                "The server's host key changed. If you expected that, remove the old key in Settings > Remote Hosts > SSH Key."
-            "UnknownHostKey" in m || "reject HostKey" in m -> "You didn't trust the server's host key."
+                "The server’s host key changed. If you expected that, remove the old key in Settings > Remote Hosts > SSH Key."
+            "UnknownHostKey" in m || "reject HostKey" in m -> "You didn’t trust the server’s host key."
             else -> m.substringAfterLast("Exception: ").ifEmpty { "The SSH connection failed." }
         }
     }
@@ -278,7 +278,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         val script = "for r in rex \"\$HOME/.local/bin/rex\" /opt/homebrew/bin/rex /usr/local/bin/rex; do o=\$(\$r whoami 2>/dev/null) && echo \"\$o\" && exit 0; done; echo \"endpoint: unix:///run/user/\$(id -u)/rex/server.sock\""
         val out = exec("sh -lc '" + script.replace("'", "'\\''") + "'")
         val path = Regex("""endpoint:\s*unix://(\S+)""").find(out)?.groupValues?.get(1)
-            ?: throw IOException("Rex isn't running for that user. Start it with: rex server start")
+            ?: throw IOException("Rex isn’t running for that user. Start it with: rex server start")
         socketPath = path
         return path
     }
@@ -294,7 +294,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         try {
             ch.connect(timeoutMs)
         } catch (e: JSchException) {
-            throw IOException("Signed in, but couldn't open the Rex socket at $path. Check that the server runs there.", e)
+            throw IOException("Signed in, but couldn’t open the Rex socket at $path. Check that the server runs there.", e)
         }
         return StreamSocketFactory.Streams(input, output) {
             pipe.input.close()
@@ -381,7 +381,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
             val pair = try {
                 KeyPair.load(JSch(), pem.trim().plus("\n").encodeToByteArray(), null)
             } catch (e: JSchException) {
-                throw IllegalArgumentException("That isn't a private key Rexile can read.")
+                throw IllegalArgumentException("That isn’t a private key Rexile can read.")
             }
             require(!pair.isEncrypted || pair.decrypt(passphrase.orEmpty())) { "The passphrase is wrong or missing." }
             val out = ByteArrayOutputStream()

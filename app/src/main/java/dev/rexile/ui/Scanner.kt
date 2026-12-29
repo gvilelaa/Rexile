@@ -109,7 +109,7 @@ fun ScannerScreen(c: Controller) {
                                 pv.post {
                                     if (done) return@post
                                     val link = RexLink.parse(text)
-                                    if (link == null) wrong = "That code isn't from a Rex server" else {
+                                    if (link == null) wrong = "That code isn’t from a Rex server" else {
                                         done = true
                                         tap(true)
                                         provider.unbindAll()
@@ -120,7 +120,7 @@ fun ScannerScreen(c: Controller) {
                             runCatching {
                                 provider.unbindAll()
                                 provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
-                            }.onFailure { wrong = "This device's camera isn't available" }
+                            }.onFailure { wrong = "This device’s camera isn’t available" }
                         }, ctx.mainExecutor)
                     }
                 },
@@ -132,7 +132,7 @@ fun ScannerScreen(c: Controller) {
             Text("Point the camera at the code", Modifier.padding(top = 22.dp).semantics { heading() }, color = Color.White, textAlign = TextAlign.Center, style = MaterialTheme.typography.headlineSmall)
             Text("Rexile uses the camera only for this. It reads the code on the phone, and keeps no picture.", Modifier.padding(top = 8.dp), color = Color.White.copy(alpha = 0.72f), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
             // It's dark here in every theme.
-            if (refused) CompositionLocalProvider(LocalTokens provides remember { Tokens(Themes.builtIn[0]) }) { BigButton("Open Android's settings", {
+            if (refused) CompositionLocalProvider(LocalTokens provides remember { Tokens(Themes.builtIn[0]) }) { BigButton("Open Android’s settings", {
                 context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null)))
             }, Modifier.padding(top = 22.dp)) }
         }

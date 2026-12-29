@@ -78,7 +78,7 @@ internal fun TryStep(c: Controller, s: Setup) {
         },
         when (scene) {
             Scene.Away -> "An agent on your computer has a question. Tap the notification."
-            Scene.Asked -> "The keys suit what's on screen. Tap 1 to let it run the tests."
+            Scene.Asked -> "The keys suit what’s on screen. Tap 1 to let it run the tests."
             Scene.Answered -> "The work never left your computer. That was all it needed from you."
         },
         actions = {
@@ -131,7 +131,7 @@ private fun AwayScene(small: Boolean, onOpen: () -> Unit) {
             val source = remember { MutableInteractionSource() }
             Floating(Modifier.beckon(24.dp, rx.accent, 700).springy(source, 0.96f), RoundedCornerShape(24.dp), elevation = 12.dp) {
                 Row(
-                    Modifier.fillMaxWidth().clickable(source, null, role = Role.Button, onClickLabel = "Open the agent's terminal", onClick = onOpen).padding(14.dp),
+                    Modifier.fillMaxWidth().clickable(source, null, role = Role.Button, onClickLabel = "Open the agent’s terminal", onClick = onOpen).padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ProgramTile(agent, 40.dp, behind = rx.raised)
@@ -184,7 +184,7 @@ private fun AgentScene(c: Controller, answered: Boolean, yes: Boolean, over: Boo
         dot(green, "Updated cart.ts"), dot(Color(t.accent), "Run npm test"),
     )
     val ending = if (yes) listOf(dot(green, "Ran npm test"), buildAnnotatedString { withStyle(SpanStyle(green)) { append("  ✓ 42 passed") } }, dot(ink, "Done. The checkout works again."))
-    else listOf(dot(ink, "Okay, I'll leave the tests to you."))
+    else listOf(dot(ink, "Okay, I’ll leave the tests to you."))
     LaunchedEffect(answered) {
         if (!answered || over) return@LaunchedEffect
         if (moving) {

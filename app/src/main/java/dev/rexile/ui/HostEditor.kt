@@ -62,7 +62,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
                 Modifier.padding(horizontal = 14.dp).padding(bottom = 14.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary,
             )
             if (list.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) Group(footer = "Skip this if the Tailscale app already connects this phone.") {
-                SettingRow("This address is on a tailnet", "Set up Rexile's built-in Tailscale", onClick = { save(); if (error == null && c.current !is Screen.Setup) c.push(Screen.Settings("tailscale")) })
+                SettingRow("This address is on a tailnet", "Set up Rexile’s built-in Tailscale", onClick = { save(); if (error == null && c.current !is Screen.Setup) c.push(Screen.Settings("tailscale")) })
             }
             Row(Modifier.padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 HostIcon.entries.forEach { i -> RoundButton(i.vector(), i.name, { host = host.copy(icon = i) }, size = 46.dp, container = if (host.icon == i) rx.content else rx.control, tint = if (host.icon == i) rx.page else rx.content) }
@@ -71,7 +71,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
                 fun edit(f: (SshOptions) -> SshOptions) { host = host.copy(ssh = f(host.ssh)) }
                 Text("SSH", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
                 Group {
-                    ToggleRow("Sign in with this device's key", host.ssh.useKey, if (DeviceKey.exists() || store.secret("ssh-key") != null) "Ready" else "No key yet") { v -> edit { it.copy(useKey = v) } }
+                    ToggleRow("Sign in with this device’s key", host.ssh.useKey, if (DeviceKey.exists() || store.secret("ssh-key") != null) "Ready" else "No key yet") { v -> edit { it.copy(useKey = v) } }
                     RowDivider()
                     SettingRow("SSH key and trusted hosts", onClick = { c.push(Screen.Settings("ssh")) })
                 }
@@ -87,7 +87,7 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
                 }
             }
             Text("New terminals", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
-            Field("Shell", host.shell, { host = host.copy(shell = it) }, "The server's default")
+            Field("Shell", host.shell, { host = host.copy(shell = it) }, "The server’s default")
             Field("Run first", host.startupCommand, { host = host.copy(startupCommand = it) }, "claude")
             Group("Port forwarding", "Opens a port on this phone that leads to one on the server. Links to localhost do this on their own.") {
                 host.forwards.forEachIndexed { i, f ->

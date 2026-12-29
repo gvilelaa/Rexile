@@ -128,8 +128,8 @@ class ControlConnection private constructor(
         fail(
             when (response?.code) {
                 null -> t
-                403 -> RexException("forbidden", "The server doesn't let this device in. Check who may reach it on your tailnet.", 403)
-                else -> RexException("http", "This address answered with HTTP ${response.code}, so it isn't a Rex server.", response.code)
+                403 -> RexException("forbidden", "The server doesn’t let this device in. Check who may reach it on your tailnet.", 403)
+                else -> RexException("http", "This address answered with HTTP ${response.code}, so it isn’t a Rex server.", response.code)
             },
         )
     }
@@ -170,7 +170,7 @@ class ControlConnection private constructor(
         val max = if (::info.isInitialized) info.maxMessageBytes else 65536
         if (text.length > max || (text.length * 3L > max && text.encodeToByteArray().size > max)) {
             waiting.remove(id)
-            result.completeExceptionally(RexException("too_large", "That's too large to send in one message.", 413))
+            result.completeExceptionally(RexException("too_large", "That’s too large to send in one message.", 413))
         } else if (closedFlag.get() || !sendTimed(text)) {
             waiting.remove(id)
             result.completeExceptionally(IOException("Not connected."))

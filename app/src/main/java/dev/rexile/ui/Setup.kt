@@ -168,7 +168,7 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
         val at = try {
             if (ssh) Address.fromLogin(login) else address.trim().also { Address.candidates(it) }
         } catch (e: Exception) {
-            problem = e.message?.takeIf { e is IllegalArgumentException } ?: "That doesn't look like an address."
+            problem = e.message?.takeIf { e is IllegalArgumentException } ?: "That doesn’t look like an address."
             return
         }
         val known = store.hosts.value.firstOrNull { h -> h.addresses.any { it.trimEnd('/') == at.trimEnd('/') } }

@@ -366,10 +366,10 @@ class HostHub(
     }
 
     private fun readable(e: Throwable): String = when (e) {
-        is java.net.UnknownHostException -> "Can't find ${host.name}. If it's on a tailnet, turn on Tailscale."
+        is java.net.UnknownHostException -> "Can’t find ${host.name}. If it’s on a tailnet, turn on Tailscale."
         is java.net.ConnectException, is java.net.NoRouteToHostException -> "Nothing answered at that address."
         is java.net.SocketTimeoutException, is kotlinx.coroutines.TimeoutCancellationException -> "The server took too long to answer."
-        is javax.net.ssl.SSLException -> "The server's certificate isn't valid for that address."
+        is javax.net.ssl.SSLException -> "The server’s certificate isn’t valid for that address."
         else -> e.message ?: e.javaClass.simpleName
     }
 
@@ -450,7 +450,7 @@ class HostHub(
         launch {
             jobs.joinAll()
             // The first address says the most: later ones are usually guesses.
-            won.completeExceptionally(failures.firstOrNull { it is RexException && it.code == "forbidden" || it is SignInRefused || it is TailnetBlocked } ?: failures.firstNotNullOfOrNull { it } ?: IllegalStateException("Couldn't connect."))
+            won.completeExceptionally(failures.firstOrNull { it is RexException && it.code == "forbidden" || it is SignInRefused || it is TailnetBlocked } ?: failures.firstNotNullOfOrNull { it } ?: IllegalStateException("Couldn’t connect."))
         }
         var taken = false
         try {
@@ -864,7 +864,7 @@ class HostHub(
     // ---- Calls ----
 
     private suspend fun awaitLive(timeoutMs: Long = 20_000): Live =
-        withTimeoutOrNull(timeoutMs) { live.first { it != null } } ?: throw RexException("offline", "${host.name} isn't connected.")
+        withTimeoutOrNull(timeoutMs) { live.first { it != null } } ?: throw RexException("offline", "${host.name} isn’t connected.")
 
     suspend fun route(): Route = awaitLive().route
 

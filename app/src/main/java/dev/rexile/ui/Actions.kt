@@ -99,7 +99,7 @@ internal class SettingActions(private val get: () -> Settings, private val set: 
             "client.setting.$name", title, "Settings", words, hidden = true,
             args = listOf(
                 Arg("decrease", Arg.Type.Whole, about = "How many steps to lower the number by."), Arg("increase", Arg.Type.Whole, about = "How many steps to raise the number by."),
-                Arg("reset", Arg.Type.Flag, about = "true restores the setting's default."), Arg("value", Arg.Type.Number, about = "The number to set. One outside the range moves to the nearest end of it."),
+                Arg("reset", Arg.Type.Flag, about = "true restores the setting’s default."), Arg("value", Arg.Type.Number, about = "The number to set. One outside the range moves to the nearest end of it."),
             ),
         ) { a ->
             fun of(k: String) = (a?.get(k) as? JsonPrimitive)?.doubleOrNull?.toFloat()
@@ -116,7 +116,7 @@ internal class SettingActions(private val get: () -> Settings, private val set: 
         list += Action("client.setting.$name", title, "Settings", words, hidden = true, args = listOf(Arg("value", Arg.Type.Text, required = true, about = "The name to select."))) { a ->
             val asked = a?.str("value").orEmpty()
             val hit = options().let { all -> all.firstOrNull { it.equals(asked, ignoreCase = true) } ?: all.map { it to fuzzy(asked, it) }.filter { it.second > 0 }.maxByOrNull { it.second }?.first }
-                ?: throw Refusal("There's nothing named $asked here.")
+                ?: throw Refusal("There’s nothing named $asked here.")
             set { write(it, hit) }
         }
     }

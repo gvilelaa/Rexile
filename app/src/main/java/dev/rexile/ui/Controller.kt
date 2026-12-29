@@ -282,7 +282,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
             snackbar.showSnackbar("The server took too long to answer.")
         } catch (e: Exception) {
-            snackbar.showSnackbar(e.message ?: "That didn't work.")
+            snackbar.showSnackbar(e.message ?: "That didn’t work.")
         }
     }
 
@@ -336,7 +336,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     fun float(p: Place) = attempt {
         if (p.pane.floating) {
-            val anchor = p.tab.panes.firstOrNull { !it.floating } ?: throw IllegalStateException("There's no pane to dock beside.")
+            val anchor = p.tab.panes.firstOrNull { !it.floating } ?: throw IllegalStateException("There’s no pane to dock beside.")
             p.hub.moveBlock(p.session.id, p.pane.blockId, anchor.blockId, Side.Right)
         } else {
             p.hub.floatPane(p.session.id, p.pane.blockId)
@@ -543,7 +543,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             LinkPolicy.Kind.App -> confirm = Confirm("Open another app?", "A terminal on ${hub.host.name} links to\n$link", "Open", danger = false) {
                 launch(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE))
             }
-            LinkPolicy.Kind.Blocked -> say("Rexile doesn't open ${link.substringBefore(':')}: links.")
+            LinkPolicy.Kind.Blocked -> say("Rexile doesn’t open ${link.substringBefore(':')}: links.")
         }
     }
 
@@ -685,7 +685,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                     }
                     @Suppress("UNREACHABLE_CODE") false
                 }
-                if (found != true) snackbar.showSnackbar("That session isn't open on any connected host.")
+                if (found != true) snackbar.showSnackbar("That session isn’t open on any connected host.")
             }
         }
     }
@@ -902,7 +902,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.scroll.pages", "Scroll by Pages", "Terminal", enabled = inTerminal, hidden = true, repeats = true, args = listOf(Arg("count", Arg.Type.Number, required = true, about = "How many pages to scroll, where 0.5 is half a page. Negative scrolls back through the scrollback."))) { a -> terminal?.scroll(ScrollTo.Pages(a?.get("count")?.double()?.toFloat() ?: 0f)) }
             add("pane.send_key", "Send Key", "Terminal", enabled = inTerminal, hidden = true, repeats = true, args = listOf(Arg("key", words, required = true, about = "The key to send, written the way a key binding is, such as ctrl+u."))) { a ->
                 val key = a?.str("key").orEmpty()
-                terminal?.key(KeyInput.parse(key) ?: throw Refusal("$key isn't a key."))
+                terminal?.key(KeyInput.parse(key) ?: throw Refusal("$key isn’t a key."))
             }
             add("terminal.send", "Send Text", "Terminal", enabled = inTerminal, hidden = true, args = listOf(Arg("text", words, required = true))) { a -> terminal?.send(a?.str("text").orEmpty()) }
             add("$TERMINAL.clear", "Clear Terminal", "Terminal", "scrollback erase", shell, run = at { p -> attempt { p.hub.terminal(p.session.id, p.pane.blockId, "clear") } })
@@ -1025,7 +1025,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             if (block != here?.pane?.blockId) {
                 val found = st.findBlock(block)
                 if (found == null) {
-                    hub.reply(p.callId, errorCode = "refused", message = "That pane isn't open on this server.")
+                    hub.reply(p.callId, errorCode = "refused", message = "That pane isn’t open on this server.")
                     return
                 }
                 open(hub, found.first.id, block)
@@ -1051,7 +1051,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     private fun executeRemote(hub: HostHub, p: HubSignal.Perform, a: Action) {
         acting = hub to p
         try {
-            if (!a.enabled()) throw Refusal("${a.title.trimEnd('…')} isn't available on the screen that's showing.")
+            if (!a.enabled()) throw Refusal("${a.title.trimEnd('…')} isn’t available on the screen that’s showing.")
             a.run(p.args)
             hub.reply(p.callId)
             toast("${p.requester}: ${a.title.trimEnd('…')}")

@@ -231,7 +231,7 @@ class OnboardingTest {
         assertTrue(store.hosts.value.isEmpty())
         type(server)
         click("Connect")
-        find("You're connected")
+        find("You’re connected")
         assertEquals(1, store.hosts.value.size)
         click("Continue")
         find("Wherever I am")

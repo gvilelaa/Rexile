@@ -53,7 +53,7 @@ suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<Uploa
             put("batch", batch)
             put("index", i)
             put("count", items.size)
-        }.str("ticket") ?: throw IOException("The server didn't accept the upload.")
+        }.str("ticket") ?: throw IOException("The server didn’t accept the upload.")
         val r = route()
         val (channel, _) = DataChannel.open(r, BYTES_PROTOCOL, Handshake.hello(ticket))
         try {
@@ -76,7 +76,7 @@ suspend fun HostHub.download(sessionId: String, blockId: String, path: String, d
         put("ref", "download:${UUID.randomUUID()}")
         put("path", path)
     }
-    val ticket = r.str("ticket") ?: throw IOException("The server didn't open that file.")
+    val ticket = r.str("ticket") ?: throw IOException("The server didn’t open that file.")
     val name = (r.str("name") ?: "file").substringAfterLast('/').substringAfterLast('\\').ifEmpty { "file" }.let { if (it == "." || it == "..") "file" else it }
     val size = r.long("size")?.takeIf { it >= 0 }
     receiveDownload(ticket, name, r.str("path") ?: path, dir, size, false, progress)
@@ -232,7 +232,7 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
                 if (attempt > 0) throw e
             }
         }
-        throw IOException("Couldn't open the tunnel.")
+        throw IOException("Couldn’t open the tunnel.")
     }
 
     private suspend fun carry(s: Socket) {

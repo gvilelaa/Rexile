@@ -359,7 +359,7 @@ private fun Header(c: Controller, hub: HostHub, st: HostState, at: Screen.Termin
                         Text(
                             if (offline) when {
                                 !network -> "No internet connection"
-                                st.link == LinkState.Failed -> "Can't reach ${hub.host.name}"
+                                st.link == LinkState.Failed -> "Can’t reach ${hub.host.name}"
                                 else -> "Reconnecting to ${hub.host.name}…"
                             } else listOfNotNull(s?.label, hub.host.name.takeIf { hosts.size > 1 }).joinToString(" · "),
                             Modifier.weight(1f, fill = false), color = if (offline) rx.warning else ink.soft, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -622,7 +622,7 @@ fun PaneView(
                         Text(
                             when {
                                 !network && st.link != LinkState.Online -> "No internet connection"
-                                failed -> "Can't show this terminal"
+                                failed -> "Can’t show this terminal"
                                 st.link != LinkState.Online -> "Reconnecting to ${hub.host.name}…"
                                 else -> "Opening…"
                             },

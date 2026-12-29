@@ -17,7 +17,7 @@ import kotlin.concurrent.write
  * other method is safe from any thread, and does nothing after [free].
  */
 class NativeTerminal {
-    private var h: Long = nCreate().also { check(it != 0L) { "Couldn't create a terminal." } }
+    private var h: Long = nCreate().also { check(it != 0L) { "Couldn’t create a terminal." } }
     private val life = ReentrantReadWriteLock()
 
     private inline fun <R> alive(default: R, f: (Long) -> R): R = life.read { if (h == 0L) default else f(h) }

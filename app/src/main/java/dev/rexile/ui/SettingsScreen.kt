@@ -178,7 +178,7 @@ private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Se
     val access = rememberNotificationAccess(c)
     fun ask(on: Boolean) { if (on && !access.enabled) access.request() }
     if (!access.enabled) Group {
-        SettingRow("Allow notifications in Android", "Rexile's notifications are blocked on this device.", onClick = access.openSettings)
+        SettingRow("Allow notifications in Android", "Rexile’s notifications are blocked on this device.", onClick = access.openSettings)
     }
     fun openChannel(id: String) = c.context.startActivity(
         Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, c.context.packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID, id),
@@ -191,9 +191,9 @@ private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Se
     }
     @Composable fun kind(title: String, detail: String, on: Boolean, channel: String, change: (Boolean) -> Unit) {
         ToggleRow(title, on, detail, change)
-        if (on && access.enabled && channel in silent) SettingRow("$title doesn't pop up", "Turn on pop-ups for it in Android's settings", { Icon(Glyphs.Info, null, Modifier.size(20.dp), tint = rx.warning) }, onClick = { openChannel(channel) })
+        if (on && access.enabled && channel in silent) SettingRow("$title doesn’t pop up", "Turn on pop-ups for it in Android’s settings", { Icon(Glyphs.Info, null, Modifier.size(20.dp), tint = rx.warning) }, onClick = { openChannel(channel) })
     }
-    Group("Agents and programs", footer = "Sent while Rexile is in the background. A tap opens the program's tab.") {
+    Group("Agents and programs", footer = "Sent while Rexile is in the background. A tap opens the program’s tab.") {
         ToggleRow("Activity Notifications", s.notifyActivity, "When a program reports its status") { v -> set { it.copy(notifyActivity = v) }; ask(v) }
         if (s.notifyActivity) {
             RowDivider()
@@ -201,15 +201,15 @@ private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Se
             RowDivider()
             kind("Failed", "It stopped with an error", s.notifyError, Notifier.FAILED) { v -> set { it.copy(notifyError = v) } }
             RowDivider()
-            kind("Finished", "It's done, with the last thing it said", s.notifyDone, Notifier.DONE) { v -> set { it.copy(notifyDone = v) } }
+            kind("Finished", "It’s done, with the last thing it said", s.notifyDone, Notifier.DONE) { v -> set { it.copy(notifyDone = v) } }
         }
     }
     Group("Terminals") {
         kind("Terminal Notifications", "Let programs send their own, with OSC 9 or OSC 777", s.notifyTerminal, Notifier.MESSAGES) { v -> set { it.copy(notifyTerminal = v) }; ask(v) }
     }
-    Group("While you're away", footer = if (s.keepConnected) "Android requires a notice while Rexile stays connected. You can hide it, and the others still arrive."
+    Group("While you’re away", footer = if (s.keepConnected) "Android requires a notice while Rexile stays connected. You can hide it, and the others still arrive."
         else "Without Keep Connected, notifications stop 20 seconds after you leave Rexile.") {
-        ToggleRow("Keep Connected", s.keepConnected, "Needed for notifications while you're away. Uses more battery.") { v -> set { it.copy(keepConnected = v) } }
+        ToggleRow("Keep Connected", s.keepConnected, "Needed for notifications while you’re away. Uses more battery.") { v -> set { it.copy(keepConnected = v) } }
         if (s.keepConnected) {
             RowDivider()
             SettingRow("Hide the connection notice", "Turn off its category in Android", onClick = { openChannel(Notifier.CONNECTION) })
@@ -218,7 +218,7 @@ private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Se
     Group("On this phone") {
         SettingRow("Send a test", "See how an alert arrives", chevron = false, onClick = { if (access.enabled) c.graph.notifier.sample() else access.request() })
         RowDivider()
-        SettingRow("Sounds and pop-ups", "In Android's settings, for each kind", onClick = access.openSettings)
+        SettingRow("Sounds and pop-ups", "In Android’s settings, for each kind", onClick = access.openSettings)
     }
 }
 
@@ -249,7 +249,7 @@ private fun Interface(s: Settings, set: ((Settings) -> Settings) -> Unit) {
         RowDivider()
         ToggleRow("Opening Animation", s.opening, "When the app starts from scratch") { v -> set { it.copy(opening = v) } }
     }
-    Group("Panes on wide screens", "Tablets and unfolded phones show a tab's panes side by side.") {
+    Group("Panes on wide screens", "Tablets and unfolded phones show a tab’s panes side by side.") {
         ToggleRow("Highlight Active Pane Edges", s.activeEdge) { v -> set { it.copy(activeEdge = v) } }
         if (s.activeEdge) {
             RowDivider()
@@ -342,7 +342,7 @@ private fun freeName(c: Controller, base: String): String {
 
 private fun save(c: Controller, t: TermTheme?) {
     if (t == null) {
-        c.attempt { throw IllegalArgumentException("That isn't a theme. It needs at least a background and a foreground color.") }
+        c.attempt { throw IllegalArgumentException("That isn’t a theme. It needs at least a background and a foreground color.") }
         return
     }
     c.graph.store.themes.update { it + t }
@@ -484,7 +484,7 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
             withContext(Dispatchers.IO) { r.openInputStream(uri)!!.use { i -> file.outputStream().use { i.copyTo(it) } } }
             if (runCatching { android.graphics.fonts.Font.Builder(file).build() }.isFailure) {
                 file.delete()
-                throw IllegalArgumentException("Android can't read that font.")
+                throw IllegalArgumentException("Android can’t read that font.")
             }
             Fonts.forget(file.nameWithoutExtension)
             fonts = Fonts.names(dir)
@@ -502,7 +502,7 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
         SliderRow("Line Height", s.lineHeight.toFloat(), -15f..50f, 12, { "%+d%%".format(it.toInt()) }) { v -> set { it.copy(lineHeight = v.toInt()) } }
     }
     Group("Colors") {
-        ToggleRow("Improve Text Contrast", s.improveContrast, "Adjust text that's hard to read") { v -> set { it.copy(improveContrast = v) } }
+        ToggleRow("Improve Text Contrast", s.improveContrast, "Adjust text that’s hard to read") { v -> set { it.copy(improveContrast = v) } }
         RowDivider()
         ToggleRow("Force Theme Palette for Text", s.forcePalette, "Use the nearest theme color for every text color") { v -> set { it.copy(forcePalette = v) } }
     }
@@ -530,7 +530,7 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
         SegmentRow("Pinch", listOf(PinchPref.TextSize to "Text size", PinchPref.Overview to "Tab overview"), s.pinch) { v -> set { it.copy(pinch = v) } }
         RowDivider()
         ToggleRow("Smooth Terminal Resizing", s.smoothResize, "Preview wrapped text while the server catches up") { v -> set { it.copy(smoothResize = v) } }
-        ToggleRow("Fit Terminals to This Screen", s.resizeOnOpen, "Off keeps the desktop's size and scales it down") { v -> set { it.copy(resizeOnOpen = v) } }
+        ToggleRow("Fit Terminals to This Screen", s.resizeOnOpen, "Off keeps the desktop’s size and scales it down") { v -> set { it.copy(resizeOnOpen = v) } }
         RowDivider()
         ToggleRow("Prefer Generated Titles", s.generatedTitles, "Show the program and its folder instead of shell titles") { v -> set { it.copy(generatedTitles = v) } }
     }
@@ -660,7 +660,7 @@ private fun ShortcutsPage(c: Controller) {
             }
         }
     }
-    Text("Rexile also follows the shortcuts, sequences and modes in your server's init.lua. Bind keys there with rex.bind, then run rex config reload.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = rx.tertiary)
+    Text("Rexile also follows the shortcuts, sequences and modes in your server’s init.lua. Bind keys there with rex.bind, then run rex config reload.", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall, color = rx.tertiary)
 }
 
 @Composable
@@ -706,7 +706,7 @@ private fun GroupsPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
             val quoted = v.startsWith("“") || v.startsWith("\"") || v.startsWith("/")
             val enter = v.endsWith("⏎") || v.startsWith("/")
             val body = v.removePrefix("“").removePrefix("\"").removeSuffix("⏎").removeSuffix("”").removeSuffix("\"")
-            if (!quoted && KeyInput.parse(v) == null) c.toast("Rexile doesn't know the key “$v”")
+            if (!quoted && KeyInput.parse(v) == null) c.toast("Rexile doesn’t know the key “$v”")
             else edit(id) { it.copy(items = it.items + if (quoted) ShortcutItem(body, body, text = true, enter = enter) else ShortcutItem(v, v)) }
         }
     }
@@ -768,7 +768,7 @@ private fun SshPage(c: Controller) {
     var creating by remember { mutableStateOf(false) }
     var copied by remember(version) { mutableStateOf(false) }
     LaunchedEffect(copied) { if (copied) { kotlinx.coroutines.delay(2_000); copied = false } }
-    Group("This device's key", "Android Keystore holds the private key. P-384 is available on devices that support it.") {
+    Group("This device’s key", "Android Keystore holds the private key. P-384 is available on devices that support it.") {
         if (device) {
             val line = remember(version) { DeviceKey.publicLine() }
             Text(line, Modifier.padding(16.dp), fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
@@ -844,7 +844,7 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
     val ts by c.graph.tailscale.state.collectAsStateWithLifecycle()
     var status by remember { mutableStateOf(TailStatus()) }
     VisibleEffect(ts.connected) { while (ts.connected) { status = c.graph.tailscale.status(); delay(4_000) } }
-    Group(footer = "Rexile joins your tailnet on its own, without the Tailscale app and without a VPN. Only Rexile's connections use it. If the Tailscale app already runs on this phone, you don't need this.") {
+    Group(footer = "Rexile joins your tailnet on its own, without the Tailscale app and without a VPN. Only Rexile’s connections use it. If the Tailscale app already runs on this phone, you don’t need this.") {
         ToggleRow("Use Built-in Tailscale", s.tailscaleEnabled) { v -> set { it.copy(tailscaleEnabled = v) } }
     }
     if (s.tailscaleEnabled) {
@@ -877,7 +877,7 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
                 BigButton("Sign in to Tailscale", { CustomTabsIntent.Builder().build().launchUrl(c.context, Uri.parse(url)) }, Modifier.fillMaxWidth().padding(bottom = 22.dp))
             }
             ts.backend == "NeedsMachineAuth" -> Group(footer = "An admin of the tailnet approves new devices in the Tailscale admin console. Rexile connects on its own after that.") {
-                SettingRow("Needs approval", "This phone signed in, but the tailnet hasn't let it join yet.")
+                SettingRow("Needs approval", "This phone signed in, but the tailnet hasn’t let it join yet.")
                 RowDivider()
                 SettingRow("Open the admin console", onClick = { c.visit("https://login.tailscale.com/admin/machines") })
             }
@@ -891,7 +891,7 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
                 if (slow) {
                     val network by c.graph.network.collectAsStateWithLifecycle()
                     Group {
-                        SettingRow("This is taking a while", if (!network) "The phone has no internet connection." else ts.log.lastOrNull() ?: "Tailscale hasn't said why.")
+                        SettingRow("This is taking a while", if (!network) "The phone has no internet connection." else ts.log.lastOrNull() ?: "Tailscale hasn’t said why.")
                         RowDivider()
                         SettingRow("Diagnostics", onClick = { c.push(Screen.Settings("diagnostics")) })
                     }
@@ -901,8 +901,8 @@ private fun TailscalePage(c: Controller, s: Settings, set: ((Settings) -> Settin
     }
     Text("Advanced", Modifier.padding(start = 16.dp, bottom = 8.dp), style = MaterialTheme.typography.labelLarge, color = rx.secondary)
     Field("Preferred hostname", s.tailscaleHostname, { v -> set { it.copy(tailscaleHostname = v.lowercase().filter { ch -> ch.isLetterOrDigit() || ch == '-' }) } }, "rexile-phone")
-    Field("Control server", s.tailscaleControlUrl, { v -> set { it.copy(tailscaleControlUrl = v.trim()) } }, "Tailscale's own, or a Headscale URL")
-    Group(footer = "These apply the next time the built-in Tailscale starts. Tailscale's log upload is off unless you turn it on.") {
+    Field("Control server", s.tailscaleControlUrl, { v -> set { it.copy(tailscaleControlUrl = v.trim()) } }, "Tailscale’s own, or a Headscale URL")
+    Group(footer = "These apply the next time the built-in Tailscale starts. Tailscale’s log upload is off unless you turn it on.") {
         ToggleRow("Send Logs to Tailscale", s.tailscaleLogs) { v -> set { it.copy(tailscaleLogs = v) } }
     }
 }
@@ -985,7 +985,7 @@ private fun AboutPage(c: Controller) {
         Text("Rexile", style = MaterialTheme.typography.headlineMedium)
         Text("${BuildConfig.VERSION_NAME} · ${Build.MANUFACTURER} ${Build.MODEL} · Android ${Build.VERSION.RELEASE}", style = MaterialTheme.typography.bodySmall, color = rx.secondary)
     }
-    Group(footer = "Rexile is an independent client for Rex servers. Superlogical didn't make it and doesn't endorse it. It has no account, no analytics and no crash reporting, and connects only to the servers you add.") {
+    Group(footer = "Rexile is an independent client for Rex servers. Superlogical didn’t make it and doesn’t endorse it. It has no account, no analytics and no crash reporting, and connects only to the servers you add.") {
         SettingRow("Copy version info", chevron = false, onClick = { c.copy("Rexile ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}), ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})") })
     }
     Group("Open source") {

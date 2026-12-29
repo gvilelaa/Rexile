@@ -45,7 +45,7 @@ object Handshake {
         when (reason) {
             0x01 -> "The ticket expired or was already used."
             0x02 -> "This device already shows that terminal."
-            0x03 -> "The stream isn't available any more."
+            0x03 -> "The stream isn’t available any more."
             0x04 -> "The server is at its connection limit."
             else -> "The server refused the stream (reason $reason)."
         },

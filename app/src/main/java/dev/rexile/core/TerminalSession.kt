@@ -117,7 +117,7 @@ class TerminalSession(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w(TAG, "Could not restore the phone's terminal size", e)
+                Log.w(TAG, "Could not restore the phone’s terminal size", e)
             }
         }
     }

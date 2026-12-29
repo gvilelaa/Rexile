@@ -28,11 +28,11 @@ sealed interface Address {
                     "https", "wss" -> listOf(Web(true, host, if (u.port > 0) u.port else 443))
                     "http", "ws" -> listOf(Web(false, host, if (u.port > 0) u.port else 80))
                     "tailnet" -> listOf(Web(false, host, if (u.port > 0) u.port else REX_PORT))
-                    else -> throw IllegalArgumentException("Rexile can't use ${u.scheme}:// addresses.")
+                    else -> throw IllegalArgumentException("Rexile can’t use ${u.scheme}:// addresses.")
                 }
             }
             val u = runCatching { URI("x://$t") }.getOrNull()
-            val host = u?.host?.trim('[', ']') ?: throw IllegalArgumentException("That doesn't look like an address.")
+            val host = u?.host?.trim('[', ']') ?: throw IllegalArgumentException("That doesn’t look like an address.")
             if (u.port > 0) return listOf(Web(false, host, u.port), Web(true, host, u.port))
             return listOf(Web(true, host, 443), Web(true, host, REX_PORT), Web(false, host, REX_PORT))
         }
@@ -55,11 +55,11 @@ sealed interface Address {
         fun fromLogin(text: String): String {
             val words = text.trim().removePrefix("ssh://").split(Regex("\\s+")).filter { it.isNotEmpty() }.let { if (it.firstOrNull() == "ssh") it.drop(1) else it }
             val flag = words.indexOf("-p")
-            val port = if (flag >= 0) words.getOrNull(flag + 1)?.toIntOrNull() ?: throw IllegalArgumentException("The port after -p isn't a number.") else null
+            val port = if (flag >= 0) words.getOrNull(flag + 1)?.toIntOrNull() ?: throw IllegalArgumentException("The port after -p isn’t a number.") else null
             val login = words.filterIndexed { i, _ -> flag < 0 || i != flag && i != flag + 1 }.singleOrNull() ?: throw IllegalArgumentException("Enter a login, such as you@studio.")
             require('@' in login && !login.startsWith("@")) { "Add your user name there, as in you@${login.trimStart('@')}." }
             val address = "ssh://" + login.trimEnd('/') + if (port != null) ":$port" else ""
-            runCatching { parseSsh(address) }.getOrElse { throw IllegalArgumentException("That doesn't look like a login. It goes like you@studio.") }
+            runCatching { parseSsh(address) }.getOrElse { throw IllegalArgumentException("That doesn’t look like a login. It goes like you@studio.") }
             return address
         }
 
