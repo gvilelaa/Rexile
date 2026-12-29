@@ -341,7 +341,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
             Dialogs(c)
             curtain.Draw()
             // The setup starts with an opening of its own, which stays.
-            if (!opened) if (c.current is Screen.Setup) opened = true else Opening(dark) { opened = true }
+            if (!opened) if (c.current is Screen.Setup) opened = true else Opening(dark, c.current is Screen.Terminal) { opened = true }
         }
     } } }
 }

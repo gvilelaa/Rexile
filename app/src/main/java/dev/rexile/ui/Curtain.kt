@@ -2,6 +2,11 @@ package dev.rexile.ui
 
 import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.ComposeShader
+import android.graphics.PorterDuff
+import android.graphics.RadialGradient
+import android.graphics.Shader
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -13,12 +18,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.unit.dp
 import dev.rexile.term.TermTheme
 import kotlin.coroutines.resume
 import kotlin.math.hypot
@@ -38,7 +44,6 @@ internal class Curtain(private val activity: Activity?) {
     private var picture by mutableStateOf<ImageBitmap?>(null)
     private val open = Animatable(0f)
     private var origin by mutableStateOf<Offset?>(null)
-    private val circle = Path()
 
     /** The last place that was touched, and when. Written for each touch, and read here only. */
     var touched = Offset.Zero
@@ -55,7 +60,7 @@ internal class Curtain(private val activity: Activity?) {
             apply()
             // The first frame with other colors is a long one. The curtain waits for it.
             repeat(2) { withFrameNanos { } }
-            open.animateTo(1f, tween(if (origin != null) 380 else 200, easing = swift))
+            open.animateTo(1f, tween(if (origin != null) 460 else 200, easing = swift))
         } finally {
             picture = null
         }
@@ -80,9 +85,16 @@ internal class Curtain(private val activity: Activity?) {
             val at = origin
             if (at == null) return@Canvas drawImage(old, alpha = 1f - open.value)
             val far = maxOf(hypot(at.x, at.y), hypot(size.width - at.x, at.y), hypot(at.x, size.height - at.y), hypot(size.width - at.x, size.height - at.y))
-            circle.reset()
-            circle.addOval(Rect(at, far * open.value))
-            clipPath(circle, ClipOp.Difference) { drawImage(old) }
+            // The picture has a hole with a soft edge, which is a gradient in its transparency.
+            val soft = 56.dp.toPx()
+            val r = (far + soft) * open.value
+            if (r < 1f) return@Canvas drawImage(old)
+            val inside = ((r - soft) / r).coerceIn(0f, 1f)
+            val hole = RadialGradient(at.x, at.y, r, intArrayOf(0, 0, 0xFF000000.toInt()), floatArrayOf(0f, inside, 1f), Shader.TileMode.CLAMP)
+            drawRect(ShaderBrush(ComposeShader(BitmapShader(old.asAndroidBitmap(), Shader.TileMode.CLAMP, Shader.TileMode.CLAMP), hole, PorterDuff.Mode.DST_IN)))
+            // A light runs along with it.
+            val lit = 1f - open.value
+            drawCircle(Brush.radialGradient(0f to Color.Transparent, inside to Color.Transparent, (inside + 1f) / 2 to Color.White.copy(alpha = 0.16f * lit), 1f to Color.Transparent, center = at, radius = r), r, at)
         }
     }
 }

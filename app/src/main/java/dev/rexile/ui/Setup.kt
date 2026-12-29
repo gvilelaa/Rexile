@@ -4,32 +4,37 @@ import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.unit.toSize
 import dev.rexile.R
 import dev.rexile.core.LinkState
 import dev.rexile.data.Host
@@ -165,6 +170,12 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
 
     fun connect() {
         val ssh = way == ConnectWay.Ssh
+        // A whole link from Rex, typed or pasted where the address goes.
+        if (!ssh && address.trim().startsWith("rex://")) when (val link = RexLink.parse(address)) {
+            null -> {}
+            is RexLink.Server -> { address = link.address; offered = link.address.trimEnd('/') to link.name }
+            else -> return c.handle(link)
+        }
         val at = try {
             if (ssh) Address.fromLogin(login) else address.trim().also { Address.candidates(it) }
         } catch (e: Exception) {
@@ -205,58 +216,124 @@ fun SetupScreen(c: Controller, intro: Boolean) {
     // Kept while the screen leaves, when the controller has let go of it.
     val s = remember { c.setup } ?: return
     val moving = animated()
+    // Only for a start that this is a part of, and not when someone comes back from another screen.
+    var fresh by rememberSaveable { mutableStateOf(intro && s.step == SetupStep.Welcome) }
+    val opens = remember { fresh && moving }
+    LaunchedEffect(Unit) { fresh = false }
+    val guide = remember { Guide(s, opens) }
     BackHandler(s.canGoBack) { s.back() }
-    Box(Modifier.fillMaxSize().background(rx.page)) {
-        // One sky for every step. It fills the welcome, and draws back once there's something to read.
-        val sky by animateFloatAsState(if (s.step == SetupStep.Welcome) 1f else 0f, if (moving) tween(620, easing = swift) else snap(), label = "sky")
-        val page = rx.page
-        val quiet = if (rx.isDark) 0.55f else 0.62f
-        Aurora(
-            rx.isDark,
-            Modifier.fillMaxSize().clearAndSetSemantics {}.drawWithContent {
-                drawContent()
-                val end = size.height * (0.24f + 0.48f * sky)
-                val veil = quiet * (1f - sky)
-                drawRect(Brush.verticalGradient(0f to page.copy(alpha = veil), 0.45f to page.copy(alpha = veil + (1f - veil) * 0.22f), 1f to page, endY = end))
-            },
-            moving = s.step == SetupStep.Welcome,
-        )
-        AnimatedContent(
-            s.step, Modifier.fillMaxSize(),
-            transitionSpec = {
-                val d = if (s.forward) 1 else -1
-                if (!moving) fadeIn(tween(120)) togetherWith fadeOut(tween(120))
-                else (slideInHorizontally(spring(1f, 420f)) { it / 7 * d } + fadeIn(tween(220, 60))) togetherWith (slideOutHorizontally(spring(1f, 420f)) { -it / 7 * d } + fadeOut(tween(110)))
-            }, label = "setup",
-        ) { step ->
-            Box(Modifier.fillMaxSize().semantics { paneTitle = step.title }) {
-                when (step) {
-                    SetupStep.Welcome -> WelcomeStep(c, s, intro)
-                    SetupStep.Try -> TryStep(c, s)
-                    SetupStep.Connect -> ConnectStep(c, s)
-                    SetupStep.Link -> LinkStep(c, s)
-                    SetupStep.Alerts -> AlertsStep(c, s)
-                    SetupStep.Look -> LookStep(c, s)
+    CompositionLocalProvider(LocalGuide provides guide) {
+        BoxWithConstraints(
+            Modifier.fillMaxSize().background(rx.page).onPlaced { guide.room = it }
+                .watched(moving, { guide.now.run { Offset(left + width * 0.58f, top + height * 0.34f) } }, 160.dp) { guide.look = it },
+        ) {
+            // One sky for every step. It fills the welcome, and draws back once there's something to read.
+            val sky by animateFloatAsState(if (s.step == SetupStep.Welcome) 1f else guide.sky, moving(tween(620, easing = swift)), label = "sky")
+            val page = rx.page
+            val quiet = if (rx.isDark) 0.55f else 0.62f
+            Aurora(
+                rx.isDark,
+                Modifier.fillMaxSize().clearAndSetSemantics {}.drawWithContent {
+                    drawContent()
+                    val end = size.height * (0.24f + 0.48f * sky)
+                    val veil = quiet * (1f - sky)
+                    drawRect(Brush.verticalGradient(0f to page.copy(alpha = veil), 0.45f to page.copy(alpha = veil + (1f - veil) * 0.22f), 1f to page, endY = end))
+                },
+                moving = s.step == SetupStep.Welcome,
+            )
+            AnimatedContent(
+                s.step, Modifier.fillMaxSize(),
+                // The parts of a step move by themselves, see [passing]. What two steps have in common stays where it is.
+                transitionSpec = { if (moving) fadeIn(tween(1)) togetherWith fadeOut(tween(1, 260)) else fadeIn(tween(120)) togetherWith fadeOut(tween(120)) }, label = "setup",
+            ) { step ->
+                val pass = remember(this) { Passing(this, moving) }
+                pass.forward = s.forward
+                CompositionLocalProvider(LocalPassing provides pass) {
+                    Box(Modifier.fillMaxSize().semantics { paneTitle = step.title }) {
+                        when (step) {
+                            SetupStep.Welcome -> WelcomeStep(s, opens)
+                            SetupStep.Try -> TryStep(c, s)
+                            SetupStep.Connect -> ConnectStep(c, s)
+                            SetupStep.Link -> LinkStep(c, s)
+                            SetupStep.Alerts -> AlertsStep(c, s)
+                            SetupStep.Look -> LookStep(c, s)
+                        }
+                    }
                 }
             }
+            // The bar stays where it is while the steps go by.
+            AnimatedVisibility(s.step != SetupStep.Welcome || s.canGoBack, enter = fadeIn(), exit = fadeOut()) { SetupBar(s, guide) }
+            Companion(guide, opens, IntSize(constraints.maxWidth, constraints.maxHeight))
         }
-        // The bar stays where it is while the steps go by.
-        AnimatedVisibility(s.step != SetupStep.Welcome || s.canGoBack, enter = fadeIn(), exit = fadeOut()) { SetupBar(s) }
     }
+}
+
+/** How the parts of a step come and go. */
+@Stable
+internal class Passing(val scope: AnimatedVisibilityScope, val moving: Boolean) { var forward = true }
+
+internal val LocalPassing = staticCompositionLocalOf<Passing?> { null }
+
+/** Comes in from the side that someone goes to, each part [i] a little after the one above it. */
+@Composable
+internal fun Modifier.passing(i: Int): Modifier {
+    val p = LocalPassing.current?.takeIf { it.moving } ?: return this
+    val d = if (p.forward) 1 else -1
+    return with(p.scope) {
+        this@passing.animateEnterExit(
+            slideInHorizontally(tween(340, 30 + 35 * i, swift)) { it / 6 * d } + fadeIn(tween(220, 50 + 35 * i)),
+            slideOutHorizontally(tween(200, easing = swift)) { -it / 8 * d } + fadeOut(tween(110)), label = "part",
+        )
+    }
+}
+
+/** For the buttons, which are in the same place in each step. The new ones cover the old, so that only the words change. */
+@Composable
+private fun Modifier.staying(): Modifier {
+    val p = LocalPassing.current?.takeIf { it.moving } ?: return this
+    return with(p.scope) { this@staying.animateEnterExit(fadeIn(tween(200)), fadeOut(tween(1, 220)), label = "buttons") }
 }
 
 private val counted = listOf(SetupStep.Try, SetupStep.Connect, SetupStep.Alerts, SetupStep.Look)
 
+/** The colors of the dinosaur, from its neck to its nose. */
+internal val trail = listOf(Color(0xFF18B8F2), Color(0xFF7A5CF5), Color(0xFFF03AC8), Color(0xFFFF7A2E))
+
 @Composable
-private fun SetupBar(s: Setup) {
+private fun SetupBar(s: Setup, g: Guide) {
     Box(Modifier.fillMaxWidth().safeDrawingPadding().height(56.dp).padding(horizontal = 12.dp)) {
         if (s.canGoBack) RoundButton(Glyphs.ChevronLeft, "Back", { s.back() }, Modifier.align(Alignment.CenterStart), size = 44.dp)
         val steps = if (s.tour) counted - SetupStep.Connect else counted
         val at = steps.indexOf(if (s.step == SetupStep.Link) SetupStep.Connect else s.step) + 1
-        if (!s.brief && at > 0) {
-            val share by animateFloatAsState(at / steps.size.toFloat(), if (animated()) spring(0.9f, Spring.StiffnessLow) else snap(), label = "progress")
-            Box(Modifier.align(Alignment.Center).size(72.dp, 5.dp).clip(CircleShape).background(rx.content.copy(alpha = 0.13f)).semantics { contentDescription = "Step $at of ${steps.size}" }) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(share).clip(CircleShape).background(rx.content))
+        val along = animateFloatAsState((at - 1).coerceAtLeast(0) / (steps.size - 1f), moving(spring(0.8f, 170f)), label = "progress")
+        val shown by animateFloatAsState(if (!s.brief && at > 0) 1f else 0f, moving(Motion.tint()), label = "line")
+        // It hops to the next stop.
+        val moving = animated()
+        var last by remember { mutableIntStateOf(at) }
+        LaunchedEffect(at) {
+            if (moving && at != last && last > 0 && at > 0 && g.home == null) g.petting.bounce.hop(0.3f)
+            last = at
+        }
+        val rest = rx.content
+        // Without a line to walk on, it sits in the middle.
+        val brief = s.brief
+        SideEffect { g.along = { if (brief) 0.5f else along.value } }
+        Canvas(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(if (steps.size > 3) 132.dp else 96.dp, 8.dp)
+                .onGloballyPositioned { c -> g.room?.takeIf { it.isAttached }?.let { g.line = Rect(it.localPositionOf(c, Offset.Zero), c.size.toSize()) } }
+                .then(if (!s.brief && at > 0) Modifier.semantics { contentDescription = "Step $at of ${steps.size}" } else Modifier),
+        ) {
+            if (shown == 0f) return@Canvas
+            val y = center.y
+            val to = size.width * along.value
+            val paint = Brush.horizontalGradient(trail)
+            drawLine(rest, Offset(0f, y), Offset(size.width, y), 3.dp.toPx(), StrokeCap.Round, alpha = 0.14f * shown)
+            if (to > 0f) drawLine(paint, Offset(0f, y), Offset(to, y), 3.dp.toPx(), StrokeCap.Round, alpha = shown)
+            repeat(steps.size) { i ->
+                val stop = size.width * i / (steps.size - 1)
+                val reached = 1f - ((stop - to) / 10.dp.toPx()).coerceIn(0f, 1f)
+                drawCircle(rest, 2.5.dp.toPx(), Offset(stop, y), alpha = 0.3f * (1f - reached) * shown)
+                if (reached > 0f) drawCircle(paint, (2.5f + 1.5f * reached).dp.toPx(), Offset(stop, y), alpha = reached * shown)
             }
         }
         if (s.step == SetupStep.Connect && !s.brief) TextButton({ s.later() }, Modifier.align(Alignment.CenterEnd)) { Text("Not now", color = rx.secondary) }
@@ -271,37 +348,54 @@ private fun SetupBar(s: Setup) {
 internal fun StepPage(title: String, lead: String, actions: @Composable ColumnScope.() -> Unit, body: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(top = 56.dp), contentAlignment = Alignment.TopCenter) {
         val heading = @Composable {
-            StepText(title, Modifier.semantics { heading() }) { Text(it, style = MaterialTheme.typography.headlineLarge) }
-            StepText(lead, Modifier.padding(top = 8.dp)) { Text(it, style = MaterialTheme.typography.bodyLarge, color = rx.secondary) }
+            StepText(title, Modifier.passing(0).semantics { heading() }) { Text(it, style = MaterialTheme.typography.headlineLarge) }
+            StepText(lead, Modifier.passing(1).padding(top = 8.dp)) { Text(it, style = MaterialTheme.typography.bodyLarge, color = rx.secondary) }
         }
-        if (maxWidth >= 720.dp || maxWidth > maxHeight && maxHeight < 480.dp) {
+        // By the window, because the keyboard takes so much of a small phone that what's left lies on its side.
+        val room = LocalWindowInfo.current.containerSize
+        if (maxWidth >= 720.dp || room.width > room.height && roomHeight() < 560.dp) {
             Row(Modifier.widthIn(max = 1040.dp).fillMaxSize().padding(horizontal = 28.dp), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 16.dp)) {
                     heading()
-                    Column(Modifier.padding(top = 28.dp).widthIn(max = 400.dp), content = actions)
+                    Column(Modifier.staying().padding(top = 28.dp).widthIn(max = 400.dp), content = actions)
                 }
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(vertical = 16.dp), content = body)
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).passing(2).padding(vertical = 16.dp), content = body)
             }
         } else Column(Modifier.widthIn(max = 520.dp).fillMaxSize()) {
             Box(Modifier.weight(1f)) {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(top = 12.dp, bottom = 24.dp)) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 22.dp).padding(top = 16.dp, bottom = 24.dp)) {
                     heading()
                     Spacer(Modifier.height(22.dp))
-                    body()
+                    Column(Modifier.passing(2), content = body)
                 }
                 Fade(20.dp, Modifier.align(Alignment.BottomCenter))
             }
             // The same height with one button or two, so that the main one stays put.
-            Column(Modifier.fillMaxWidth().padding(horizontal = 22.dp).padding(top = 4.dp, bottom = 8.dp).heightIn(min = 104.dp), content = actions)
+            Column(Modifier.staying().fillMaxWidth().padding(horizontal = 22.dp).padding(top = 4.dp, bottom = 8.dp).heightIn(min = if (cramped()) 0.dp else 104.dp), content = actions)
         }
     }
 }
 
-/** Text that a step changes as it goes along. */
+/** Whether the keyboard leaves so little of a small phone that only what matters should stay. */
 @Composable
-private fun StepText(text: String, modifier: Modifier, content: @Composable (String) -> Unit) = AnimatedContent(
-    text, modifier, transitionSpec = { fadeIn(tween(220, 90)) togetherWith fadeOut(tween(90)) }, label = "text",
-) { content(it) }
+internal fun cramped(): Boolean {
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val up by remember(density) { derivedStateOf { ime.getBottom(density) > 0 } }
+    return up && roomHeight() < 700.dp
+}
+
+/** Words that a step changes as it goes along. The old ones make way upward. */
+@Composable
+private fun StepText(text: String, modifier: Modifier, content: @Composable (String) -> Unit) {
+    val moving = animated()
+    AnimatedContent(
+        text, modifier, transitionSpec = {
+            if (!moving) EnterTransition.None togetherWith ExitTransition.None using null
+            else (fadeIn(tween(220, 90)) + slideInVertically(tween(280, 60, swift)) { it / 3 }) togetherWith (fadeOut(tween(90)) + slideOutVertically(tween(140)) { -it / 4 }) using SizeTransform(clip = false)
+        }, label = "text",
+    ) { content(it) }
+}
 
 /** The quiet choice under the main button. */
 @Composable
@@ -311,83 +405,38 @@ internal fun ColumnScope.SideButton(text: String, onClick: () -> Unit) =
 // ---- Welcome ----
 
 @Composable
-private fun WelcomeStep(c: Controller, s: Setup, intro: Boolean) {
-    val moving = animated()
-    // Only the first time it's on screen, and not when someone comes back to it.
-    var fresh by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(intro) }
-    val bloom = remember { Animatable(if (fresh) 0f else 1f) }
-    val rise = remember { Animatable(if (fresh) 0f else 1f) }
-    val words = remember { List(3) { Animatable(if (fresh) 0f else 1f) } }
-    val hop = remember { Animatable(0f) }
-    var happy by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val tap = rememberTap(c)
+private fun WelcomeStep(s: Setup, opens: Boolean) {
+    val bloom = remember { Animatable(if (opens) 0f else 1f) }
+    val words = remember { List(3) { Animatable(if (opens) 0f else 1f) } }
     LaunchedEffect(Unit) {
-        if (!fresh) return@LaunchedEffect
+        if (!opens) return@LaunchedEffect
         steady()
         launch { bloom.animateTo(1f, tween(620, easing = swift)) }
-        launch { delay(60); rise.animateTo(1f, spring(0.72f, 190f)) }
         words.forEachIndexed { i, w -> launch { delay(240L + 80 * i); w.animateTo(1f, tween(420, easing = swift)) } }
-        delay(700)
-        fresh = false
     }
     val launch = colorResource(R.color.launch)
     fun Modifier.enter(i: Int) = graphicsLayer {
         alpha = words[i].value
         translationY = (1f - words[i].value) * 18.dp.toPx()
     }
-    // Until its place is known, the dinosaur is where the system's splash screen had it.
-    var from by remember { mutableFloatStateOf(0f) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wide = maxWidth > maxHeight && maxHeight < 520.dp
         val big = minOf(maxWidth * 0.56f, maxHeight * (if (wide) 0.5f else 0.27f), 260.dp)
-        val middleY = constraints.maxHeight / 2f
-        val middleX = constraints.maxWidth / 2f
-        var fromX by remember { mutableFloatStateOf(0f) }
         // The splash screen's color gives way to the sky.
         if (bloom.value < 1f) Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - bloom.value }.background(launch))
-        val mascot = @Composable { modifier: Modifier ->
-            Box(modifier.clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
-                Mascot(
-                    big,
-                    Modifier.onGloballyPositioned { val at = it.positionInRoot(); from = middleY - at.y - it.size.height / 2f; fromX = middleX - at.x - it.size.width / 2f }.graphicsLayer {
-                        val left = 1f - rise.value
-                        translationY = from * left - 26.dp.toPx() * hop.value
-                        translationX = fromX * left
-                        val scale = 1f + (SPLASH_ICON.dp / big - 1f) * left
-                        scaleX = scale
-                        scaleY = scale
-                    }.pointerInput(Unit) {
-                        // It likes to be petted.
-                        detectTapGestures {
-                            tap(false)
-                            scope.launch {
-                                happy = true
-                                if (moving) {
-                                    hop.animateTo(1f, tween(150, easing = swift))
-                                    hop.animateTo(0f, spring(0.42f, 420f))
-                                }
-                                delay(900)
-                                happy = false
-                            }
-                        }
-                    },
-                    lively = !fresh, mood = if (happy) Mood.Happy else Mood.Calm,
-                )
-            }
-        }
+        val mascot = @Composable { modifier: Modifier -> Box(modifier, contentAlignment = Alignment.Center) { Box(Modifier.size(big).nest(SetupStep.Welcome)) } }
         val text = @Composable { modifier: Modifier ->
             Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Welcome to Rexile", Modifier.enter(0).semantics { heading() }, style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
+                Text("Welcome to Rexile", Modifier.passing(0).enter(0).semantics { heading() }, style = MaterialTheme.typography.displaySmall, textAlign = TextAlign.Center)
                 Text(
                     "Start something on your computer. Check on it, answer it and pick it up again from here.",
-                    Modifier.enter(1).padding(top = 12.dp).widthIn(max = 360.dp), style = MaterialTheme.typography.bodyLarge, color = rx.secondary, textAlign = TextAlign.Center,
+                    Modifier.passing(1).enter(1).padding(top = 12.dp).widthIn(max = 360.dp), style = MaterialTheme.typography.bodyLarge, color = rx.secondary, textAlign = TextAlign.Center,
                 )
-                Column(Modifier.enter(2).padding(top = 30.dp).widthIn(max = 420.dp).fillMaxWidth()) {
+                Column(Modifier.passing(2).enter(2).padding(top = 30.dp).widthIn(max = 420.dp).fillMaxWidth()) {
                     BigButton("Get started", { s.next() }, Modifier.fillMaxWidth(), height = 54.dp)
                     if (s.tour) SideButton("Close") { s.back() } else SideButton("Skip the tour") { s.go(SetupStep.Connect) }
                 }
-                Row(Modifier.enter(2).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.passing(3).enter(2).padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Glyphs.Lock, null, Modifier.padding(end = 7.dp).size(13.dp), tint = rx.secondary)
                     Text("No account. No tracking. Only your computers.", style = MaterialTheme.typography.bodySmall, color = rx.secondary)
                 }

@@ -155,6 +155,9 @@ class HostHub(
     /** The way to the server, from the moment it's open. Streams can start before the control connection is ready. */
     private val way = MutableStateFlow<Route?>(null)
 
+    /** Whether something has answered at one of the addresses, which is before the server lets this phone in. */
+    val reached: Flow<Boolean> get() = way.map { it != null }.distinctUntilChanged()
+
     /** Terminals that want their output, with their sessions, so that one request can bring what they need. */
     private val wanted = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val tickets = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Long>>()

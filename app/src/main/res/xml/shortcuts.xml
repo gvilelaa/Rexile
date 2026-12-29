@@ -1,11 +1,11 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
-    <shortcut android:shortcutId="waiting" android:enabled="true" android:icon="@mipmap/ic_neon" android:shortcutShortLabel="@string/shortcut_waiting">
+    <shortcut android:shortcutId="waiting" android:enabled="true" android:icon="@drawable/shortcut_waiting" android:shortcutShortLabel="@string/shortcut_waiting">
         <intent android:action="dev.rexile.WAITING" android:targetPackage="dev.rexile" android:targetClass="dev.rexile.MainActivity" />
     </shortcut>
-    <shortcut android:shortcutId="scan" android:enabled="true" android:icon="@mipmap/ic_neon" android:shortcutShortLabel="@string/shortcut_scan">
+    <shortcut android:shortcutId="scan" android:enabled="true" android:icon="@drawable/shortcut_scan" android:shortcutShortLabel="@string/shortcut_scan">
         <intent android:action="dev.rexile.SCAN" android:targetPackage="dev.rexile" android:targetClass="dev.rexile.MainActivity" />
     </shortcut>
-    <shortcut android:shortcutId="new" android:enabled="true" android:icon="@mipmap/ic_neon" android:shortcutShortLabel="@string/shortcut_new">
+    <shortcut android:shortcutId="new" android:enabled="true" android:icon="@drawable/shortcut_new" android:shortcutShortLabel="@string/shortcut_new">
         <intent android:action="dev.rexile.NEW" android:targetPackage="dev.rexile" android:targetClass="dev.rexile.MainActivity" />
     </shortcut>
 </shortcuts>

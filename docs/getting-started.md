@@ -31,6 +31,8 @@ This is the shortest way, and works from any network.
    ```
 
 2. In Rexile, tap **Scan the code**. A code from Rex connects right away. One with any other web address asks first.
+   Without a camera at hand, **From a picture** reads a screenshot of the code, and **Paste a link instead** takes the
+   link itself.
 3. If the phone isn't on your tailnet yet, Rexile offers to sign in to its built-in Tailscale. It needs neither the
    Tailscale app nor Android's VPN.
 

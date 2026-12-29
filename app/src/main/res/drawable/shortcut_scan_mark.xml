@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- The mark of the app's own icons, 24 by 24, in the middle of what every launcher shows. -->
+    <group android:scaleX="1.75" android:scaleY="1.75" android:translateX="33" android:translateY="33">
+        <path android:pathData="M17 12v4a1 1 0 0 1-1 1h-4M17 3h2a2 2 0 0 1 2 2v2M17 8V7M21 17v2a2 2 0 0 1-2 2h-2M3 7V5a2 2 0 0 1 2-2h2M7 17h.01M7 21H5a2 2 0 0 1-2-2v-2M8 7h3a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-3a1 1 0 0 1 -1 -1v-3a1 1 0 0 1 1 -1z" android:strokeWidth="2.1" android:strokeLineCap="round" android:strokeLineJoin="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient android:type="linear" android:startX="2" android:startY="22" android:endX="22" android:endY="3">
+                    <item android:offset="0" android:color="#FF22C3F5" />
+                    <item android:offset="0.42" android:color="#FFB05CF8" />
+                    <item android:offset="0.7" android:color="#FFFF4FA0" />
+                    <item android:offset="1" android:color="#FFFFA02E" />
+                </gradient>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>
