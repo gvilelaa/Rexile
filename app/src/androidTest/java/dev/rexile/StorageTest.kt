@@ -2,10 +2,13 @@ package dev.rexile
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.provider.MediaStore
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import dev.rexile.core.IncomingFile
 import dev.rexile.data.AppStore
 import dev.rexile.data.JsonStore
+import dev.rexile.ui.saveToDownloads
 import kotlinx.coroutines.*
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
@@ -142,5 +145,67 @@ class StorageTest {
             root.deleteRecursively()
         }
         Unit
+    }
+
+    @Suppress("DEPRECATION") // Also include pending entries on Android 10.
+    private fun countDownloads(name: String): Int {
+        val column = MediaStore.MediaColumns.DISPLAY_NAME
+        val all = MediaStore.setIncludePending(MediaStore.Downloads.EXTERNAL_CONTENT_URI)
+        return context.contentResolver.query(all, arrayOf(column), "$column = ?", arrayOf(name), null)!!.use { it.count }
+    }
+
+    @Test fun cancelledDownloadDeletesEvenThePendingEntry() = runBlocking {
+        val name = "rexile-${UUID.randomUUID()}.txt"
+        val started = CompletableDeferred<Unit>()
+        val transfer = IncomingFile(name, name, null) {
+            it.write("partial".encodeToByteArray())
+            started.complete(Unit)
+            awaitCancellation()
+        }
+        val saving = launch { transfer.saveToDownloads(context, "text/plain") }
+        try {
+            withTimeout(5_000) { started.await() }
+            assertEquals(1, countDownloads(name))
+        } finally {
+            saving.cancelAndJoin()
+        }
+        assertEquals(0, countDownloads(name))
+    }
+
+    @Test fun failedDownloadLeavesNeitherCacheNorPublicFile() = runBlocking {
+        val name = "rexile-${UUID.randomUUID()}.txt"
+        val transfer = IncomingFile(name, name, null) {
+            it.write("partial".encodeToByteArray())
+            throw IOException("simulated failure")
+        }
+        val root = File(context.cacheDir, UUID.randomUUID().toString())
+        try {
+            assertTrue(runCatching { transfer.cache(root) }.exceptionOrNull() is IOException)
+            assertTrue(root.listFiles()!!.isEmpty())
+            assertEquals("simulated failure", runCatching { transfer.saveToDownloads(context, "text/plain") }.exceptionOrNull()?.message)
+            assertEquals(0, countDownloads(name))
+        } finally {
+            root.deleteRecursively()
+        }
+        Unit
+    }
+
+    @Test fun writesDirectlyToDownloadsAndRejectsAnImpossibleSize() = runBlocking {
+        val resolver = context.contentResolver
+        val name = "rexile-${UUID.randomUUID()}.txt"
+        val huge = IncomingFile(name, name, Long.MAX_VALUE) { fail("Should not start the transfer") }
+        assertTrue(runCatching { huge.saveToDownloads(context, "text/plain") }.exceptionOrNull() is IOException)
+        val bytes = "A complete download".encodeToByteArray()
+        val transfer = IncomingFile(name, name, bytes.size.toLong()) { it.write(bytes) }
+        val uri = transfer.saveToDownloads(context, "text/plain")
+        try {
+            resolver.openInputStream(uri)!!.use { assertArrayEquals(bytes, it.readBytes()) }
+            resolver.query(uri, arrayOf(MediaStore.MediaColumns.IS_PENDING), null, null, null)!!.use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
+        } finally {
+            resolver.delete(uri, null, null)
+        }
     }
 }

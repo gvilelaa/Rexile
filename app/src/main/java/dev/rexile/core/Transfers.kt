@@ -10,13 +10,37 @@ import okio.ByteString.Companion.toByteString
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 private const val CHUNK = 32 * 1024
 private const val MAX_QUEUED = 2L shl 20
+
+/** A fast transfer may deliver thousands of chunks per second. Publish progress at most ten times
+ * per second, with completion only after server acknowledgement and size checks. */
+private class TransferProgress(private val report: (Float) -> Unit) {
+    private var last = System.nanoTime() - 100_000_000L
+    fun update(bytes: Long, total: Long) {
+        val now = System.nanoTime()
+        if (total <= 0 || now - last < 100_000_000L) return
+        last = now
+        report((bytes.toFloat() / total).coerceAtMost(0.99f))
+    }
+}
+
+// OkHttp exposes queued bytes without a drain callback. Keep the first check quick,
+// then back off only while the socket already has more than 2 MiB to send.
+internal suspend inline fun waitForSendSpace(full: () -> Boolean) {
+    var interval = 10L
+    while (full()) {
+        delay(interval)
+        interval = minOf(100L, interval * 2)
+    }
+}
 
 private suspend fun DataChannel.sendAll(input: InputStream, onSent: (Long) -> Unit) {
     val buf = ByteArray(CHUNK)
@@ -26,7 +50,7 @@ private suspend fun DataChannel.sendAll(input: InputStream, onSent: (Long) -> Un
         val n = input.read(buf)
         if (n < 0) break
         if (n == 0) continue
-        while (queued > MAX_QUEUED && !closed.isCompleted) delay(10)
+        waitForSendSpace { queued > MAX_QUEUED && !closed.isCompleted }
         if (!send(buf.toByteString(0, n))) throw IOException("The connection dropped during the transfer.")
         sent += n
         onSent(sent)
@@ -44,6 +68,7 @@ suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<Uploa
     if (renderer(blockId) != TERMINAL) throw IOException("Choose a shell for file transfers.")
     val batch = UUID.randomUUID().toString()
     val total = items.sumOf { it.size }.coerceAtLeast(1)
+    val meter = TransferProgress(progress)
     var before = 0L
     items.forEachIndexed { i, item ->
         val ticket = terminal(sessionId, blockId, "upload_begin") {
@@ -57,7 +82,7 @@ suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<Uploa
         val r = route()
         val (channel, _) = DataChannel.open(r, BYTES_PROTOCOL, Handshake.hello(ticket))
         try {
-            item.open().use { input -> channel.sendAll(input) { progress(((before + it).toFloat() / total).coerceAtMost(1f)) } }
+            item.open().use { input -> channel.sendAll(input) { meter.update(before + it, total) } }
             val code = channel.closed.await()
             if (code != 1000) throw IOException("Couldn’t upload ${item.name} ($code). Try again.")
         } finally {
@@ -65,11 +90,31 @@ suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<Uploa
         }
         before += item.size
     }
+    progress(1f)
 }
 
 data class Downloaded(val file: File, val name: String, val path: String)
 
-suspend fun HostHub.download(sessionId: String, blockId: String, path: String, dir: File, progress: (Float) -> Unit = {}): Downloaded = withContext(Dispatchers.IO) {
+/** The destination owns the stream and must discard it if [writeTo] throws. */
+internal class IncomingFile(val name: String, val path: String, val size: Long?, val writeTo: suspend (OutputStream) -> Unit) {
+    suspend fun cache(dir: File): Downloaded {
+        val folder = File(dir, UUID.randomUUID().toString())
+        val out = File(folder, name)
+        if (!folder.mkdirs()) throw IOException("Couldn’t prepare the download folder.")
+        try {
+            if (size != null && size > folder.usableSpace) throw IOException("There isn’t enough storage for this download.")
+            out.outputStream().buffered(64 * 1024).use { writeTo(it) }
+            return Downloaded(out, name, path)
+        } catch (e: Throwable) {
+            folder.deleteRecursively()
+            throw e
+        }
+    }
+}
+
+internal suspend fun <T> HostHub.download(
+    sessionId: String, blockId: String, path: String, progress: (Float) -> Unit = {}, save: suspend IncomingFile.() -> T,
+): T = withContext(Dispatchers.IO) {
     ensureAttached(sessionId)
     if (renderer(blockId) != TERMINAL) throw IOException("Choose a shell for file transfers.")
     val r = terminal(sessionId, blockId, "download_begin") {
@@ -79,7 +124,8 @@ suspend fun HostHub.download(sessionId: String, blockId: String, path: String, d
     val ticket = r.str("ticket") ?: throw IOException("The server didn’t open that file.")
     val name = (r.str("name") ?: "file").substringAfterLast('/').substringAfterLast('\\').ifEmpty { "file" }.let { if (it == "." || it == "..") "file" else it }
     val size = r.long("size")?.takeIf { it >= 0 }
-    receiveDownload(ticket, name, r.str("path") ?: path, dir, size, false, progress)
+    IncomingFile(name, r.str("path") ?: path, size) { receiveDownload(ticket, name, it, size, false, progress) }
+        .save().also { progress(1f) }
 }
 
 // The filesystem API treats wildcards as patterns. Never let a single row select other files.
@@ -91,7 +137,9 @@ internal fun canArchive(path: String): Boolean {
 }
 
 /** Export a directory as supplied by Rex. Archive entries are never extracted on the phone. */
-suspend fun HostHub.downloadFolder(sessionId: String, blockId: String, path: String, dir: File, progress: (Float) -> Unit = {}): Downloaded = withContext(Dispatchers.IO) {
+internal suspend fun <T> HostHub.downloadFolder(
+    sessionId: String, blockId: String, path: String, progress: (Float) -> Unit = {}, save: suspend IncomingFile.() -> T,
+): T = withContext(Dispatchers.IO) {
     ensureAttached(sessionId)
     val hostState = state.value
     val pane = hostState.findBlock(blockId)?.takeIf { it.first.id == sessionId }?.third
@@ -120,7 +168,9 @@ suspend fun HostHub.downloadFolder(sessionId: String, blockId: String, path: Str
         if (r.int("roots") != 1) throw IOException("Choose a single folder.")
         val ticket = r.str("ticket") ?: throw IOException("The server didn’t open that folder.")
         val name = path.trimEnd('/').substringAfterLast('/') + ".tar"
-        receiveDownload(ticket, name, path, dir, r.long("size"), true, progress)
+        val size = r.long("size")
+        IncomingFile(name, path, size) { receiveDownload(ticket, name, it, size, true, progress) }
+            .save().also { progress(1f) }
     } finally {
         withContext(NonCancellable) {
             withTimeoutOrNull(3_000) {
@@ -131,44 +181,43 @@ suspend fun HostHub.downloadFolder(sessionId: String, blockId: String, path: Str
 }
 
 private suspend fun HostHub.receiveDownload(
-    ticket: String, name: String, path: String, dir: File, size: Long?, archive: Boolean, progress: (Float) -> Unit,
-): Downloaded {
-    val folder = File(dir, UUID.randomUUID().toString())
-    val out = File(folder, name)
+    ticket: String, name: String, out: OutputStream, size: Long?, archive: Boolean, progress: (Float) -> Unit,
+) {
     val (channel, _) = DataChannel.open(route(), BYTES_PROTOCOL, Handshake.hello(ticket))
     try {
-        if (!folder.mkdirs()) throw IOException("Couldn’t prepare the download folder.")
-        if (size != null && size > folder.usableSpace) throw IOException("There isn’t enough storage for this download.")
-        // Small downloads can arrive and close cleanly before we even send EOF.
-        // The close status and advertised size below decide whether all bytes arrived.
+        // Small downloads can close cleanly before we even send EOF.
         channel.send(ByteString.EMPTY)
+        val meter = TransferProgress(progress)
+        val trailer = if (archive) TarTrailer() else null
         var got = 0L
-        out.outputStream().use { o ->
-            for (b in channel.incoming) {
-                currentCoroutineContext().ensureActive()
-                got += b.size
-                if (!archive && size != null && got > size) throw IOException("$name grew during the download. Try again.")
-                b.write(o)
-                if (size != null && size > 0) progress((got.toFloat() / size).coerceAtMost(0.99f))
-            }
+        for (b in channel.incoming) {
+            currentCoroutineContext().ensureActive()
+            got += b.size
+            if (!archive && size != null && got > size) throw IOException("$name grew during the download. Try again.")
+            trailer?.append(b)
+            b.write(out)
+            if (size != null) meter.update(got, size)
         }
         // A .tar includes headers and padding. Its declared size counts only the file contents.
         val incomplete = if (archive) got < (size ?: 0) || got < 1024 || got % 512 != 0L else size != null && got != size
         if (channel.closed.await() != 1000 || incomplete) throw IOException("The download of $name stopped early.")
-        if (archive) java.io.RandomAccessFile(out, "r").use { input ->
-            input.seek(got - 1024)
-            val trailer = ByteArray(1024)
-            input.readFully(trailer)
-            if (trailer.any { it != 0.toByte() }) throw IOException("The archive is incomplete.")
-        }
-        progress(1f)
-    } catch (e: Throwable) {
-        folder.deleteRecursively()
-        throw e
+        if (trailer != null && !trailer.valid()) throw IOException("The archive is incomplete.")
     } finally {
         channel.drop()
     }
-    return Downloaded(out, name, path)
+}
+
+/** Check the last two tar blocks even on a non-seekable destination. */
+internal class TarTrailer {
+    private val tail = ByteArray(1024)
+
+    fun append(bytes: ByteString) {
+        val n = minOf(tail.size, bytes.size)
+        if (n < tail.size) tail.copyInto(tail, 0, n)
+        bytes.copyInto(bytes.size - n, tail, tail.size - n, n)
+    }
+
+    fun valid() = tail.all { it == 0.toByte() }
 }
 
 /**
@@ -181,14 +230,27 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
         .getOrElse { ServerSocket(0, 16, InetAddress.getByName("127.0.0.1")) }
     val localPort: Int get() = server.localPort
     val hostName: String get() = hub.host.name
-    private var tunnel: Pair<String, String>? = null
+    @Volatile private var tunnel: Pair<String, String>? = null
     private val lock = kotlinx.coroutines.sync.Mutex()
+    private val clients = ConcurrentHashMap.newKeySet<Socket>()
 
     private val job: Job = scope.launch(Dispatchers.IO) {
         try {
-            while (true) {
+            while (isActive) {
                 val s = server.accept()
-                launch { runCatching { carry(s) }; runCatching { s.close() } }
+                clients += s
+                launch {
+                    try {
+                        carry(s)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        // A refused or interrupted client must not stop the listener.
+                    }
+                }.invokeOnCompletion {
+                    clients.remove(s)
+                    s.closeQuietly()
+                }
             }
         } catch (_: IOException) {
         }
@@ -239,29 +301,69 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
         s.tcpNoDelay = true
         val channel = open()
         try {
-            kotlinx.coroutines.coroutineScope {
-                launch { runCatching { channel.sendAll(s.getInputStream()) {} } }
-                val out = s.getOutputStream()
-                for (b in channel.incoming) {
-                    if (b.size == 0) break
-                    b.write(out)
+            coroutineScope {
+                val sender = launch {
+                    try {
+                        channel.sendAll(s.getInputStream()) {}
+                    } catch (_: IOException) {
+                        if (isActive) channel.drop()
+                    }
                 }
-                runCatching { s.shutdownOutput() }
-                // Unblocks the reader if the remote side finished first.
-                runCatching { s.close() }
+                try {
+                    val out = s.getOutputStream()
+                    for (b in channel.incoming) {
+                        // Empty ends just this direction. A client can still reply until the
+                        // WebSocket closes or the forward is stopped.
+                        if (b.size == 0) s.shutdownOutput() else b.write(out)
+                    }
+                } finally {
+                    // Close before coroutineScope joins the child. Cancellation alone cannot
+                    // interrupt a blocking read on a local client that has stopped sending.
+                    sender.cancel()
+                    s.closeQuietly()
+                }
             }
         } finally {
             channel.finish()
         }
     }
 
+    private fun java.io.Closeable.closeQuietly() {
+        try {
+            close()
+        } catch (_: IOException) {
+        }
+    }
+
     fun close() {
-        runCatching { server.close() }
+        if (server.isClosed) return
+        server.closeQuietly()
         job.cancel()
+        // Also unblocks an output write to a stalled client.
+        clients.forEach { it.closeQuietly() }
         val (session, block) = tunnel ?: return
         hub.post("block.close") {
             put("session_id", session)
             put("block_id", block)
+        }
+    }
+}
+
+/** A process death can strand upload copies, photos or files passed to another app. Keep recent
+ * shares available. Restrict cleanup to Rexile's own cache names, never the public Downloads. */
+internal fun trimTransferCache(cache: File, now: Long) {
+    val cutoff = now - 24 * 60 * 60 * 1000L
+    fun File.stale() = lastModified() in 1 until cutoff
+    cache.listFiles()?.forEach {
+        if (it.name.startsWith("upload-") && it.extension == "tmp" && it.isFile && it.stale()) it.delete()
+    }
+    File(cache, "camera").listFiles()?.forEach {
+        if ((it.name.startsWith("photo-") || it.name.startsWith("pasted-")) && it.isFile && it.stale()) it.delete()
+    }
+    File(cache, "downloads").listFiles()?.forEach { dir ->
+        if (dir.isDirectory && dir.stale() && runCatching { UUID.fromString(dir.name) }.isSuccess) {
+            dir.listFiles()?.forEach { if (it.isFile && it.stale()) it.delete() }
+            dir.delete() // only succeeds if empty
         }
     }
 }

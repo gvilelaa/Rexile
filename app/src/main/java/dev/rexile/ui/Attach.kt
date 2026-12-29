@@ -123,8 +123,14 @@ private suspend fun keepPasted(context: Context): Uri? = withContext(Dispatchers
         val uri = clip.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri ?: return@runCatching null
         val end = MimeTypeMap.getSingleton().getExtensionFromMimeType(context.contentResolver.getType(uri)) ?: "png"
         val file = File(File(context.cacheDir, "camera").apply { mkdirs() }, "pasted-${System.currentTimeMillis()}.$end")
-        context.contentResolver.openInputStream(uri)?.use { from -> file.outputStream().use { from.copyTo(it) } } ?: return@runCatching null
-        FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { from -> file.outputStream().use { from.copyCancellable(it) } }
+                ?: return@runCatching null
+            FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+        } catch (e: Throwable) {
+            file.delete()
+            throw e
+        }
     }.getOrNull()
 }
 

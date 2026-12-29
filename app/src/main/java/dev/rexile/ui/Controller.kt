@@ -624,26 +624,27 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     fun downloadFile(hub: HostHub, sessionId: String, blockId: String, path: String, archive: Boolean = false, save: Boolean = false) = attempt {
         val name = dev.rexile.core.plainText(path.trimEnd('/').substringAfterLast('/'))
         transferring("Downloading $name") { progress ->
-            val dir = File(context.cacheDir, "downloads")
-            val d = if (archive) hub.downloadFolder(sessionId, blockId, path, dir, progress)
-                else hub.download(sessionId, blockId, path, dir, progress)
-            val type = if (archive) "application/x-tar" else android.webkit.MimeTypeMap.getSingleton()
-                .getMimeTypeFromExtension(d.file.extension.lowercase()) ?: "application/octet-stream"
+            fun mime(filename: String) = android.webkit.MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(filename.substringAfterLast('.', "").lowercase()) ?: "application/octet-stream"
             if (save || archive) {
-                transfer = "Saving to Downloads" to 1f
-                val saved = try {
-                    d.saveToDownloads(context, type)
-                } finally {
-                    d.file.delete()
-                    d.file.parentFile?.delete()
+                val saved = if (archive) {
+                    hub.downloadFolder(sessionId, blockId, path, progress) { saveToDownloads(context, "application/x-tar") to "application/x-tar" }
+                } else {
+                    hub.download(sessionId, blockId, path, progress) {
+                        val type = mime(this.name)
+                        saveToDownloads(context, type) to type
+                    }
                 }
+                val (uri, type) = saved
                 scope.launch {
                     if (snackbar.showSnackbar("Saved to Downloads", "Open") == SnackbarResult.ActionPerformed) {
-                        this@Controller.launch(Intent(Intent.ACTION_VIEW).setDataAndType(saved, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        this@Controller.launch(Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
                     }
                 }
                 return@transferring
             }
+            val d = hub.download(sessionId, blockId, path, progress) { cache(File(context.cacheDir, "downloads")) }
+            val type = mime(d.name)
             val uri = FileProvider.getUriForFile(context, context.packageName + ".files", d.file)
             val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

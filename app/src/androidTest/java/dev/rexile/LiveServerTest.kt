@@ -151,6 +151,7 @@ class LiveServerTest {
             hub.nudge()
             waitFor(t, "\ntyped-while-away")
             t.close()
+            closeTestSession()
         } finally {
             proxy.close()
         }
@@ -202,6 +203,7 @@ class LiveServerTest {
         val lines = term.selectionText().lines().map { it.trim() }.filter { it.matches(Regex("line-\\d+ ends")) }
         assertEquals((1..400).map { "line-$it ends" }, lines)
         t.close()
+        closeTestSession()
         proxy.close()
     }
 
@@ -213,8 +215,14 @@ class LiveServerTest {
         assumeTrue("No Rex server at $server: ${hub.state.value.error}", up)
     }
 
+    // Close before taking down the test proxy so subsequent measurements start from a clean host.
+    private suspend fun closeTestSession() {
+        made?.let { hub.closeSession(it) }
+        made = null
+    }
+
     @After fun clean() = runBlocking {
-        made?.let { runCatching { hub.closeSession(it) } }
+        runCatching { closeTestSession() }.getOrNull()
         hub.stop(clean = true)
         scope.cancel()
     }
@@ -541,13 +549,13 @@ class LiveServerTest {
         try {
             t.type("mkdir -p $path/sub && echo hidden-marker > $path/sub/.example && echo folder-ready\n")
             waitFor(t, "\nfolder-ready")
-            val d = hub.downloadFolder(t.sessionId, t.blockId, path, context.cacheDir)
+            val d = hub.downloadFolder(t.sessionId, t.blockId, path) { cache(context.cacheDir) }
             try {
                 assertEquals("$folder.tar", d.name)
                 val tar = d.file.readBytes()
                 assertEquals(0, tar.size % 512)
                 assertTrue(tar.takeLast(1024).all { it == 0.toByte() })
-                val uri = d.saveToDownloads(context, "application/x-tar")
+                val uri = hub.downloadFolder(t.sessionId, t.blockId, path) { saveToDownloads(context, "application/x-tar") }
                 try {
                     val saved = context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
                     assertTrue(saved.contentEquals(tar))
@@ -574,10 +582,125 @@ class LiveServerTest {
         t.key(KeyInput.parse("ctrl+u")!!)
         t.type("printf 'from-server' > dl-test.txt; echo wrote\n")
         waitFor(t, "\nwrote")
-        val d = hub.download(t.sessionId, t.blockId, "dl-test.txt", context.cacheDir)
-        assertEquals("from-server", d.file.readText())
+        val d = hub.download(t.sessionId, t.blockId, "dl-test.txt") { cache(context.cacheDir) }
+        try {
+            assertEquals("from-server", d.file.readText())
+        } finally {
+            d.file.delete()
+            d.file.parentFile?.delete()
+        }
         t.type("rm dl-test.txt\n")
         t.close()
+    }
+
+    @Test fun streamsLargeDownloadAndReportsCompletionOnce() = runBlocking {
+        val t = open()
+        val path = "/tmp/rexile-${java.util.UUID.randomUUID()}.bin"
+        val size = 4 * 1024 * 1024 + 19
+        try {
+            t.type("yes Rexile | head -c $size > $path; echo made-file\n")
+            waitFor(t, "\nmade-file")
+            val progress = ArrayList<Float>()
+            val start = System.nanoTime()
+            val uri = hub.download(t.sessionId, t.blockId, path, { progress.add(it) }) {
+                saveToDownloads(context, "application/octet-stream")
+            }
+            try {
+                val millis = (System.nanoTime() - start) / 1_000_000
+                android.util.Log.i("COST", "download ${size}B in ${millis}ms with ${progress.size} progress updates")
+                assertEquals(1f, progress.last())
+                assertTrue(progress.zipWithNext().all { (a, b) -> a in 0f..b && a < 1f })
+                assertTrue(progress.size <= millis / 100 + 2)
+                val pattern = "Rexile\n".encodeToByteArray()
+                val buf = ByteArray(32 * 1024)
+                var count = 0
+                context.contentResolver.openInputStream(uri)!!.use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        for (i in 0 until n) {
+                            if (buf[i] != pattern[(count + i) % pattern.size]) throw AssertionError("Wrong byte at ${count + i}")
+                        }
+                        count += n
+                    }
+                }
+                assertEquals(size, count)
+            } finally {
+                context.contentResolver.delete(uri, null, null)
+            }
+        } finally {
+            t.type("rm -f $path; echo removed-file\n")
+            try { waitFor(t, "\nremoved-file") } finally { t.close() }
+        }
+    }
+
+    @Test fun tunnelCanReplyAfterRemoteEof() = runBlocking {
+        val t = open()
+        val port = 18109
+        val fwd = PortForwarder(hub, "127.0.0.1", port, 0, scope)
+        try {
+            t.type("python3 -c 'import socket; s=socket.create_server((\"127.0.0.1\",$port)); s.settimeout(10); " +
+                "print(\"half-ready\"); c,_=s.accept(); c.settimeout(5); c.sendall(b\"!\"); c.shutdown(socket.SHUT_WR); " +
+                "print(c.makefile().read())'\n")
+            waitFor(t, "\nhalf-ready")
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                java.net.Socket("127.0.0.1", fwd.localPort).use { client ->
+                    client.soTimeout = 4_000
+                    assertEquals('!'.code, client.getInputStream().read())
+                    assertEquals(-1, client.getInputStream().read())
+                    client.getOutputStream().write("received-reply".encodeToByteArray())
+                    client.shutdownOutput()
+                }
+            }
+            waitFor(t, "\nreceived-reply")
+        } finally {
+            fwd.close()
+            t.close()
+        }
+    }
+
+    @Test fun slowForwardedReceiverGetsEveryByte() = runBlocking {
+        val t = open()
+        try {
+            // Wait before reading so the sender can fill its queue. Echo after EOF to force
+            // a full drain in each direction, including a final short chunk.
+            t.type("python3 -c 'import socket, time; s=socket.create_server((\"127.0.0.1\",0)); " +
+                "s.settimeout(15); print(\"slow-\"+\"port\",s.getsockname()[1]); c,_=s.accept(); " +
+                "c.settimeout(15); time.sleep(1); data=c.makefile(\"rb\").read(); c.sendall(data); c.close()'\n")
+            waitFor(t, "\nslow-port ")
+            val port = text(t).substringAfter("\nslow-port ").substringBefore('\n').trim().toInt()
+            val fwd = PortForwarder(hub, "127.0.0.1", port, 0, scope)
+            try {
+                kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    java.net.Socket("127.0.0.1", fwd.localPort).use { client ->
+                        client.soTimeout = 15_000
+                        val pattern = java.util.Random(31)
+                        val expected = ByteArray(32 * 1024)
+                        val received = ByteArray(expected.size)
+                        val output = client.getOutputStream()
+                        repeat(256) {
+                            pattern.nextBytes(expected)
+                            output.write(expected)
+                        }
+                        output.write(7)
+                        client.shutdownOutput()
+                        pattern.setSeed(31)
+                        val input = java.io.DataInputStream(client.getInputStream())
+                        repeat(256) {
+                            pattern.nextBytes(expected)
+                            input.readFully(received)
+                            assertTrue("Corrupt tunnel chunk $it", expected.contentEquals(received))
+                        }
+                        assertEquals(7, input.read())
+                        assertEquals(-1, input.read())
+                    }
+                }
+            } finally {
+                fwd.close()
+            }
+        } finally {
+            t.close()
+        }
     }
 
     @Test fun forwardsPorts() = runBlocking {
@@ -585,11 +708,29 @@ class LiveServerTest {
         t.type("python3 -m http.server 18099 --bind 127.0.0.1\n")
         waitFor(t, "Serving HTTP")
         val fwd = PortForwarder(hub, "127.0.0.1", 18099, 0, scope)
-        val page = kotlinx.coroutines.withContext(Dispatchers.IO) { URL("http://127.0.0.1:${fwd.localPort}/").readText() }
-        assertTrue("Directory listing" in page)
-        fwd.close()
-        t.key(KeyInput.parse("ctrl+c")!!)
-        t.close()
+        try {
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val page = URL("http://127.0.0.1:${fwd.localPort}/").readText()
+                assertTrue("Directory listing" in page)
+                java.net.Socket("127.0.0.1", fwd.localPort).use { idle ->
+                    idle.soTimeout = 3_000
+                    idle.getOutputStream().write("GET / HTTP/1.0\r\n".encodeToByteArray())
+                    delay(500) // keep a reader blocked with an incomplete HTTP request
+                    fwd.close()
+                    // TCP may reset if close wins the race with reading the incomplete request.
+                    // A SocketTimeoutException still fails the test.
+                    try {
+                        assertEquals(-1, idle.getInputStream().read())
+                    } catch (_: java.net.SocketException) {
+                        // The peer reset the connection.
+                    }
+                }
+            }
+        } finally {
+            fwd.close()
+            t.key(KeyInput.parse("ctrl+c")!!)
+            t.close()
+        }
     }
 
     @Test fun receivesAgentEventsWhileTerminalIsPausedAndRestoresOutput() = runBlocking {

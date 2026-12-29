@@ -95,6 +95,9 @@ internal fun displayName(context: Context, uri: Uri): String =
     context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
         ?: uri.lastPathSegment ?: "file"
 
+private fun Uri.stagedImage(context: Context) =
+    scheme == "content" && authority == "${context.packageName}.files" && pathSegments.firstOrNull() == "camera"
+
 /** Sends files to a terminal's host. The server types their paths once all of them are there. */
 internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, progress: (Float) -> Unit) {
     // The server wants each size exact, and providers may report none or a wrong one. A copy on disk
@@ -104,15 +107,21 @@ internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String
         val items = withContext(Dispatchers.IO) {
             uris.map { uri ->
                 val name = uploadName(displayName(context, uri), context.contentResolver.getType(uri))
+                fun open() = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn’t read $name.")
+                // A photo or clipboard image we already staged has an exact, stable size. Don't
+                // require space for two copies. Continue to snapshot other providers before sending.
+                if (uri.stagedImage(context)) {
+                    val size = context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+                    if (size != null && size >= 0) return@map UploadItem(name, size) { open() }
+                }
                 val copy = File.createTempFile("upload-", null, context.cacheDir).also { copies += it }
-                val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn’t read $name.")
-                input.use { source -> copy.outputStream().use { source.copyCancellable(it) } }
+                open().use { source -> copy.outputStream().use { source.copyCancellable(it) } }
                 UploadItem(name, copy.length()) { copy.inputStream() }
             }
         }
         hub.upload(sessionId, blockId, items, progress)
     } finally {
-        copies.forEach { it.delete() }
+        withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { copies.forEach { it.delete() } }
     }
 }
 
@@ -213,8 +222,9 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                     while (draft.sent.size > 20) draft.sent.removeAt(draft.sent.lastIndex)
                 }
                 // Photos taken for this message are this app's own, and no longer needed.
-                sending.filter { it.authority == "${context.packageName}.files" }.forEach {
-                    runCatching { context.contentResolver.delete(it, null, null) }.getOrNull()
+                val own = sending.filter { it.stagedImage(context) }
+                if (own.isNotEmpty()) c.graph.scope.launch(Dispatchers.IO) {
+                    own.forEach { runCatching { context.contentResolver.delete(it, null, null) }.getOrNull() }
                 }
                 if (draft.text == words) draft.text = ""
                 files.removeAll(sending)

@@ -6,9 +6,10 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.storage.StorageManager
 import android.provider.MediaStore
 import android.view.DragEvent
-import dev.rexile.core.Downloaded
+import dev.rexile.core.IncomingFile
 import dev.rexile.core.TERMINAL
 import dev.rexile.core.plainText
 import dev.rexile.term.TerminalView
@@ -31,8 +32,18 @@ internal suspend fun InputStream.copyCancellable(out: OutputStream) {
     }
 }
 
-/** Publish a completed transfer in Downloads without broad storage access or overwriting an existing file. */
-internal suspend fun Downloaded.saveToDownloads(context: Context, type: String): Uri = withContext(Dispatchers.IO) {
+/** Stream into a pending Downloads entry, publishing only after verification, without broad storage access or overwriting an existing file. */
+internal suspend fun IncomingFile.saveToDownloads(context: Context, type: String): Uri = withContext(Dispatchers.IO) {
+    // Downloads and the app's primary external directory share a volume. Ask Android about
+    // reclaimable cache only on the slow path. Both calls can take seconds.
+    val volume = context.getExternalFilesDir(null)
+    if (size != null && volume != null && size > volume.usableSpace) {
+        val storage = context.getSystemService(StorageManager::class.java)
+        val id = storage.getUuidForPath(volume)
+        if (size > storage.getAllocatableBytes(id)) throw IOException("There isn’t enough storage for this download.")
+        storage.allocateBytes(id, size)
+        currentCoroutineContext().ensureActive()
+    }
     val resolver = context.contentResolver
     val values = ContentValues().apply {
         put(MediaStore.MediaColumns.DISPLAY_NAME, plainText(name).trimStart('.').ifEmpty { "download" })
@@ -43,7 +54,7 @@ internal suspend fun Downloaded.saveToDownloads(context: Context, type: String):
         ?: throw IOException("Couldn’t create a file in Downloads.")
     try {
         val stream = resolver.openOutputStream(uri) ?: throw IOException("Couldn’t open the new file.")
-        stream.use { out -> file.inputStream().use { it.copyCancellable(out) } }
+        stream.buffered(64 * 1024).use { writeTo(it) }
         currentCoroutineContext().ensureActive()
         values.clear()
         values.put(MediaStore.MediaColumns.IS_PENDING, 0)
