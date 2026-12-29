@@ -1,0 +1,151 @@
+# User guide
+
+- [Sessions and agents](#sessions-and-agents)
+- [The terminal](#the-terminal)
+- [Typing on a phone](#typing-on-a-phone)
+- [Tabs, panes and windows](#tabs-panes-and-windows)
+- [Files](#files)
+- [Alerts](#alerts)
+- [Connections](#connections)
+- [Themes and looks](#themes-and-looks)
+- [Key bindings, the palette and remote control](#key-bindings-the-palette-and-remote-control)
+
+## Sessions and agents
+
+The first screen lists the sessions of every host, with search and filters.
+
+- The **eye** groups agents by what they're doing: waiting on you, working, done. Hold it for options.
+- The **+** opens a menu. Drag it onto a session to open a tab there.
+- **Undo** brings back what you closed in the last minute, one after another, whole sessions included.
+- **Pane details** in the terminal's menu shows the working directory, the grid size, what's running and any resume
+  records. Tap the directory or the block ID to copy it.
+
+## The terminal
+
+The engine is `libghostty-vt`, the core of Ghostty. It has true color, reflow, graphemes, hyperlinks, scrollback, and
+inline images and animations (Kitty graphics).
+
+- **Find** searches the whole history. You can also jump between shell prompts and drag the scroll bar.
+- **Pinch** changes the text size, or opens the tab overview if you choose that in **Settings > Terminal**.
+- **Links** are checked. Rexile asks before it opens one whose text names another site, or one that opens another app.
+  `file://` links download from the server.
+- **Links to `localhost`** open on the phone, through a port forward.
+- **With a mouse or trackpad**, drag to select, double-click a word, triple-click a line, hold Alt for a rectangle and
+  Shift to extend, and right-click for a menu. Programs that use the mouse get it.
+- **Smooth Terminal Resizing**, in **Settings > Terminal**, previews how text will wrap while the server resizes an
+  ordinary shell.
+
+### Sharing a terminal with your computer
+
+A terminal has one size at a time. While it's visible on the phone, Rexile takes the size back if another client opens
+it. Leave the terminal or put Rexile in the background to give the computer control again.
+
+## Typing on a phone
+
+- **The key bar** can be rearranged in **Settings > Keyboard > Key Bar Layout**. It has an arrow joystick, modifiers that
+  lock on a double tap, and second keys on a slide up.
+- **Suggested keys** follow the program on screen and what it's doing: approve and reject while an agent asks, model and
+  effort keys while it's idle, the right keys for git tools, editors, databases and shells. They match the server's
+  system, PowerShell included.
+- **Your own keys.** Tap **+** at the end of the suggested row. Write a key, several in a row such as `ctrl+x m`, or text
+  in quotes.
+- **The composer** floats over the terminal for long prompts and stays open after sending. It takes recent photos, the
+  camera and files.
+- **Paste a picture** and it's uploaded, with its path typed for you. On a split screen, drag a file from another app
+  onto a shell.
+- **Autocorrect** can fix recently typed text on the same line. For that, Rexile keeps up to 512 UTF-16 units in memory.
+  It forgets them when you send a separate terminal key, and turns suggestions off at password prompts it detects.
+
+## Tabs, panes and windows
+
+Phones show one pane at a time. Swipe between them, and swipe back from the first one to leave. Tablets show the
+desktop's layout.
+
+- **Arrange panes** maps the tab, to move, resize, float and zoom its panes with a thumb.
+- **New Window** in the command palette and **Move tab to new window** in the tab menu open another Android window.
+  Android decides whether it goes side by side. Closing one leaves the shells running.
+
+## Files
+
+**Browse files** in the terminal's menu searches a directory, shows hidden entries, copies or inserts a path, starts a tab
+in a folder, and saves a file or a folder archive to Downloads.
+
+On Rex 1.1.0-preview.4 you can also open a browser or a viewer in a split. **Block shortcuts** has the controls that the
+view offers.
+
+## Alerts
+
+Rexile tells you when a program needs you, fails or finishes, unless you're looking at that pane. A tap opens it. When
+Claude Code or Codex finishes, the alert has its last reply.
+
+An alert goes away once you look at the pane or the program moves on. Subagents don't send any.
+
+To get alerts when Rexile isn't open:
+
+1. Allow notifications in Android.
+2. In **Settings > Notifications**, turn on **Activity Notifications**, the kinds you want, and **Keep Connected**.
+3. Use the test alert there to see how it looks.
+
+**Keep Connected** is off by default. Without it, Rexile disconnects 20 seconds after you leave.
+
+<details>
+<summary>What happens in the background</summary>
+
+- Terminal output and previews pause as soon as Rexile goes off screen. Programs keep running on the server.
+- If you return within about a minute, Rexile usually downloads only what's missing. After that, or if a lot was printed,
+  it loads a fresh snapshot.
+- With Keep Connected on, the control connection still receives agent events. Android requires an ongoing notification for
+  this, which you can hide in the same settings.
+- While the phone sleeps, Rexile checks the connection about every 15 minutes. Without a network, it waits for one.
+- After reconnecting, it checks the latest state of the agents it knows. It can miss a state that came and went while
+  offline.
+- Alerts depend on the network and on Android keeping the service alive. Some manufacturers stop background apps early.
+
+</details>
+
+## Connections
+
+| Way in | Good for |
+| --- | --- |
+| Built-in Tailscale | Any network, with no VPN and no Tailscale app. Also works with your own control server. |
+| SSH | Servers you already reach by SSH. Supports jump hosts, SOCKS5 and HTTP proxies, imported keys, a P-256 or P-384 key in Android Keystore, and servers that ask for a code or send a link to approve the login. |
+| HTTPS or HTTP | A local network, a VPN you already use or a reverse proxy. |
+
+A host can have several addresses, tried in order. Settings suggests hosts that a connected server knows and this phone
+doesn't.
+
+After a drop, streams go on where they stopped or reload from the server's snapshot. Rexile notices a change of network at
+once and a silent connection within half a minute. It keeps trying a server that's out of reach, further and further
+apart. What you type during an outage of a few seconds is sent once the connection is back.
+
+The terminal's menu lists the ports that its programs have open, and opens one on the phone through a forward.
+
+## Themes and looks
+
+**Settings > Themes** has 824 themes and an editor, and imports Ghostty and iTerm themes.
+
+With **Match Rex on Your Computer** on, Rexile takes the theme of Rex on your computer each time it connects or comes back
+to the front, light or dark mode included.
+
+- It reads the colors of a terminal that the computer shows, so Rex has to have one open there.
+- A theme from the collection gets its name back. Any other becomes a custom theme named after the computer.
+- The theme for the other mode arrives once the computer switches to it.
+- With several hosts, the first in the list where a computer has a terminal decides.
+- Choosing a theme yourself turns this off.
+
+You can also import fonts, pick one of nine cursor trails, add home screen shortcuts and change the app's icon.
+
+## Key bindings, the palette and remote control
+
+Rexile's actions have the names that Rex uses, so `rex.bind` in the server's `init.lua` works here too: sequences such as
+`ctrl+b>c`, key modes and Lua functions, on hardware keyboards and on the screen's. Your `rex.action`s are in the command
+palette, and `rex.ui` prompts open on the phone.
+
+With **Remote Control** on, your computer can drive the app:
+
+```sh
+rex -C PHONE actions                                               # every action, with its arguments
+rex -C PHONE do client.setting.terminal.cursor.shader value=comet  # change a setting
+```
+
+`PHONE` is the phone's label or client ID. Remote Control is off by default.

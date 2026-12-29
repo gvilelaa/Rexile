@@ -115,7 +115,7 @@ isolated emulator, pass `-e captureWorkspace true` to that test. Images stay in 
 
 ## Reproduce the checks
 
-Run the [build and test steps](../README.md#test) on an isolated emulator. The integration run used Android 16
+Run the [build and test steps](testing.md) on an isolated emulator. The integration run used Android 16
 (API 36, x86_64), separate Linux Rex processes and a throwaway SSH server. To target one emulator when other
 devices are attached, install the debug and test APKs with `adb -s SERIAL install -r` and run the following,
 replacing SERIAL and PORT with the emulator serial and the local server port.
