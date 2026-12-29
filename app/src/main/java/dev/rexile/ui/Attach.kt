@@ -128,7 +128,7 @@ fun AttachSheet(onClose: () -> Unit, onPicked: (List<Uri>) -> Unit) {
             Column(Modifier.padding(horizontal = 16.dp).padding(top = 12.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).background(rx.control)) {
                 SheetRow(Glyphs.Camera, "Camera") { if (granted(context, Manifest.permission.CAMERA)) shoot() else askCamera.launch(Manifest.permission.CAMERA) }
                 RowDivider(52.dp)
-                SheetRow(Glyphs.Image, "Photo Library") { library.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
+                SheetRow(Glyphs.Image, "Photo library") { library.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) }
                 RowDivider(52.dp)
                 SheetRow(Glyphs.File, "Add files") { documents.launch(arrayOf("*/*")) }
             }

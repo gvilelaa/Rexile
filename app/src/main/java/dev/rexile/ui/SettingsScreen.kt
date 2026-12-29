@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.rexile.core.count
 import dev.rexile.BuildConfig
 import dev.rexile.Notifier
 import dev.rexile.R
@@ -77,7 +78,7 @@ private val index = listOf(
     Found("Label", "general", "device name client"), Found("Remote Control", "general", "automation cli rex do"), Found("App Icon", "general"),
     Found("Setup Guide", GUIDE, "onboarding welcome tour help start"), Found("Notifications", "notifications", "alerts blocked error done sound"), Found("Terminal Notifications", "notifications", "osc 9 777"),
     Found("Keep Connected", "notifications", "background service notifications"), Found("Activity Notifications", "notifications", "alerts agents"),
-    Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Active Pane Edges", "interface", "border highlight color focus tablet"), Found("Autobalance Splits", "interface", "panes even"), Found("Animation Style", "interface", "motion panes"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
+    Found("Color Scheme", "interface", "dark light auto"), Found("Tint with Theme", "interface"), Found("Closing Last Tab", "interface"), Found("Highlight Active Pane Edges", "interface", "border highlight color focus tablet"), Found("Autobalance Splits", "interface", "panes even"), Found("Animation Style", "interface", "motion panes"), Found("Opening Animation", "interface", "splash"), Found("Match Program Backgrounds", "interface"),
     Found("Themes", "themes", "colors ghostty iterm import palette"), Found("Match Rex on Your Computer", "themes", "sync follow mac theme"), Found("Terminal Font", "terminal", "iosevka jetbrains geist import"), Found("Font Size", "terminal"), Found("Line Height", "terminal"),
     Found("Improve Text Contrast", "terminal"), Found("Force Theme Palette for Text", "terminal"), Found("Bold Text Uses Bright Colors", "terminal"), Found("Cursor Style", "terminal", "block bar underline"),
     Found("Blink Speed", "terminal", "cursor"), Found("Cursor Shader", "terminal", "trail effect warp comet blaze rainbow"), Found("Smooth Scrolling", "terminal"), Found("Smooth Terminal Resizing", "terminal", "reflow preview"), Found("Pinch", "terminal", "zoom gesture two fingers"), Found("Fit Terminals to This Screen", "terminal", "resize size"),
@@ -159,7 +160,7 @@ private fun General(c: Controller, s: Settings, set: ((Settings) -> Settings) ->
     Group(footer = "The label is how this phone appears to Rex servers and in rex client ls.") {
         ToggleRow("Remote Control", s.remoteControl, "Let your other Rex clients run actions in this app, as with rex do") { v -> set { it.copy(remoteControl = v) } }
     }
-    Group("App icon") {
+    Group("App Icon") {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             icons.forEach { (id, icon) ->
                 val on = s.appIcon == id
@@ -212,11 +213,11 @@ private fun NotificationsPage(c: Controller, s: Settings, set: ((Settings) -> Se
         ToggleRow("Keep Connected", s.keepConnected, "Needed for notifications while you’re away. Uses more battery.") { v -> set { it.copy(keepConnected = v) } }
         if (s.keepConnected) {
             RowDivider()
-            SettingRow("Hide the connection notice", "Turn off its category in Android", onClick = { openChannel(Notifier.CONNECTION) })
+            SettingRow("Hide the connection notice", "Turn off the Connection category in Android’s settings", onClick = { openChannel(Notifier.CONNECTION) })
         }
     }
     Group("On this phone") {
-        SettingRow("Send a test", "See how an alert arrives", chevron = false, onClick = { if (access.enabled) c.graph.notifier.sample() else access.request() })
+        SettingRow("Send a test alert", "See how it looks on this phone", chevron = false, onClick = { if (access.enabled) c.graph.notifier.sample() else access.request() })
         RowDivider()
         SettingRow("Sounds and pop-ups", "In Android’s settings, for each kind", onClick = access.openSettings)
     }
@@ -264,7 +265,7 @@ private fun Interface(s: Settings, set: ((Settings) -> Settings) -> Unit) {
         RowDivider()
         SegmentRow("Animation Style", PaneMotion.entries.map { it to it.name }, s.paneMotion) { v -> set { it.copy(paneMotion = v) } }
     }
-    Group("Closing the last tab") {
+    Group("Closing Last Tab") {
         ChoiceRows(listOf(CloseLastTab.CloseSession to "Closes the session", CloseLastTab.KeepSession to "Keeps the session open, with no tabs"), s.closeLastTab) { v -> set { it.copy(closeLastTab = v) } }
     }
 }
@@ -330,7 +331,7 @@ private fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
             section("Your themes", own)
             section("Popular", known)
             section("All themes", rest)
-            if (all != null && list.isEmpty()) item { Text("No theme is called that.", Modifier.padding(16.dp), color = rx.secondary) }
+            if (all != null && list.isEmpty()) item { Text("No theme matches that search.", Modifier.padding(16.dp), color = rx.secondary) }
         }
     }
 }
@@ -427,7 +428,7 @@ fun ThemeEditorScreen(c: Controller, at: Screen.ThemeEditor) {
     fun done() {
         val clash = c.graph.themes().any { it.name == draft.name && (at.duplicate || it.name != at.name) }
         if (draft.name.isEmpty() || clash) {
-            c.toast(if (clash) "Another theme has that name" else "Give the theme a name")
+            c.toast(if (clash) "Another theme already has that name" else "Give the theme a name")
             return
         }
         c.graph.store.themes.update { l -> if (at.duplicate) l + draft else l.map { if (it.name == at.name) draft else it } }
@@ -484,7 +485,7 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
             withContext(Dispatchers.IO) { r.openInputStream(uri)!!.use { i -> file.outputStream().use { i.copyTo(it) } } }
             if (runCatching { android.graphics.fonts.Font.Builder(file).build() }.isFailure) {
                 file.delete()
-                throw IllegalArgumentException("Android can’t read that font.")
+                throw IllegalArgumentException("Android can’t read that font. Try another .ttf or .otf file.")
             }
             Fonts.forget(file.nameWithoutExtension)
             fonts = Fonts.names(dir)
@@ -506,7 +507,7 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
         RowDivider()
         ToggleRow("Force Theme Palette for Text", s.forcePalette, "Use the nearest theme color for every text color") { v -> set { it.copy(forcePalette = v) } }
     }
-    Group("Bold text uses bright colors") {
+    Group("Bold Text Uses Bright Colors") {
         ChoiceRows(listOf(BoldBrightPref.Off to "Never", BoldBrightPref.Always to "Always", BoldBrightPref.LightThemes to "In light themes", BoldBrightPref.DarkThemes to "In dark themes"), s.boldBright) { v -> set { it.copy(boldBright = v) } }
     }
     Group("Cursor") {
@@ -530,7 +531,7 @@ private fun TerminalPage(c: Controller, s: Settings, set: ((Settings) -> Setting
         SegmentRow("Pinch", listOf(PinchPref.TextSize to "Text size", PinchPref.Overview to "Tab overview"), s.pinch) { v -> set { it.copy(pinch = v) } }
         RowDivider()
         ToggleRow("Smooth Terminal Resizing", s.smoothResize, "Preview wrapped text while the server catches up") { v -> set { it.copy(smoothResize = v) } }
-        ToggleRow("Fit Terminals to This Screen", s.resizeOnOpen, "Off keeps the desktop’s size and scales it down") { v -> set { it.copy(resizeOnOpen = v) } }
+        ToggleRow("Fit Terminals to This Screen", s.resizeOnOpen, "When off, keeps the desktop’s size and scales it down") { v -> set { it.copy(resizeOnOpen = v) } }
         RowDivider()
         ToggleRow("Prefer Generated Titles", s.generatedTitles, "Show the program and its folder instead of shell titles") { v -> set { it.copy(generatedTitles = v) } }
     }
@@ -550,7 +551,7 @@ private fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go:
         ToggleRow("Open Keyboard Manually", s.manualKeyboard, "Tapping a terminal leaves the keyboard closed") { v -> set { it.copy(manualKeyboard = v) } }
     }
     Group("Key bar") {
-        SettingRow("Key Bar Layout", value = "${s.barKeys.size} keys", onClick = { go("keybar") })
+        SettingRow("Key Bar Layout", value = count(s.barKeys.size, "key"), onClick = { go("keybar") })
         RowDivider()
         SettingRow("Shortcut Groups", value = "${s.shortcutGroups.size}", onClick = { go("groups") })
         RowDivider()
@@ -577,7 +578,7 @@ private fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go:
         RowDivider()
         SliderRow("Key Repeat Interval", s.keyRepeatInterval.toFloat(), 15f..200f, 36, { "${it.toInt()} ms" }) { v -> set { it.copy(keyRepeatInterval = v.toInt()) } }
         RowDivider()
-        ToggleRow("Repeat Held Letters", s.repeatLetters, "Off repeats only keys such as arrows and delete") { v -> set { it.copy(repeatLetters = v) } }
+        ToggleRow("Repeat Held Letters", s.repeatLetters, "When off, only keys such as arrows and Delete repeat") { v -> set { it.copy(repeatLetters = v) } }
     }
 }
 
@@ -701,7 +702,7 @@ private fun GroupsPage(c: Controller, s: Settings, set: ((Settings) -> Settings)
     }
     if (naming) TextDialog("New group", "", "Name", "Add", { naming = false }) { n -> set { it.copy(shortcutGroups = it.shortcutGroups + ShortcutGroup(name = n, items = emptyList())) } }
     adding?.let { id ->
-        TextDialog("Add a shortcut", "", "ctrl+x, f5, or “/review⏎ for text", "Add", { adding = null }) { v ->
+        TextDialog("Add a shortcut", "", "ctrl+x, f5, /review or “yes⏎”", "Add", { adding = null }) { v ->
             // A leading quote means text, and a trailing return sign presses Enter after it.
             val quoted = v.startsWith("“") || v.startsWith("\"") || v.startsWith("/")
             val enter = v.endsWith("⏎") || v.startsWith("/")
@@ -926,7 +927,7 @@ private fun DeveloperPage(c: Controller, s: Settings, set: ((Settings) -> Settin
         hubs.forEach { h ->
             val st by h.state.collectAsStateWithLifecycle()
             RowDivider()
-            SettingRow(h.host.name, listOfNotNull(st.link.name, st.route, st.error, "${st.drops} drops", h.clientId).joinToString("\n"))
+            SettingRow(h.host.name, listOfNotNull(st.link.name, st.route, st.error, count(st.drops, "drop"), h.clientId).joinToString("\n"))
         }
     }
 }
@@ -954,12 +955,12 @@ private fun DiagnosticsPage(c: Controller) {
             RowDivider()
             SettingRow("Server", st.apiRevision?.let { "API revision $it" }, value = st.serverVersion?.let { "Rex $it" } ?: "Unknown")
             RowDivider()
-            SettingRow("Holding", value = "${st.order.size} sessions, ${st.blocks.size} terminals")
+            SettingRow("Holding", value = "${count(st.order.size, "session")}, ${count(st.blocks.size, "terminal")}")
             RowDivider()
-            SettingRow("Dropped", value = "${st.drops} times")
+            SettingRow("Connection Drops", value = "${st.drops}")
             keys?.let { k ->
                 RowDivider()
-                SettingRow("Config file", k.path, value = if (k.problems.isEmpty()) null else "${k.problems.size} problems", onClick = { c.push(Screen.Settings("shortcuts")) })
+                SettingRow("Config file", k.path, value = if (k.problems.isEmpty()) null else count(k.problems.size, "problem"), onClick = { c.push(Screen.Settings("shortcuts")) })
             }
             RowDivider()
             SettingRow("Reconnect", chevron = false, onClick = { h.restart() })

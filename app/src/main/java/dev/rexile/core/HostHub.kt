@@ -418,7 +418,7 @@ class HostHub(
         val good = lastGood
         // The one that worked last goes first, still ahead of the other ways to that same address and never beside them.
         val choices = router.choices(host).map { ways -> if (good in ways) listOfNotNull(good) + (ways - good!!) else ways }.sortedByDescending { good in it }
-        if (choices.isEmpty()) throw IllegalArgumentException("This host has no address.")
+        if (choices.isEmpty()) throw IllegalArgumentException("This host has no address. Edit the host to add one.")
         val won = CompletableDeferred<Pair<Route, ControlConnection>?>()
         val failures = arrayOfNulls<Throwable>(choices.size)
         val jobs = ArrayList<Job>()
@@ -450,7 +450,7 @@ class HostHub(
         launch {
             jobs.joinAll()
             // The first address says the most: later ones are usually guesses.
-            won.completeExceptionally(failures.firstOrNull { it is RexException && it.code == "forbidden" || it is SignInRefused || it is TailnetBlocked } ?: failures.firstNotNullOfOrNull { it } ?: IllegalStateException("Couldn’t connect."))
+            won.completeExceptionally(failures.firstOrNull { it is RexException && it.code == "forbidden" || it is SignInRefused || it is TailnetBlocked } ?: failures.firstNotNullOfOrNull { it } ?: IllegalStateException("Couldn’t connect. Check the address and that Rex is running."))
         }
         var taken = false
         try {
@@ -925,7 +925,7 @@ class HostHub(
         // Bootstrap itself needs attachLock before it can publish the live connection.
         val connection = awaitLive()
         attachLock.withLock {
-            if (live.value !== connection) throw RexException("offline", "The connection changed.")
+            if (live.value !== connection) throw RexException("offline", "The connection changed. Try again.")
             if (sessionId !in attached) {
                 connection.conn.call("session.attach") { put("session_id", sessionId) }
                 attached += sessionId
@@ -938,7 +938,7 @@ class HostHub(
         put("block_id", blockId)
         put("data_ref_id", ref)
         put("subprotocol", protocol)
-    }.str("ticket") ?: throw RexException("internal", "The server gave no ticket.")
+    }.str("ticket") ?: throw RexException("internal", "The server didn’t open the stream.")
 
     fun reply(callId: String, result: JsonElement? = null, errorCode: String? = null, message: String? = null) {
         post("client.reply") {
@@ -1125,7 +1125,7 @@ class HostHub(
         val stand = call("session.new_window") {
             put("session_id", sessionId)
             putJsonObject("layout") { putJsonObject("block") { put("flavor", SHELL_FLAVOR) } }
-        }.arr("block_ids").firstString() ?: throw RexException("internal", "The server made no tab.")
+        }.arr("block_ids").firstString() ?: throw RexException("internal", "The server didn’t create a tab.")
         try {
             moveBlock(sessionId, blockId, stand, Side.Left)
         } finally {

@@ -169,7 +169,7 @@ fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, in
                 if (c.current == Screen.Terminal(hub.host.id, sessionId, pane) && text.isEmpty() && files.isEmpty()) onSent()
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                error = e.message ?: "That couldn’t be sent."
+                error = e.message ?: "Couldn’t send that. Try again."
             } finally {
                 progress = null
             }

@@ -176,7 +176,7 @@ open class MainActivity : ComponentActivity() {
             graph.hubs.value.firstOrNull { it.state.value.link == LinkState.Online }?.let { return@attempt f(it) }
             delay(100)
         }
-        throw IllegalStateException("No host is connected.")
+        throw IllegalStateException("No host is online. Check your hosts and try again.")
     }
 }
 

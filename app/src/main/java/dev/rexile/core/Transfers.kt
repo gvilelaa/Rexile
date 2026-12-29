@@ -59,7 +59,7 @@ suspend fun HostHub.upload(sessionId: String, blockId: String, items: List<Uploa
         try {
             item.open().use { input -> channel.sendAll(input) { progress(((before + it).toFloat() / total).coerceAtMost(1f)) } }
             val code = channel.closed.await()
-            if (code != 1000) throw IOException("The upload of ${item.name} failed ($code).")
+            if (code != 1000) throw IOException("Couldn’t upload ${item.name} ($code). Try again.")
         } finally {
             channel.drop()
         }
@@ -117,7 +117,7 @@ suspend fun HostHub.downloadFolder(sessionId: String, blockId: String, path: Str
                 put("recursive", true)
             }
         }
-        if (r.int("roots") != 1) throw IOException("Expected a single folder.")
+        if (r.int("roots") != 1) throw IOException("Choose a single folder.")
         val ticket = r.str("ticket") ?: throw IOException("The server didn’t open that folder.")
         val name = path.trimEnd('/').substringAfterLast('/') + ".tar"
         receiveDownload(ticket, name, path, dir, r.long("size"), true, progress)
@@ -198,7 +198,7 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
         lock.lock()
         try {
             tunnel?.takeIf { !fresh }?.let { return it }
-            val session = hub.state.value.order.firstOrNull() ?: throw RexException("not_found", "Port forwarding needs an open session on the host.")
+            val session = hub.state.value.order.firstOrNull() ?: throw RexException("not_found", "Open a session on this host to forward ports.")
             hub.ensureAttached(session)
             val block = hub.call("session.new_block") {
                 put("session_id", session)

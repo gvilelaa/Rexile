@@ -488,7 +488,7 @@ private fun folderEntries(c: Controller, p: Controller.Place?, page: PalettePage
         failed || prefixFailed -> "Couldn’t read this folder"
         l == null -> return listOf(Entry("Reading folder…", icon = Glyphs.Folder, stay = true) {})
         l.status == "missing" -> "Folder no longer exists"
-        l.status == "denied" -> "Access denied"
+        l.status == "denied" -> "You don’t have access to this folder"
         l.status == "not_dir" -> "This isn’t a folder"
         l.status != "ok" || l.path.isEmpty() -> "Folder unavailable"
         else -> null
@@ -501,7 +501,7 @@ private fun folderEntries(c: Controller, p: Controller.Place?, page: PalettePage
     val here = browserPath(l.path)
     val section = dev.rexile.core.plainText(dev.rexile.core.shortenHome(here, browserPath(l.home)))
     fun insert(path: String) {
-        if (c.terminal?.target?.blockId != p.pane.blockId || c.place()?.hub !== p.hub) return c.toast("The active pane changed.")
+        if (c.terminal?.target?.blockId != p.pane.blockId || c.place()?.hub !== p.hub) return c.toast("The active pane changed. Try again.")
         if (!insertable(path)) return c.toast("This name contains characters that can’t be typed safely.")
         c.terminal?.send(quote(path))
     }

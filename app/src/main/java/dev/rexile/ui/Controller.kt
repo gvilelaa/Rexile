@@ -12,6 +12,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.*
 import androidx.core.content.FileProvider
+import dev.rexile.core.count
 import dev.rexile.Graph
 import dev.rexile.core.*
 import dev.rexile.data.ColorSchemePref
@@ -142,7 +143,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     private suspend fun transferring(label: String, run: suspend ((Float) -> Unit) -> Unit) {
         if (transferJob != null) {
-            say("Finish the current transfer first.")
+            say("Wait for the current transfer to finish.")
             return
         }
         transferJob = currentCoroutineContext()[Job]
@@ -282,7 +283,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
             snackbar.showSnackbar("The server took too long to answer.")
         } catch (e: Exception) {
-            snackbar.showSnackbar(e.message ?: "That didn’t work.")
+            snackbar.showSnackbar(e.message ?: "That didn’t work. Try again.")
         }
     }
 
@@ -536,7 +537,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     fun openLink(hub: HostHub, link: String, sessionId: String? = null, blockId: String? = null, shown: String? = null) {
         when (val kind = LinkPolicy.sort(link, shown)) {
             is LinkPolicy.Kind.Rex -> handle(kind.link)
-            is LinkPolicy.Kind.File -> if (sessionId != null && blockId != null) downloadFile(hub, sessionId, blockId, kind.path) else say("Rexile needs to know which terminal that file belongs to.")
+            is LinkPolicy.Kind.File -> if (sessionId != null && blockId != null) downloadFile(hub, sessionId, blockId, kind.path) else say("To download that file, open its link from the terminal it’s in.")
             LinkPolicy.Kind.Web -> attempt { browse(Uri.parse(graph.localize(hub, link))) }
             LinkPolicy.Kind.Disguised -> confirm = Confirm("This link goes somewhere else", "Its text says\n$shown\n\nIt opens\n$link", "Open anyway") { attempt { browse(Uri.parse(graph.localize(hub, link))) } }
             LinkPolicy.Kind.Mail -> launch(Intent(Intent.ACTION_SENDTO, Uri.parse(link)))
@@ -595,14 +596,14 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         graph.hubs.value.forEach { h ->
             val st = h.state.value
             appendLine()
-            appendLine("${h.host.name}: ${st.link}${if (h.host.enabled) "" else ", turned off"}, ${st.drops} drops")
+            appendLine("${h.host.name}: ${st.link}${if (h.host.enabled) "" else ", turned off"}, ${count(st.drops, "drop")}")
             st.route?.let { appendLine("  route: $it") }
             st.serverVersion?.let { appendLine("  server: Rex $it") }
             st.apiRevision?.let { appendLine("  negotiated API revision: $it") }
             h.clientId?.let { appendLine("  client: $it") }
             st.error?.let { appendLine("  error: $it") }
-            appendLine("  ${st.order.size} sessions, ${st.views.values.sumOf { it.tabs.size }} tabs, ${st.blocks.size} terminals")
-            h.keymap.value?.let { k -> appendLine("  config: ${k.path ?: "none"}, ${k.bindings.size} bindings, ${k.problems.size} problems") }
+            appendLine("  ${count(st.order.size, "session")}, ${count(st.views.values.sumOf { it.tabs.size }, "tab")}, ${count(st.blocks.size, "terminal")}")
+            h.keymap.value?.let { k -> appendLine("  config: ${k.path ?: "none"}, ${count(k.bindings.size, "binding")}, ${count(k.problems.size, "problem")}") }
         }
     }.trimEnd()
 
@@ -902,7 +903,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.scroll.pages", "Scroll by Pages", "Terminal", enabled = inTerminal, hidden = true, repeats = true, args = listOf(Arg("count", Arg.Type.Number, required = true, about = "How many pages to scroll, where 0.5 is half a page. Negative scrolls back through the scrollback."))) { a -> terminal?.scroll(ScrollTo.Pages(a?.get("count")?.double()?.toFloat() ?: 0f)) }
             add("pane.send_key", "Send Key", "Terminal", enabled = inTerminal, hidden = true, repeats = true, args = listOf(Arg("key", words, required = true, about = "The key to send, written the way a key binding is, such as ctrl+u."))) { a ->
                 val key = a?.str("key").orEmpty()
-                terminal?.key(KeyInput.parse(key) ?: throw Refusal("$key isn’t a key."))
+                terminal?.key(KeyInput.parse(key) ?: throw Refusal("“$key” isn’t a key Rexile knows."))
             }
             add("terminal.send", "Send Text", "Terminal", enabled = inTerminal, hidden = true, args = listOf(Arg("text", words, required = true))) { a -> terminal?.send(a?.str("text").orEmpty()) }
             add("$TERMINAL.clear", "Clear Terminal", "Terminal", "scrollback erase", shell, run = at { p -> attempt { p.hub.terminal(p.session.id, p.pane.blockId, "clear") } })

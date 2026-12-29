@@ -85,7 +85,7 @@ class ControlConnection private constructor(
         when (m.str("type")) {
             "welcome" -> {
                 if (m.str("protocol") != CONTROL_PROTOCOL) {
-                    fail(RexException("protocol", "This server speaks ${m.str("protocol")}, not $CONTROL_PROTOCOL."))
+                    fail(RexException("protocol", "This server uses ${m.str("protocol")}, but Rexile needs $CONTROL_PROTOCOL."))
                     webSocket.cancel()
                     return
                 }
@@ -104,7 +104,7 @@ class ControlConnection private constructor(
                 val err = m.obj("error")
                 if (err != null) {
                     d.completeExceptionally(
-                        RexException(err.str("code") ?: "internal", err.str("message") ?: "The request failed.", err.int("status") ?: 0),
+                        RexException(err.str("code") ?: "internal", err.str("message") ?: "The server couldn’t complete the request.", err.int("status") ?: 0),
                     )
                 } else {
                     d.complete(m["payload"] as? JsonObject ?: JsonObject(emptyMap()))

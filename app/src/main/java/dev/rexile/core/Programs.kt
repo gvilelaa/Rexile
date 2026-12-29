@@ -311,6 +311,9 @@ fun activityLabel(s: ActivityState, kind: String? = null): String = when (s) {
     ActivityState.Idle -> "Idle"
 }
 
+/** A number with its noun: "1 drop", "2 drops". */
+fun count(n: Int, noun: String) = "$n $noun${if (n == 1) "" else "s"}"
+
 fun ago(at: Long, now: Long = System.currentTimeMillis()): String {
     if (at <= 0) return ""
     val s = (now - at) / 1000
