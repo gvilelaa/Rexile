@@ -428,7 +428,7 @@ private fun LineView(c: Controller, l: Line, drag: NewDrag, desk: AskDesk, find:
         is Line.Stale -> StaleHost(c, l.hub, l.st, motion)
         is Line.Empty -> {
             val settings by c.graph.settings.collectAsStateWithLifecycle()
-            EmptyHost(c, l.hub, l.st, settings, motion)
+            if (l.small) SmallEmptyHost(c, l.hub, l.st, settings, motion) else EmptyHost(c, l.hub, l.st, settings, motion)
         }
         is Line.Group -> GroupHeader(l.show.label, l.number, l.collapsed, { toggle(c, "group:${l.show.label}") }, motion)
         is Line.Session -> SessionHeader(c, l.hub, l.s, l.order, l.collapsed, l.calls, l.folder, l.tabs, drag.over == l.key, motion.dropTarget(drag, l.key, says = into(l.s)) { c.newTab(l.hub, l.s.id, l.folder) })
@@ -464,7 +464,7 @@ private sealed interface Line {
     data class Host(val hub: HostHub, val st: HostState) : Line { override val key get() = "h:${hub.host.id}" }
     data class Loading(val hub: HostHub) : Line { override val key get() = "l:${hub.host.id}" }
     data class Stale(val hub: HostHub, val st: HostState) : Line { override val key get() = "o:${hub.host.id}" }
-    data class Empty(val hub: HostHub, val st: HostState) : Line { override val key get() = "e:${hub.host.id}" }
+    data class Empty(val hub: HostHub, val st: HostState, val small: Boolean) : Line { override val key get() = "e:${hub.host.id}" }
     data class Group(val show: Show, val number: Int, val collapsed: Boolean) : Line { override val key get() = "g:${show.name}" }
 
     /** Two hosts can lead to the same server, so a session's ID alone may repeat. */
@@ -489,10 +489,10 @@ internal fun toggle(c: Controller, key: String) = c.graph.store.updateSettings {
 private val HostState.stale get() = views.isNotEmpty() && (link == LinkState.Failed || link == LinkState.Off)
 
 /** What to say of a host that has nothing to list. */
-private fun without(hub: HostHub, st: HostState): Line? = when {
+private fun without(hub: HostHub, st: HostState, several: Boolean): Line? = when {
     st.views.isNotEmpty() -> null
     st.link == LinkState.Connecting || st.link == LinkState.Reconnecting && st.error == null -> Line.Loading(hub)
-    else -> Line.Empty(hub, st)
+    else -> Line.Empty(hub, st, several)
 }
 
 private fun nothing(find: Finder, otherwise: String, more: String?) = when {
@@ -508,7 +508,7 @@ private fun bySession(states: List<SessionRows>, settings: Settings, find: Finde
         if (find.host != null && hub.host.id != find.host) continue
         val here = size
         if (st.stale && !filtered) add(Line.Stale(hub, st))
-        if (!filtered) without(hub, st)?.let { add(it) }
+        if (!filtered) without(hub, st, several)?.let { add(it) }
         for ((s, tabs) in sessions) {
             val rows = if (!filtered) tabs else tabs.filter { it.matches(find.query, s.label) && (find.show == Show.All || it.status != null && groupOf(it.state) == find.show) }
             if (rows.isEmpty() && filtered) continue
@@ -543,7 +543,7 @@ private fun byPriority(states: List<SessionRows>, settings: Settings, find: Find
         }
     }.sortedByDescending { it.row.status?.updatedAt }
     return buildList {
-        if (find.plain) states.forEach { (hub, st) -> if (find.host == null || hub.host.id == find.host) (if (st.stale) Line.Stale(hub, st) else without(hub, st)?.takeIf { it is Line.Loading || !several })?.let { add(it) } }
+        if (find.plain) states.forEach { (hub, st) -> if (find.host == null || hub.host.id == find.host) (if (st.stale) Line.Stale(hub, st) else without(hub, st, several)?.takeIf { it is Line.Loading || !several })?.let { add(it) } }
         for (group in listOf(Show.Waiting, Show.Working, Show.Done)) {
             if (find.show != Show.All && find.show != group) continue
             val rows = agents.filter { groupOf(it.row.state) == group }

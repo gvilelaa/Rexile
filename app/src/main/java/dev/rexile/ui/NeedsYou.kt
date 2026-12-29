@@ -53,13 +53,15 @@ internal fun asks(states: List<SessionRows>, generated: Boolean, several: Boolea
     }
 }.sortedWith(compareBy({ it.failed }, { it.status.updatedAt }))
 
-/** What's kept about the agents that wait: which one is open, which were put aside, and those just answered. */
+/** The failures that were put aside, wherever that was done, until they say something new. */
+private val aside = mutableStateMapOf<String, Long>()
+
+/** What a screen keeps about the agents that wait: which one is open, and those just answered. */
 @Stable
 internal class AskDesk(private val scope: CoroutineScope) {
     /** The one that someone opened. Without a choice it's the first. */
     var open by mutableStateOf<String?>(null)
     var all by mutableStateOf(false)
-    private val aside = mutableStateMapOf<String, Long>()
     private val held = mutableStateListOf<Ask>()
 
     fun dismiss(a: Ask) { aside[a.key] = a.status.updatedAt }

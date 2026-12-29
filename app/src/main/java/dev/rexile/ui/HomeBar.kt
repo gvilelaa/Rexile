@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -263,11 +262,13 @@ private fun Views(c: Controller, activity: Boolean, needs: Int, states: List<Ses
 private fun ViewTab(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit, onHold: () -> Unit, badge: @Composable RowScope.() -> Unit = {}) {
     val source = remember { MutableInteractionSource() }
     val ink by animateColorAsState(if (on) rx.content else rx.secondary, moving(Motion.tint()), label = "view")
+    // Two names side by side have one size, and only so much room to grow in.
+    val size = with(androidx.compose.ui.platform.LocalDensity.current) { minOf(13.5.sp.toPx(), 14.5.dp.toPx()).toSp() }
     Row(
         modifier.fillMaxHeight().clip(CircleShape).combinedClickable(source, null, role = Role.Tab, onLongClickLabel = "Options for agents", onLongClick = onHold, onClick = onClick).semantics { selected = on }.padding(horizontal = 4.dp),
         Arrangement.Center, Alignment.CenterVertically,
     ) {
-        Text(label, Modifier.weight(1f, fill = false).springy(source, 0.93f), color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp), maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(9.sp, 13.5.sp, 0.5.sp))
+        Text(label, Modifier.weight(1f, fill = false).springy(source, 0.93f), color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = size), maxLines = 1, softWrap = false)
         badge()
     }
 }

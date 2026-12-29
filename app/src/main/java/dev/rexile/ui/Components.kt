@@ -300,11 +300,11 @@ class MenuScope(private val close: () -> Unit) {
             if (leading != null || icon != null) Box(Modifier.springy(source, 0.82f).padding(end = 13.dp).size(20.dp), contentAlignment = Alignment.Center) {
                 if (leading != null) leading() else icon?.let { Icon(it, null, Modifier.size(18.dp), tint = if (danger) rx.danger else rx.secondary) }
             }
-            Column(Modifier.weight(1f, fill = false)) {
+            Column(Modifier.weight(1f, fill = more)) {
                 Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (more || keys != null && hasKeyboard()) Spacer(Modifier.weight(1f).widthIn(min = 14.dp))
+            if (!more && keys != null && hasKeyboard()) Spacer(Modifier.weight(1f).widthIn(min = 14.dp))
             if (more) Icon(Glyphs.ChevronRight, null, Modifier.size(16.dp), tint = rx.tertiary) else if (keys != null && hasKeyboard()) Keycaps(keys)
         }
     }

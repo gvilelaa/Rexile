@@ -313,7 +313,10 @@ private fun PullAway(free: () -> Boolean, onClose: () -> Unit, content: @Composa
                     if (!now()) return@awaitEachGesture
                     val speed = VelocityTracker()
                     var past = 0f
-                    val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, over -> if (over < 0) { change.consume(); past = over } } ?: return@awaitEachGesture
+                    // After a long press it's the grid's, to move the card to another place.
+                    val drag = awaitVerticalTouchSlopOrCancellation(down.id) { change, over ->
+                        if (over < 0 && change.uptimeMillis - down.uptimeMillis < viewConfiguration.longPressTimeoutMillis) { change.consume(); past = over }
+                    } ?: return@awaitEachGesture
                     var was = false
                     fun to(d: Float) {
                         // Pulled the wrong way it only gives a little.

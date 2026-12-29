@@ -183,6 +183,36 @@ internal fun LoadingHost(name: String, modifier: Modifier) = Column(modifier.fil
     }
 }
 
+/** [EmptyHost] in a line or two, for one host among several, whose trouble isn't what someone came for. */
+@Composable
+internal fun SmallEmptyHost(c: Controller, hub: HostHub, st: HostState, settings: Settings, modifier: Modifier) = Column(
+    modifier.fillMaxWidth().padding(top = 8.dp).clip(MaterialTheme.shapes.large).background(rx.card).padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+) {
+    val on = hub.host.enabled
+    val network by c.graph.network.collectAsStateWithLifecycle()
+    val failed = on && st.link != LinkState.Online && st.link != LinkState.Off
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Mascot(46.dp, mood = if (st.link == LinkState.Online) Mood.Calm else Mood.Asleep)
+        Column(Modifier.padding(horizontal = 13.dp).weight(1f)) {
+            Text(if (!on) "This host is off." else if (st.link == LinkState.Online) "No sessions yet" else if (st.link == LinkState.Off) "Paused" else if (network) "Can’t connect" else "No internet connection", style = MaterialTheme.typography.titleSmall)
+            val more = if (failed) st.error else if (st.link == LinkState.Online) "Start one and it keeps running here" else null
+            if (more != null) Text(more, Modifier.padding(top = 1.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        }
+        when {
+            !on -> BigButton("Turn on", { c.graph.store.putHost(hub.host.copy(enabled = true)) }, main = false, height = 42.dp)
+            st.link == LinkState.Online -> BigButton("Start", { c.newSessionOn = hub }, main = false, height = 42.dp)
+            st.link == LinkState.Off -> BigButton("Connect", { hub.restart() }, main = false, height = 42.dp)
+        }
+    }
+    if (failed) FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        BigButton("Try again", { hub.restart() }, height = 42.dp, main = false, icon = Glyphs.Refresh, busy = st.link != LinkState.Failed)
+        // Only Tailscale's own control server has this page.
+        if (st.blockedByRules && settings.tailscaleControlUrl.isBlank()) BigButton("Access rules", { c.visit("https://login.tailscale.com/admin/acls") }, main = false, height = 42.dp)
+        BigButton("Edit host", { c.push(Screen.HostEditor(hub.host.id)) }, main = false, height = 42.dp)
+        if (hub.host.addresses.any(c.graph::needsTailscale) && !settings.tailscaleEnabled) BigButton("Tailscale", { c.push(Screen.Settings("tailscale")) }, main = false, height = 42.dp)
+    }
+}
+
 /** What there is of a host without sessions: how to get some, or how to get to it. */
 @Composable
 internal fun EmptyHost(c: Controller, hub: HostHub, st: HostState, settings: Settings, modifier: Modifier) = Column(
