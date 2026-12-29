@@ -97,6 +97,23 @@ class ProtocolTest {
         assertNull(BlockInfo(statuses = mapOf("c" to s("c", ActivityState.Idle, 20))).status)
     }
 
+    /** Records as Claude Code 2.1.358 reports them. */
+    private fun claude(root: String, helper: String = "working") = BlockInfo(
+        statuses = listOf(
+            """{"app":"claude-code","effective_app":"claude-code","updated_at":"2026-12-29T14:18:47.145620194-03:00",$root}""",
+            """{"id":"bffnrmkkb","state":"$helper","app":"claude-code","effective_app":"claude-code","title":"Sleep for 600 seconds in background","updated_at":"2026-12-29T14:18:46.031613036-03:00"}""",
+        ).map { parseProgramStatus(json(it)) }.associateBy { it.id },
+    )
+
+    @Test fun aBackgroundShellDoesNotSpeakForAnAgentAtRest() {
+        // Interrupted, with the shell still there.
+        assertNull(claude(""""state":"idle"""").status)
+        assertEquals(ActivityState.Done, claude(""""state":"done"""").status?.state)
+        assertEquals(ActivityState.Working, claude(""""state":"working"""").status?.state)
+        // A helper that needs an answer is never hidden.
+        assertEquals(ActivityState.Blocked, claude(""""state":"idle"""", helper = "blocked").status?.state)
+    }
+
     @Test fun readsProgramStatus() {
         val s = parseProgramStatus(json("""{"state":"blocked","kind":"permission","app":"claude","msg":"Allow?","updated_at":"2026-12-28T03:48:03.314082611-03:00"}"""))
         assertEquals(ActivityState.Blocked, s.state)

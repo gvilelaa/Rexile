@@ -235,10 +235,14 @@ data class BlockInfo(
     /** Progress that a program reported without a status. It stands in for one until a status arrives. */
     val report: ProgressReport? = null,
 ) {
-    /** The status that matters most, so that a blocked agent is never hidden by a working one. */
+    /**
+     * The status that matters most, so that a blocked agent is never hidden by a working one. What a program left running,
+     * such as an agent's background shell, doesn't make it busy once it says itself that it's done or at rest.
+     */
     val status: ProgramStatus? = statuses.values.fold<ProgramStatus, ProgramStatus?>(null) { best, next ->
         when {
             next.state == ActivityState.Idle -> best
+            next.state == ActivityState.Working && statuses[""].let { it != null && it.state != ActivityState.Working } -> best
             best == null || next.state.priority > best.state.priority -> next
             next.state == best.state && next.updatedAt > best.updatedAt -> next
             else -> best
