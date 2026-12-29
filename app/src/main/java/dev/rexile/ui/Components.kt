@@ -340,7 +340,7 @@ fun ActionTile(title: String, icon: ImageVector, modifier: Modifier = Modifier, 
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         SwapIcon(icon, ink, Modifier.size(20.dp))
-        Swap(title, Modifier.padding(top = 6.dp), 0.96f) { Text(it, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Swap(title, Modifier.padding(top = 6.dp), 0.96f) { Text(it, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(9.sp, 12.sp, 0.5.sp)) }
     }
 }
 

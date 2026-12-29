@@ -1,36 +1,15 @@
 package dev.rexile.ui
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.rexile.core.LinkState
-import dev.rexile.core.TERMINAL
-import dev.rexile.core.activityLabel
-import dev.rexile.core.ago
-import dev.rexile.core.arr
-import dev.rexile.core.bool
-import dev.rexile.core.int
-import dev.rexile.core.objects
-import dev.rexile.core.plainText
-import dev.rexile.core.str
+import dev.rexile.core.*
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.onStart
@@ -39,7 +18,6 @@ import kotlinx.coroutines.launch
 /** Resume records may also contain command lines and environment variables. Retain only display metadata. */
 private data class ResumeInfo(val program: String, val chosen: Boolean, val trusted: Boolean)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PaneDetails(c: Controller, at: Screen.Terminal) {
     val hub = c.graph.hub(at.hostId) ?: return
@@ -70,42 +48,49 @@ fun PaneDetails(c: Controller, at: Screen.Terminal) {
         }
     }
 
-    ModalBottomSheet({ c.details = null }, shape = Sheet, containerColor = rx.page, dragHandle = null) {
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(18.dp).navigationBarsPadding()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Pane details", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconTap(Glyphs.Close, "Close", { c.details = null })
+    val program = Programs.find(info)
+    val session = state.findBlock(at.blockId)?.first
+    RexSheet(
+        { c.details = null }, pane?.displayName ?: program.name.ifEmpty { info?.program?.name ?: "Terminal" }, listOfNotNull(session?.label?.ifEmpty { null }, hub.host.name).joinToString(" · "),
+        lead = { ProgramTile(program, 40.dp, behind = rx.raised) }, container = rx.page,
+    ) {
+        val said = info?.title?.let(::withoutMark)?.ifBlank { null }
+        if (said != null && said != program.name) Text(said, Modifier.padding(start = 4.dp, end = 4.dp, bottom = 14.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
+        val statuses = info?.statuses?.values.orEmpty().sortedBy { it.id }
+        if (statuses.isNotEmpty()) Group("Program activity") {
+            statuses.forEachIndexed { i, status ->
+                if (i > 0) RowDivider(52.dp)
+                val label = activityLabel(status.state, status.kind)
+                val detail = listOfNotNull(
+                    plainText(status.id).ifEmpty { null }, status.message,
+                    status.updatedAt.takeIf { it > 0 }?.let { ago(it, now) },
+                ).joinToString(" · ")
+                SettingRow(status.title ?: status.app?.let(::plainText) ?: "Main program", detail.ifEmpty { null }, icon = { StatusMark(status.state, progress = status.progress, size = 22.dp) },
+                    value = status.progress?.let { "$label · $it%" } ?: label)
             }
-            Group(hub.host.name) {
-                SettingRow(pane?.displayName ?: info?.program?.name ?: "Terminal", info?.title, value = grid)
-                val path = info?.process?.cwd ?: info?.pwd
-                if (path != null) {
-                    RowDivider()
-                    CopyRow("Working directory", plainText(path)) { c.copy(path) }
-                }
+        }
+        val ports = info?.ports.orEmpty()
+        if (ports.isNotEmpty()) Group("Listening ports") {
+            ports.forEachIndexed { i, p ->
+                if (i > 0) RowDivider(52.dp)
+                SettingRow("localhost:$p", "Open it in the browser", icon = { Icon(Glyphs.Globe, null, Modifier.size(20.dp), tint = rx.secondary) }, chevron = false, onClick = { c.openLink(hub, "http://localhost:$p") }) { Icon(Glyphs.External, null, Modifier.size(17.dp), tint = rx.tertiary) }
+            }
+        }
+        Group("This pane") {
+            val path = info?.process?.cwd ?: info?.pwd
+            if (path != null) {
+                CopyRow("Working directory", plainText(path)) { c.copy(path) }
                 RowDivider()
-                CopyRow("Copy block ID", at.blockId) { c.copy(at.blockId) }
             }
-            val statuses = info?.statuses?.values.orEmpty().sortedBy { it.id }
-            if (statuses.isNotEmpty()) Group("Program activity") {
-                statuses.forEachIndexed { i, status ->
+            CopyRow("Block ID", at.blockId) { c.copy(at.blockId) }
+            RevealOf(grid) { RowDivider(); SettingRow("Size", "Columns and rows", value = it) }
+        }
+        RevealOf(records) { list ->
+            Group("After a server restart", "Rex chooses which program can resume. Commands and environment variables stay hidden.") {
+                if (list.isEmpty()) SettingRow("No resume records")
+                list.forEachIndexed { i, r ->
                     if (i > 0) RowDivider()
-                    val label = activityLabel(status.state, status.kind)
-                    val detail = listOfNotNull(
-                        plainText(status.id).ifEmpty { null }, status.message,
-                        status.updatedAt.takeIf { it > 0 }?.let { ago(it, now) },
-                    ).joinToString(" · ")
-                    SettingRow(status.title ?: status.app?.let(::plainText) ?: "Main program", detail.ifEmpty { null },
-                        value = status.progress?.let { "$label · $it%" } ?: label)
-                }
-            }
-            RevealOf(records) { list ->
-                Group("After a server restart", "Rex chooses which program can resume. Commands and environment variables stay hidden.") {
-                    if (list.isEmpty()) SettingRow("No resume records")
-                    list.forEachIndexed { i, r ->
-                        if (i > 0) RowDivider()
-                        SettingRow(r.program, if (!r.chosen) "Not selected" else if (r.trusted) "Resumes automatically" else "Asks before resuming")
-                    }
+                    SettingRow(r.program, if (!r.chosen) "Not selected" else if (r.trusted) "Resumes automatically" else "Asks before resuming")
                 }
             }
         }

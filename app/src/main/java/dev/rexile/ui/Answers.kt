@@ -181,6 +181,12 @@ internal class Reading {
     val done get() = all || !cut
 }
 
+/** Whether it wants approval for something that its screen doesn't show, as far as it could be read. [kind] is the status's. */
+internal fun Question.blind(kind: String?) = about.isEmpty() && kind != "question"
+
+/** Only what turns it down, for where nobody can see what the rest would approve. */
+internal fun Question.refusals() = copy(choices = choices.filter { it.declines }.map { it.copy(selected = false) })
+
 @Composable
 internal fun rememberReading(q: Question?): Reading = remember(q?.about) { Reading() }
 

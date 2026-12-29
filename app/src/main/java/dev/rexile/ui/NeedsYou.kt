@@ -132,11 +132,11 @@ private fun OpenAsk(c: Controller, a: Ask, enter: () -> Unit, desk: AskDesk, lar
             q != null -> {
                 val reading = rememberReading(q)
                 // It wants approval for something that its screen doesn't show in full, so that's for the terminal.
-                val blind = q.about.isEmpty() && a.status.kind != "question"
+                val blind = q.blind(a.status.kind)
                 if (blind && a.message != q.ask) Text(a.message, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
                 QuestionAbout(q, Modifier.padding(bottom = 14.dp), if (large) 12 else 6, reading)
                 if (blind && answering.given == null) BigButton("Read it in the terminal", enter, Modifier.fillMaxWidth().padding(bottom = 6.dp), Glyphs.Terminal, height = 46.dp)
-                val shown = if (blind) q.copy(choices = q.choices.filter { it.declines }.map { it.copy(selected = false) }) else q
+                val shown = if (blind) q.refusals() else q
                 if (link == LinkState.Online || answering.given != null) AnswerButtons(shown, answering.given, reading = reading) { choice ->
                     if (SystemClock.uptimeMillis() - since < 350) return@AnswerButtons
                     desk.hold(a)

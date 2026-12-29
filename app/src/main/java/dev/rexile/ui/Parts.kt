@@ -45,8 +45,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.rexile.core.ActivityState
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 // ---- Sheets and dialogs ----
+
+/** Slides the sheet around it away, and then runs what was chosen on it. */
+internal val LocalSheet = compositionLocalOf<(() -> Unit) -> Unit> { { it() } }
 
 /**
  * A sheet from the foot of the screen. It has one kind of head everywhere: what it is, a line on what for, and on the
@@ -57,11 +61,14 @@ import kotlin.math.roundToInt
 internal fun RexSheet(
     onClose: () -> Unit, title: String? = null, subtitle: String? = null, lead: @Composable (() -> Unit)? = null, container: Color = rx.raised, scroll: Boolean = true,
     actions: @Composable RowScope.() -> Unit = {}, content: @Composable ColumnScope.() -> Unit,
-) = ModalBottomSheet(
-    onClose, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), sheetMaxWidth = 620.dp, shape = Sheet, containerColor = container, contentColor = rx.content, tonalElevation = 0.dp,
-    scrimColor = Color.Black.copy(alpha = if (rx.isDark) 0.55f else 0.32f), dragHandle = null,
 ) {
-    Column(Modifier.fillMaxWidth()) {
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val hide: (() -> Unit) -> Unit = { then -> scope.launch { state.hide() }.invokeOnCompletion { stopped -> if (stopped == null) { onClose(); then() } } }
+    ModalBottomSheet(
+        onClose, sheetState = state, sheetMaxWidth = 620.dp, shape = Sheet, containerColor = container, contentColor = rx.content, tonalElevation = 0.dp,
+        scrimColor = Color.Black.copy(alpha = if (rx.isDark) 0.55f else 0.32f), dragHandle = null,
+    ) { CompositionLocalProvider(LocalSheet provides hide) { Column(Modifier.fillMaxWidth()) {
         Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 9.dp, bottom = if (title == null) 4.dp else 9.dp).size(36.dp, 4.dp).clip(CircleShape).background(rx.stroke))
         if (title != null) Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (lead != null) Box(Modifier.padding(end = 14.dp)) { lead() }
@@ -70,10 +77,10 @@ internal fun RexSheet(
                 if (subtitle != null) Text(subtitle, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary)
             }
             actions()
-            IconTap(Glyphs.Close, "Close", onClose, tint = rx.secondary, size = 18.dp)
+            IconTap(Glyphs.Close, "Close", { hide {} }, tint = rx.secondary, size = 18.dp)
         }
         Column(Modifier.fillMaxWidth().then(if (scroll) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = 18.dp).padding(bottom = 14.dp).navigationBarsPadding(), content = content)
-    }
+    } } }
 }
 
 /** A question in the middle of the screen. The main answer is a solid button, and a dangerous one is red. */

@@ -91,7 +91,7 @@ private fun BarPreview(s: Settings, modifier: Modifier = Modifier) {
     val back = Color(LocalTermTheme.current.background)
     val ink = remember(back) { Ink(back) }
     Box(modifier.fillMaxWidth().background(back).padding(vertical = 8.dp)) {
-        KeyBar(null, s.copy(suggestedKeys = false), true, ink, emptyList(), null, composing = false, blockActions = false, {}, {}, {}, {})
+        KeyBar(null, s.copy(suggestedKeys = false), true, ink, emptyList(), null, composing = false, blockActions = false, {}, {}, {}, {}, dock = null)
     }
 }
 
@@ -121,7 +121,7 @@ private fun StickTry(s: Settings) {
         }
         Column(Modifier.padding(start = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.clip(CircleShape).background(ink.chip).padding(9.dp)) {
-                Joystick(s, ink) { d ->
+                Joystick(s, ink, remember { KeyEcho() }) { d, _ ->
                     val nx = (x + if (d == "arrow_left") -1 else if (d == "arrow_right") 1 else 0)
                     val ny = (y + if (d == "arrow_up") -1 else if (d == "arrow_down") 1 else 0)
                     val stuck = nx !in 0 until COLS || ny !in 0 until ROWS
@@ -143,17 +143,17 @@ internal fun KeyBarPage(c: Controller, s: Settings, set: ((Settings) -> Settings
     // Whatever this version doesn't know stays where it can be found again.
     fun save(keys: List<BarKey>) = set { o -> o.copy(barKeys = keys.map { it.id } + o.barKeys.filter { known(it) == null }) }
     Column(Modifier.cascade().padding(bottom = 24.dp).fillMaxWidth().clip(MaterialTheme.shapes.large).border(0.75.dp, rx.strokeSubtle, MaterialTheme.shapes.large)) { BarPreview(s) }
-    Group("On the bar", "Double-tap Control, Alt or Shift on the bar to lock it, and slide up on a key for what its corner shows. The joystick keeps its place at the end.") {
+    Group("On the bar", "Double-tap Control, Alt or Shift on the bar to lock it, and slide up on a key for what’s written over it. The joystick keeps its place at the end.") {
         Text("Hold a key and drag it to its place. Tap it to take it off.", Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
         KeyBoard(on, { it.id }, { it.title }, "Remove", { k -> save(on - k) }, ::save, Modifier.padding(horizontal = 8.dp)) { k, lifted ->
-            Cap(if (s.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, if (k == BarKey.Joystick) Glyphs.Pad else if (s.keySymbols && k.symbolOn(os) == k.symbol) symbolOf(k) else null, Glyphs.Minus, lifted)
+            Cap(if (s.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, if (k == BarKey.Joystick) Glyphs.Pad else k.icon(s, os), Glyphs.Minus, lifted)
         }
         Spacer(Modifier.height(8.dp))
     }
     val more = BarKey.entries.filter { it !in on && it != BarKey.Palette }
     if (more.isNotEmpty()) Group("More keys") {
         KeyBoard(more, { it.id }, { it.title }, "Add", { k -> save(on + k) }, null, Modifier.padding(horizontal = 8.dp).padding(top = 12.dp, bottom = 8.dp)) { k, _ ->
-            Cap(if (s.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, if (k == BarKey.Joystick) Glyphs.Pad else if (s.keySymbols && k.symbolOn(os) == k.symbol) symbolOf(k) else null, Glyphs.Plus, false)
+            Cap(if (s.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, if (k == BarKey.Joystick) Glyphs.Pad else k.icon(s, os), Glyphs.Plus, false)
         }
     }
     Reveal(s.barKeys != Settings.defaultBarKeys) { Group { SettingRow("Reset to default", icon = { Icon(Glyphs.RotateCcw, null, Modifier.size(20.dp), tint = rx.secondary) }, chevron = false, onClick = { set { it.copy(barKeys = Settings.defaultBarKeys) } }) } }

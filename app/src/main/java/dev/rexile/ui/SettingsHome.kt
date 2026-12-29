@@ -45,7 +45,7 @@ import dev.rexile.data.Settings
 import dev.rexile.term.TermTheme
 
 /** One thing that search can find. [spot] is what the row on the page is called, if that isn't its name here. */
-private class Found(val title: String, val page: String, val words: String = "", val spot: String? = title)
+internal class Found(val title: String, val page: String, val words: String = "", val spot: String? = title)
 
 private class PageInfo(val id: String, val title: String, val icon: ImageVector, val words: String = "")
 
@@ -63,7 +63,7 @@ private val pages by lazy {
 /** Pages that aren't in the list, and the one that leads to them. */
 internal val under = mapOf("shortcuts" to "keyboard", "keybar" to "keyboard", "groups" to "keyboard", "ssh" to "hosts", "diagnostics" to "developer")
 
-private val index = listOf(
+internal val index = listOf(
     Found("Label", "general", "device name client phone"), Found("Remote Control", "general", "automation cli rex do"), Found("App Icon", "general", "launcher"),
     Found("Activity Notifications", "notifications", "alerts agents"), Found("Needs You", "notifications", "blocked question approval alerts"), Found("Failed", "notifications", "error alerts"), Found("Finished", "notifications", "done alerts"),
     Found("Terminal Notifications", "notifications", "osc 9 777"), Found("Keep Connected", "notifications", "background service battery"), Found("Test alert", "notifications", "try sample", "Alerts on this phone"), Found("Sounds and pop-ups", "notifications", "android channel"),

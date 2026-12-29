@@ -96,4 +96,9 @@ Enter to select · ↑/↓ to navigate · Esc to cancel
         assertFalse(q.same(Question.read(boxed.replace("npm test -- cart", "rm -rf ./cart  "))))
         assertFalse(q.same(null))
     }
+
+    @Test fun leavesOutOtherKeys() = assertEquals(
+        listOf("Yes" to null, "Yes, allow all edits this session" to null, "No" to "esc"),
+        Question.read("Make this edit?\n❯ 1. Yes\n  2. Yes, allow all edits this session (shift+tab)\n  3. No (esc)\n")!!.choices.map { it.label to it.key },
+    )
 }

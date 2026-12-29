@@ -197,7 +197,7 @@ private fun sample(dark: Boolean): String {
     ).joinToString("\r\n")
 }
 
-private class Shot(val term: NativeTerminal, val cols: Int, val m: CellMetrics, val x: Int, val y: Int, val used: Int, val rows: Int)
+private class Still(val term: NativeTerminal, val cols: Int, val m: CellMetrics, val x: Int, val y: Int, val used: Int, val rows: Int)
 
 /** A real terminal with [s] and [theme]. Its cursor takes a short walk after each change to it, or when it's tapped. */
 @Composable
@@ -216,7 +216,7 @@ internal fun LiveTerminal(c: Controller, s: Settings, theme: TermTheme, modifier
         val m = remember(face, px, s.lineHeight) { CellMetrics(face, px, s.lineHeight) }
         val cols = (wide / m.cellW).coerceAtLeast(8)
         val rows = (high / m.cellH).coerceAtLeast(2)
-        var shot by remember { mutableStateOf<Shot?>(null) }
+        var shot by remember { mutableStateOf<Still?>(null) }
         LaunchedEffect(cols, rows, m, theme, s.improveContrast, s.forcePalette, s.boldBright) {
             val t = NativeTerminal()
             val next = try {
@@ -229,7 +229,7 @@ internal fun LiveTerminal(c: Controller, s: Settings, theme: TermTheme, modifier
                     t.update(f)
                     // The view reads all of it again.
                     t.invalidate()
-                    Shot(t, cols, m, f.cursorX, f.cursorY, f.used(), f.rows)
+                    Still(t, cols, m, f.cursorX, f.cursorY, f.used(), f.rows)
                 }
             } catch (e: Throwable) {
                 t.free()
@@ -254,7 +254,7 @@ internal fun LiveTerminal(c: Controller, s: Settings, theme: TermTheme, modifier
 
 /** A preview has no cursor of its own, so this one stands in. It moves and looks as the one in a terminal does. */
 @Composable
-private fun WalkingCursor(shot: Shot, s: Settings, theme: TermTheme, walk: Int, pad: Int, wide: Int, high: Int) {
+private fun WalkingCursor(shot: Still, s: Settings, theme: TermTheme, walk: Int, pad: Int, wide: Int, high: Int) {
     val scale = wide / (shot.cols * shot.m.cellW).toFloat()
     val w = shot.m.cellW * scale
     val h = shot.m.cellH * scale

@@ -1,76 +1,51 @@
 package dev.rexile.ui
 
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateOffsetAsState
-import androidx.compose.animation.core.snap
-import dev.rexile.core.ServerOs
-import android.view.HapticFeedbackConstants
 import androidx.compose.animation.*
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
 import dev.rexile.core.KeyInput
-import dev.rexile.core.ProgramStatus
+import dev.rexile.core.ServerOs
 import dev.rexile.data.Settings
 import dev.rexile.data.ShortcutItem
 import dev.rexile.term.StickyMods
 import dev.rexile.term.TerminalView
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlin.math.abs
-import kotlin.math.hypot
 
 /** The keys that the bar can hold. Sliding up on one sends [up], which its corner names as [hint]. */
 enum class BarKey(val id: String, val title: String, val label: String, val symbol: String, val key: String? = null, val repeats: Boolean = false, val up: String? = null, val hint: String? = null) {
-    Esc("esc", "Escape", "esc", "⎋", "escape", up = "ctrl+c", hint = "^C"),
-    Tab("tab", "Tab", "tab", "⇥", "tab", up = "shift+tab", hint = "⇤"),
+    Esc("esc", "Escape", "esc", "esc", "escape", up = "ctrl+c", hint = "^C"),
+    Tab("tab", "Tab", "tab", "⇥", "tab", up = "shift+tab", hint = "⇧⇥"),
     ShiftTab("shift-tab", "Shift Tab", "⇤", "⇤", "shift+tab"),
     Ctrl("ctrl", "Control", "ctrl", "⌃"),
     Alt("alt", "Alt", "alt", "⌥"),
     Shift("shift", "Shift", "shift", "⇧"),
     Joystick("joystick", "Arrow joystick", "", ""),
-    Up("up", "Up", "↑", "↑", "up", true, "page_up", "⇞"),
-    Down("down", "Down", "↓", "↓", "down", true, "page_down", "⇟"),
-    Left("left", "Left", "←", "←", "left", true, "alt+b", "⇠"),
-    Right("right", "Right", "→", "→", "right", true, "alt+f", "⇢"),
+    Up("up", "Up", "↑", "↑", "up", true, "page_up", "PgUp"),
+    Down("down", "Down", "↓", "↓", "down", true, "page_down", "PgDn"),
+    Left("left", "Left", "←", "←", "left", true, "alt+b", "word"),
+    Right("right", "Right", "→", "→", "right", true, "alt+f", "word"),
     Paste("paste", "Paste", "paste", "⎘"),
     Shortcuts("shortcuts", "Shortcut groups", "⌘⋯", "⌘⋯"),
     Characters("characters", "Characters", "#+=", "#+="),
-    Home("home", "Home", "home", "⇱", "home"),
-    End("end", "End", "end", "⇲", "end"),
-    PageUp("pgup", "Page Up", "pgup", "⇞", "page_up", true),
-    PageDown("pgdn", "Page Down", "pgdn", "⇟", "page_down", true),
-    Delete("delete", "Forward delete", "del", "⌦", "delete", true, "alt+d", "⌥D"),
+    Home("home", "Home", "home", "home", "home"),
+    End("end", "End", "end", "end", "end"),
+    PageUp("pgup", "Page Up", "pgup", "pgup", "page_up", true),
+    PageDown("pgdn", "Page Down", "pgdn", "pgdn", "page_down", true),
+    Delete("delete", "Forward delete", "del", "del", "delete", true, "alt+d", "⌥D"),
     Backspace("backspace", "Backspace", "⌫", "⌫", "backspace", true, "ctrl+w", "^W"),
     Enter("enter", "Return", "⏎", "⏎", "enter", up = "alt+enter", hint = "⌥"),
     Palette("palette", "Command Palette", "cmd", "⌘"),
@@ -103,339 +78,225 @@ enum class BarKey(val id: String, val title: String, val label: String, val symb
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** What stands over the keys. */
+private sealed interface Above {
+    data object Nothing : Above
+    data object Dock : Above
+    data object Keys : Above
+    data class Panel(val key: BarKey) : Above
+}
+
+/**
+ * The keys under the terminal, and over them the [dock], the keys that suit the program, or a panel that one of the keys
+ * opened. The dock and the program's keys are as tall as each other, so the terminal has one size with the keyboard
+ * and one without. [stop] interrupts an agent that works. In a [low] window there's one row for everything.
+ */
 @Composable
-fun KeyBar(
-    view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, status: ProgramStatus?, composing: Boolean,
-    blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit,
+internal fun KeyBar(
+    view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, stop: Suggestion?, composing: Boolean,
+    blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit, low: Boolean = false, dock: (@Composable () -> Unit)?,
 ) {
-    val os = LocalServerOs.current
     var panel by remember { mutableStateOf<BarKey?>(null) }
     var tick by remember { mutableIntStateOf(0) }
     DisposableEffect(view) {
         view?.mods?.onChange = { tick++ }
         onDispose { view?.mods?.onChange = null }
     }
-    val host = LocalView.current
-    fun tap(strong: Boolean = false) {
-        if (settings.haptics) host.performHapticFeedback(if (strong) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.KEYBOARD_TAP)
-    }
-    fun send(item: ShortcutItem) {
-        val v = view ?: return
-        v.commitTyping()
-        Suggestion.of(item).send(v)
-    }
-    val asking = blockedText(status)
-
-    Column(Modifier.fillMaxWidth()) {
-        AnimatedVisibility(settings.suggestedKeys && panel == null && (keyboardUp || asking != null), enter = expandVertically(tween(180)) + fadeIn(), exit = shrinkVertically(tween(160)) + fadeOut(tween(100))) {
+    val feel = LocalFeel.current
+    val echo = remember { KeyEcho() }
+    fun send(s: Suggestion) { feel(Feel.Key); view?.let(s::send) }
+    val above = panel?.let(Above::Panel) ?: if (keyboardUp) (if (settings.suggestedKeys && !low) Above.Keys else Above.Nothing) else if (dock != null) Above.Dock else Above.Nothing
+    Box(Modifier.fillMaxWidth().onPlaced { echo.within(it) }) {
+        Column(Modifier.fillMaxWidth()) {
             val still = !animated()
             AnimatedContent(
-                suggestions to asking, label = "suggestions", transitionSpec = {
-                    if (still) EnterTransition.None togetherWith ExitTransition.None using null
-                    else (slideInVertically(tween(240, easing = swift)) { it / 2 } + fadeIn(tween(170, 40))) togetherWith (slideOutVertically(tween(200, easing = swift)) { -it / 2 } + fadeOut(tween(90))) using null
+                above, Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter, label = "above the keys", transitionSpec = {
+                    if (still) EnterTransition.None togetherWith ExitTransition.None using SizeTransform(false) { _, _ -> snap() }
+                    // A panel comes up out of the keys. The other two change places.
+                    else if (targetState is Above.Panel || initialState is Above.Panel) (slideInVertically(tween(240, easing = swift)) { it / 4 } + fadeIn(tween(160, 40))) togetherWith (slideOutVertically(tween(200, easing = swift)) { it / 4 } + fadeOut(tween(90))) using SizeTransform(false) { _, _ -> Motion.size() }
+                    else (slideInVertically(tween(260, easing = swift)) { if (targetState == Above.Keys) it / 2 else -it / 2 } + fadeIn(tween(170, 50))) togetherWith (slideOutVertically(tween(220, easing = swift)) { if (targetState == Above.Keys) -it / 2 else it / 2 } + fadeOut(tween(90))) using SizeTransform(false) { _, _ -> Motion.size() }
                 },
-            ) { (suggestions, asking) ->
-            // Another program's row starts from its first key.
-            val row = remember(suggestions) { ScrollState(0) }
-            Row(Modifier.fillMaxWidth().fadeEnds(ink.back).horizontalScroll(row).padding(horizontal = 10.dp).padding(top = 5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (asking != null) Row(Modifier.padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Glyphs.Hand, "Waiting on you", Modifier.ring(asking, first = true).size(15.dp), tint = rx.warning)
-                    Text(asking, Modifier.padding(start = 6.dp).heightIn(max = 40.dp), color = ink.text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                suggestions.forEach { s -> SmallKey(s, ink) { tap(); view?.let(s::send) } }
-                SmallKey(Suggestion("+", emptyList()), ink, "Your keys") { tap(); onOwnKeys() }
-            }
-            }
-        }
-        // The last one stays while the panel closes.
-        var lastPanel by remember { mutableStateOf(panel) }
-        if (panel != null) lastPanel = panel
-        AnimatedVisibility(panel != null, enter = expandVertically(tween(200)) + fadeIn(), exit = shrinkVertically(tween(180)) + fadeOut(tween(100))) { Swap(lastPanel, from = 0.98f) { panel ->
-            Column(Modifier.fillMaxWidth().heightIn(max = 216.dp).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp).padding(top = 8.dp, bottom = 3.dp)) {
-                if (panel == BarKey.Characters) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        settings.characters.forEach { ch -> Key(ch.toString(), "Type $ch", ink, flat = false, onTap = { tap(); view?.send(KeyInput.text(ch.toString())) }) }
-                    }
-                } else if (panel == BarKey.Shortcuts) {
-                    var group by remember { mutableStateOf(settings.shortcutGroups.firstOrNull()?.id) }
-                    Row(Modifier.padding(bottom = 9.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                        settings.shortcutGroups.forEach { g -> Chip(g.name, g.id == group, { group = g.id }) }
-                    }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        settings.shortcutGroups.firstOrNull { it.id == group }?.items?.forEach { i -> Key(i.label, i.label, ink, flat = false, onTap = { tap(); send(i) }) }
+            ) { what ->
+                when (what) {
+                    Above.Nothing -> Spacer(Modifier.fillMaxWidth())
+                    Above.Dock -> Box(Modifier.fillMaxWidth().height(SLOT.dp)) { dock?.invoke() }
+                    Above.Keys -> ProgramKeys(suggestions, stop, ink, echo, onOwnKeys, ::send)
+                    is Above.Panel -> KeyPanel(what.key, settings, ink, echo, { feel(Feel.Key); view?.send(KeyInput.text(it)) }) { i ->
+                        view?.commitTyping()
+                        send(Suggestion.of(i))
                     }
                 }
             }
-        } }
-        // Three groups, as on the desktop's phone app: actions, keys, then the arrows and the keyboard.
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            KeyGroup(ink) {
-                Key("", "Command Palette", ink, icon = commandGlyph, onTap = { tap(); onPalette() })
-                if (blockActions) Key("", "Block shortcuts", ink, icon = Glyphs.Keyboard, onTap = { tap(); onBlockActions() })
-                else Key("", "Composer", ink, icon = Glyphs.Compose, active = composing, onTap = { tap(); onComposer() })
-            }
-            val scroll = rememberScrollState()
-            Row(Modifier.weight(1f).clip(CircleShape).background(ink.chip).padding(3.dp).fadeOverflow(scroll).horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-                // Reading tick redraws the latches after a key uses them up.
-                @Suppress("UNUSED_EXPRESSION") tick
-                settings.barKeys.mapNotNull(BarKey::of).forEach { k ->
-                    val label = if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os)
-                    // A drawn symbol stands for the text only where the text is a symbol too.
-                    val icon = if (settings.keySymbols && k.symbolOn(os) == k.symbol) symbolOf(k) else null
-                    when (k) {
-                        // These two have fixed places in the groups at either end.
-                        BarKey.Joystick, BarKey.Palette -> {}
-                        BarKey.Ctrl, BarKey.Alt, BarKey.Shift -> {
-                            val which = when (k) {
-                                BarKey.Ctrl -> StickyMods.CTRL
-                                BarKey.Alt -> StickyMods.ALT
-                                else -> StickyMods.SHIFT
+            BoxWithConstraints(Modifier.fillMaxWidth().height(KEY_ROW.dp).padding(horizontal = 8.dp).padding(top = 5.dp), contentAlignment = Alignment.TopCenter) {
+                val wide = maxWidth >= 640.dp
+                // Three groups, as on the desktop's phone app: actions, keys, then the arrows and the keyboard.
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                    KeyGroup(ink) {
+                        Key("", "Command Palette", ink, null, icon = commandGlyph, onTap = { feel(Feel.Key); onPalette() })
+                        if (blockActions) Key("", "Block shortcuts", ink, null, icon = Glyphs.Keyboard, onTap = { feel(Feel.Key); onBlockActions() })
+                        else Key("", "Composer", ink, null, icon = Glyphs.Compose, held = if (composing) Held.Open else Held.No, onTap = { feel(Feel.Key); onComposer() })
+                    }
+                    val scroll = rememberScrollState()
+                    Box(Modifier.weight(1f, fill = !wide).clip(CircleShape).background(ink.chip)) {
+                        Row(Modifier.fadeOverflow(scroll).horizontalScroll(scroll).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            BarKeys(view, settings, ink, echo, panel, tick) { panel = if (panel == it) null else it }
+                            // In a window with no height to spare, they go on in the same line.
+                            if (low && keyboardUp && settings.suggestedKeys) {
+                                Box(Modifier.padding(horizontal = 6.dp).size(1.dp, 18.dp).background(ink.line))
+                                Row(Modifier.padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { suggestions.forEach { s -> SmallKey(s, ink, echo) { send(s) } } }
                             }
-                            val hold = view?.mods?.get(which) ?: StickyMods.Hold.Off
-                            var last by remember { mutableStateOf(0L) }
-                            Key(label, k.title, ink, icon = icon, active = hold != StickyMods.Hold.Off, locked = hold == StickyMods.Hold.Locked, onTap = {
-                                val now = System.currentTimeMillis()
-                                val quick = now - last < 350
-                                last = now
-                                tap(strong = quick && hold == StickyMods.Hold.Once)
-                                view?.commitTyping()
-                                view?.mods?.set(
-                                    which,
-                                    when (hold) {
-                                        StickyMods.Hold.Off -> StickyMods.Hold.Once
-                                        // A second tap right after the first one locks the key.
-                                        StickyMods.Hold.Once -> if (quick) StickyMods.Hold.Locked else StickyMods.Hold.Off
-                                        StickyMods.Hold.Locked -> StickyMods.Hold.Off
-                                    },
-                                )
-                            })
                         }
-                        BarKey.Shortcuts, BarKey.Characters -> Key(label, k.title, ink, active = panel == k, onTap = { tap(); panel = if (panel == k) null else k })
-                        BarKey.Paste -> Key(label, k.title, ink, icon = icon, onTap = { tap(); view?.pasteClipboard() })
-                        else -> Key(
-                            label, k.title, ink, icon = icon, repeats = k.repeats, hint = k.hintOn(os), onUp = k.upOn(os)?.let { up -> { tap(strong = true); KeyInput.parse(up)?.let { view?.send(it) } } },
-                            onTap = { tap(); KeyInput.parse(k.key!!)?.let { view?.send(it) } },
-                        )
+                    }
+                    KeyGroup(ink) {
+                        // A tablet has the room for arrows that need no dragging.
+                        if (wide) listOf(BarKey.Left, BarKey.Down, BarKey.Up, BarKey.Right).filter { it.id !in settings.barKeys }.forEach { PlainKey(it, view, settings, ink, echo) }
+                        if (BarKey.Joystick.id in settings.barKeys) Joystick(settings, ink, echo) { dir, again -> feel(if (again) Feel.Tick else Feel.Key); view?.send(KeyInput(dir)) }
+                        Key("", if (keyboardUp) "Hide keyboard" else "Show keyboard", ink, null, icon = if (keyboardUp) Glyphs.KeyboardHide else Glyphs.Keyboard, onTap = { feel(Feel.Key); if (keyboardUp) view?.hideKeyboard() else view?.showKeyboard() })
                     }
                 }
             }
-            KeyGroup(ink) {
-                if (BarKey.Joystick.id in settings.barKeys) Joystick(settings, ink) { dir -> tap(); view?.send(KeyInput(dir)) }
-                Key("", if (keyboardUp) "Hide keyboard" else "Show keyboard", ink, icon = if (keyboardUp) Glyphs.KeyboardHide else Glyphs.Keyboard, onTap = { if (keyboardUp) view?.hideKeyboard() else view?.showKeyboard() })
-            }
         }
+        echo.Draw()
     }
 }
 
+/** The keys that someone chose for the bar, in their order. A new [tick] redraws the latches after a key used them up. */
 @Composable
-private fun KeyGroup(ink: Ink, content: @Composable RowScope.() -> Unit) =
-    Row(Modifier.clip(CircleShape).background(ink.chip).padding(3.dp), verticalAlignment = Alignment.CenterVertically, content = content)
+private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, panel: BarKey?, tick: Int, onPanel: (BarKey) -> Unit) {
+    val os = LocalServerOs.current
+    val feel = LocalFeel.current
+    settings.barKeys.mapNotNull(BarKey::of).forEach { k -> key(k) {
+        val label = if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os)
+        val icon = k.icon(settings, os)
+        when (k) {
+            // These two have fixed places in the groups at either end.
+            BarKey.Joystick, BarKey.Palette -> {}
+            BarKey.Ctrl, BarKey.Alt, BarKey.Shift -> {
+                val which = when (k) {
+                    BarKey.Ctrl -> StickyMods.CTRL
+                    BarKey.Alt -> StickyMods.ALT
+                    else -> StickyMods.SHIFT
+                }
+                val hold = remember(view, tick) { view?.mods?.get(which) ?: StickyMods.Hold.Off }
+                var last by remember { mutableStateOf(0L) }
+                Key(label, k.title, ink, echo, icon = icon, held = when (hold) { StickyMods.Hold.Off -> Held.No; StickyMods.Hold.Once -> Held.Once; StickyMods.Hold.Locked -> Held.Locked }, onTap = {
+                    val now = System.currentTimeMillis()
+                    val quick = now - last < 350
+                    last = now
+                    val next = when (hold) {
+                        StickyMods.Hold.Off -> StickyMods.Hold.Once
+                        // A second tap right after the first one locks the key.
+                        StickyMods.Hold.Once -> if (quick) StickyMods.Hold.Locked else StickyMods.Hold.Off
+                        StickyMods.Hold.Locked -> StickyMods.Hold.Off
+                    }
+                    feel(when (next) { StickyMods.Hold.Off -> Feel.Off; StickyMods.Hold.Once -> Feel.On; StickyMods.Hold.Locked -> Feel.Lift })
+                    view?.commitTyping()
+                    view?.mods?.set(which, next)
+                })
+            }
+            BarKey.Shortcuts, BarKey.Characters -> Key(label, k.title, ink, null, icon = icon, held = if (panel == k) Held.Open else Held.No, onTap = { feel(Feel.Key); onPanel(k) })
+            BarKey.Paste -> Key(label, k.title, ink, echo, icon = icon, onTap = { feel(Feel.Key); view?.pasteClipboard() })
+            else -> PlainKey(k, view, settings, ink, echo)
+        }
+    } }
+}
 
-internal fun symbolOf(k: BarKey): ImageVector? = when (k) {
-    BarKey.Esc -> Glyphs.Escape
+@Composable
+private fun PlainKey(k: BarKey, view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho) {
+    val os = LocalServerOs.current
+    val feel = LocalFeel.current
+    Key(
+        if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, ink, echo, icon = k.icon(settings, os), repeats = k.repeats, hint = k.hintOn(os),
+        onUp = k.upOn(os)?.let { up -> { feel(Feel.Lift); KeyInput.parse(up)?.let { view?.send(it) } } },
+        onTap = { feel(Feel.Key); KeyInput.parse(k.key!!)?.let { view?.send(it) } },
+    )
+}
+
+/** A drawn symbol stands for the text only where the text is a symbol too. */
+internal fun BarKey.icon(settings: Settings, os: ServerOs): ImageVector? = if (!settings.keySymbols || this != BarKey.Shortcuts && symbolOn(os) != symbol) null else when (this) {
     BarKey.Ctrl -> Glyphs.Control
     BarKey.Alt -> Glyphs.Option
     BarKey.Shift -> Glyphs.Shift
     BarKey.Tab -> Glyphs.TabKey
     BarKey.Paste -> Glyphs.Paste
+    BarKey.Shortcuts -> Glyphs.Zap
+    BarKey.Up -> Glyphs.ArrowUp
+    BarKey.Down -> Glyphs.ArrowDown
+    BarKey.Left -> Glyphs.ArrowLeft
+    BarKey.Right -> Glyphs.ArrowRight
+    BarKey.Enter -> Glyphs.Return
     else -> null
 }
 
-/** Fades the end of a row that has more keys past it. It masks the keys, so it sits on any color. */
-private fun Modifier.fadeOverflow(scroll: ScrollState) = graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-    drawContent()
-    val w = 22.dp.toPx()
-    if (scroll.canScrollBackward) drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), 0f, w), size = size.copy(width = w), blendMode = BlendMode.DstIn)
-    if (scroll.canScrollForward) drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Transparent), size.width - w, size.width), Offset(size.width - w, 0f), size.copy(width = w), blendMode = BlendMode.DstIn)
-}
+// ---- Over the keys ----
 
-/** Fades both ends of a row, so that a key cut off there reads as more to come. */
-private fun Modifier.fadeEnds(back: Color) = drawWithContent {
-    drawContent()
-    // Painted over in the bar's own color. Masking the row instead would cost an extra layer in every frame.
-    val w = 14.dp.toPx()
-    val clear = back.copy(alpha = 0f)
-    drawRect(Brush.horizontalGradient(listOf(back, clear), 0f, w), size = size.copy(width = w))
-    drawRect(Brush.horizontalGradient(listOf(clear, back), size.width - w, size.width), Offset(size.width - w, 0f), size.copy(width = w))
-}
-
-/** Under a finger at once, and back with a little life. */
+/** The keys that suit what's on screen. The one that stops an agent stays put while the others scroll. */
 @Composable
-private fun Modifier.squeezed(down: Boolean): Modifier {
-    val k = animateFloatAsState(if (down) 0.9f else 1f, moving(spring(if (down) 1f else 0.5f, if (down) Spring.StiffnessHigh else 900f)), label = "key")
-    return graphicsLayer { scaleX = k.value; scaleY = k.value }
-}
-
-/** A key lights up with the touch, however short it is, and the light goes out slowly enough to be seen. */
-@Composable
-private fun eased(color: Color, lit: Boolean): Color = animateColorAsState(color, if (lit) snap() else moving(tween(240)), label = "key color").value
-
-@Composable
-private fun SmallKey(s: Suggestion, ink: Ink, description: String? = null, onTap: () -> Unit) {
-    val act by rememberUpdatedState(onTap)
-    var down by remember { mutableStateOf(false) }
-    Row(
-        Modifier.squeezed(down).height(30.dp).clip(CircleShape).background(eased(if (down) ink.pressed else ink.chip, down)).semantics { contentDescription = description ?: listOfNotNull(s.label, s.note).joinToString(", "); onClick { act(); true } }
-            .keyPress(false, { down = it }, { act() }, null, {}).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(s.label, color = ink.text, style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), maxLines = 1)
-        if (s.note != null) Text(s.note, Modifier.padding(start = 5.dp), color = ink.soft, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-    }
-}
-
-/**
- * Waits for a tap, a hold that repeats, or a slide up. It lets go as soon as the row it's in starts to scroll.
- */
-@Composable
-private fun Modifier.keyPress(repeats: Boolean, onDown: (Boolean) -> Unit, onTap: () -> Unit, onUp: (() -> Unit)?, onLift: (Boolean) -> Unit): Modifier {
-    val scope = rememberCoroutineScope()
-    val tap by rememberUpdatedState(onTap)
-    val up by rememberUpdatedState(onUp)
-    return pointerInput(repeats) {
-        awaitEachGesture {
-            awaitFirstDown()
-            onDown(true)
-            var held = false
-            val job = if (repeats) scope.launch {
-                delay(360)
-                held = true
-                while (true) {
-                    tap()
-                    delay(50)
-                }
-            } else null
-            var at = Offset.Zero
-            var lifted = false
-            var lost = false
-            while (true) {
-                val e = awaitPointerEvent().changes.first()
-                if (!e.pressed) {
-                    lost = e.isConsumed
-                    e.consume()
-                    break
-                }
-                at += e.positionChange()
-                val now = up != null && !held && at.y < -16.dp.toPx() && abs(at.y) > abs(at.x)
-                if (now != lifted) {
-                    lifted = now
-                    if (now) job?.cancel()
-                    onLift(now)
-                }
-                if (lifted) {
-                    e.consume()
-                } else if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) {
-                    lost = true
-                    break
-                }
+private fun ProgramKeys(all: List<Suggestion>, stop: Suggestion?, ink: Ink, echo: KeyEcho, onOwnKeys: () -> Unit, send: (Suggestion) -> Unit) {
+    val still = !animated()
+    AnimatedContent(
+        all to stop, Modifier.fillMaxWidth(), label = "suggestions", transitionSpec = {
+            if (still) EnterTransition.None togetherWith ExitTransition.None using null
+            else (slideInVertically(tween(240, easing = swift)) { it / 2 } + fadeIn(tween(170, 40))) togetherWith (slideOutVertically(tween(200, easing = swift)) { -it / 2 } + fadeOut(tween(90))) using null
+        },
+    ) { (all, stop) ->
+        // Another program's row starts from its first key.
+        val row = remember(all) { ScrollState(0) }
+        Row(Modifier.fillMaxWidth().height(SLOT.dp), Arrangement.Center, Alignment.CenterVertically) {
+            if (stop != null) {
+                val feel = LocalFeel.current
+                Box(Modifier.padding(start = 10.dp, end = 2.dp)) { SmallKey(stop.copy(label = "Stop", note = null), ink, null, "Stop, ${stop.label}", Glyphs.CircleStop, ink.tone(rx.danger)) { feel(Feel.Confirm); send(stop) } }
             }
-            job?.cancel()
-            onDown(false)
-            onLift(false)
-            if (!lost) if (lifted) up?.invoke() else if (!held && abs(at.y) < 40.dp.toPx()) tap()
-        }
-    }
-}
-
-@Composable
-private fun Key(
-    label: String, description: String, ink: Ink, active: Boolean = false, locked: Boolean = false, repeats: Boolean = false, icon: ImageVector? = null, hint: String? = null, onUp: (() -> Unit)? = null, flat: Boolean = true, onTap: () -> Unit,
-) {
-    val act by rememberUpdatedState(onTap)
-    var down by remember { mutableStateOf(false) }
-    var lifted by remember { mutableStateOf(false) }
-    val back = when {
-        active -> rx.accent
-        down -> ink.pressed
-        else -> if (flat) Color.Transparent else ink.chip
-    }
-    val color = if (active) rx.onAccent else ink.text
-    Box(
-        Modifier.squeezed(down).pop(locked, locked).defaultMinSize(minWidth = 38.dp, minHeight = 38.dp).clip(if (flat) CircleShape else RoundedCornerShape(11.dp)).background(eased(back, down || active))
-            .semantics {
-                contentDescription = if (locked) "$description, locked" else description
-                onClick { act(); true }
-                if (onUp != null) customActions = listOf(CustomAccessibilityAction("Send $hint") { onUp(); true })
-            }
-            .keyPress(repeats, { down = it }, { act() }, onUp) { lifted = it },
-        contentAlignment = Alignment.Center,
-    ) {
-        if (icon != null) SwapIcon(icon, color, Modifier.size(19.dp))
-        else Text(label, Modifier.padding(horizontal = 9.dp), color = color, fontSize = if (label.length > 2) 13.5.sp else 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-        // Without symbols there is room for what a slide up sends.
-        if (hint != null && !flat) Text(hint, Modifier.align(Alignment.TopEnd).padding(top = 1.dp, end = 4.dp), color = ink.faint, fontSize = 8.sp, lineHeight = 11.sp)
-        val bar = animateDpAsState(if (locked) 14.dp else 0.dp, moving(spring(0.6f, 500f)), label = "lock")
-        if (locked) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(width = bar.value.coerceAtLeast(0.dp), height = 2.dp).clip(CircleShape).background(color))
-        if (lifted && hint != null) Popup(Alignment.TopCenter, IntOffset(0, -150), properties = PopupProperties(clippingEnabled = false)) {
-            Floating(Modifier.play(Unit, spring(0.6f, 900f), first = true) { k -> scaleX = 0.7f + 0.3f * k; scaleY = scaleX; translationY = (1f - k) * 14.dp.toPx(); alpha = (k * 2f).coerceIn(0f, 1f) }, RoundedCornerShape(13.dp), rx.accent, 10.dp) {
-                Text(hint, Modifier.padding(horizontal = 18.dp, vertical = 10.dp), color = rx.onAccent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Row(
+                Modifier.weight(1f, fill = false).fadeOverflow(row).horizontalScroll(row).padding(start = if (stop != null) 6.dp else 10.dp, end = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                all.forEach { s -> if (s != stop) SmallKey(s, ink, echo) { send(s) } }
+                Box(Modifier.padding(horizontal = 2.dp).size(1.dp, 18.dp).background(ink.line))
+                SmallKey(Suggestion("Yours", emptyList()), ink, null, "Your keys", Glyphs.Plus, onTap = onOwnKeys)
             }
         }
     }
 }
 
-/** A knob that sends arrows. A flick sends one, and holding it to a side repeats. */
+/** The characters that phone keyboards hide, or the groups of shortcuts, in a grid for two thumbs. */
 @Composable
-internal fun Joystick(settings: Settings, ink: Ink, onArrow: (String) -> Unit) {
-    val send by rememberUpdatedState(onArrow)
-    var knob by remember { mutableStateOf(Offset.Zero) }
-    var dir by remember { mutableStateOf<String?>(null) }
-    var held by remember { mutableStateOf(false) }
-    LaunchedEffect(dir) {
-        val d = dir ?: return@LaunchedEffect
-        delay(settings.joystickDelay.toLong())
-        val every = if (d == "arrow_up" || d == "arrow_down") settings.joystickVertical else settings.joystickHorizontal
-        while (true) {
-            send(d)
-            delay(every.toLong())
+private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho, onType: (String) -> Unit, onSend: (ShortcutItem) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+    val width = maxWidth.coerceAtMost(760.dp)
+    Column(Modifier.width(width).heightIn(max = 236.dp).verticalScroll(rememberScrollState()).padding(horizontal = 8.dp).padding(top = 6.dp, bottom = 4.dp)) {
+        if (which == BarKey.Characters) {
+            KeyGrid(settings.characters.map { it.toString() }, (width / 49.dp).toInt().coerceIn(6, 16)) { ch, m -> Key(ch, "Type $ch", ink, echo, m, cap = true, onTap = { onType(ch) }) }
+        } else {
+            var group by remember { mutableStateOf(settings.shortcutGroups.firstOrNull()?.id) }
+            if (settings.shortcutGroups.size > 1) Row(Modifier.padding(bottom = 7.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                settings.shortcutGroups.forEach { g -> InkChip(g.name, g.id == group, ink) { group = g.id } }
+            }
+            val items = settings.shortcutGroups.firstOrNull { it.id == group }?.items.orEmpty()
+            // Long names need wide keys, and there are fewer of them on a line.
+            val longest = items.maxOfOrNull { it.label.length } ?: 1
+            key(group) { KeyGrid(items, (width / (if (longest <= 3) 60 else 92).dp).toInt().coerceIn(3, 12)) { i, m -> Key(i.label, i.label, ink, echo, m, cap = true, onTap = { onSend(i) }) } }
+            if (items.isEmpty()) Text("This group is empty. Fill it in Settings, under Keyboard.", Modifier.padding(horizontal = 8.dp, vertical = 14.dp), color = ink.soft, style = MaterialTheme.typography.bodyMedium)
         }
     }
-    val lit = rx.accent
-    // Under the thumb exactly, and back to the middle on a spring.
-    val rest = animateOffsetAsState(knob, if (held) snap() else moving(spring(0.45f, 700f)), label = "knob")
-    val tint by animateColorAsState(if (dir != null) lit else ink.text, if (dir != null) snap() else moving(tween(240)), label = "knob color")
-    Box(
-        Modifier.size(38.dp).clip(CircleShape)
-            .semantics {
-                contentDescription = "Arrow joystick. Drag to move the cursor."
-                customActions = listOf("up", "down", "left", "right").map { d -> CustomAccessibilityAction("Arrow $d") { send("arrow_$d"); true } }
-            }
-            .pointerInput(Unit) {
-                val reach = 14.dp.toPx()
-                val start = 8.dp.toPx()
-                awaitEachGesture {
-                    awaitFirstDown().consume()
-                    held = true
-                    var at = Offset.Zero
-                    while (true) {
-                        val e = awaitPointerEvent().changes.first()
-                        if (!e.pressed) break
-                        at += e.positionChange()
-                        e.consume()
-                        val len = hypot(at.x, at.y)
-                        // Following a finger that strays keeps the center near it, so turning back is quick.
-                        if (len > reach * 2.4f) at *= reach * 2.4f / len
-                        knob = if (len > reach) at * (reach / hypot(at.x, at.y)) else at
-                        val sideways = dir == "arrow_left" || dir == "arrow_right"
-                        // Once it has a direction, a wobble near a diagonal or toward the middle doesn't change it.
-                        val lean = if (dir == null) 1f else if (sideways) 1.45f else 1 / 1.45f
-                        val next = when {
-                            len < if (dir == null) start else start * 0.55f -> null
-                            abs(at.x) * lean > abs(at.y) -> if (at.x > 0) "arrow_right" else "arrow_left"
-                            else -> if (at.y > 0) "arrow_down" else "arrow_up"
-                        }
-                        // The first arrow goes out here, not in an effect, so that even a quick flick sends one.
-                        if (next != null && next != dir) send(next)
-                        dir = next
-                    }
-                    dir = null
-                    held = false
-                    knob = Offset.Zero
-                }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(Glyphs.Pad, null, Modifier.graphicsLayer { translationX = rest.value.x / 2; translationY = rest.value.y / 2 }.size(22.dp), tint = tint)
+}
+
+/** Keys of one width in lines, and the lines come up one after another. */
+@Composable
+private fun <T> KeyGrid(all: List<T>, columns: Int, key: @Composable (T, Modifier) -> Unit) = Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+    all.chunked(columns).forEachIndexed { i, line ->
+        Row(Modifier.fillMaxWidth().arrive(i), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            line.forEach { key(it, Modifier.weight(1f)) }
+            repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+        }
+    }
+}
+
+@Composable
+private fun InkChip(text: String, on: Boolean, ink: Ink, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val feel = LocalFeel.current
+    val back by animateColorAsState(if (on) ink.text else ink.chip, moving(Motion.tint()), label = "chip")
+    val color by animateColorAsState(if (on) ink.back else ink.text, moving(Motion.tint()), label = "chip ink")
+    Box(Modifier.springy(source, 0.94f).height(36.dp).clip(CircleShape).background(back).selectable(on, source, null, role = Role.Tab) { if (!on) feel(Feel.Tick); onClick() }.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+        Text(text, color = color, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1)
     }
 }

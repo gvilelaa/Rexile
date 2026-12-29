@@ -28,6 +28,8 @@ data class Question(val ask: String, val about: List<String>, val choices: List<
         private const val MARKS = "❯›▶►➤>●◉"
         private val option = Regex("""^(\s*)([$MARKS]\s*)?(\d)[.)]\s+(\S.*)$""")
         private val shortcut = Regex("""\s*\((esc|[a-z])\)$""")
+        /** Another way to give the same answer. Its number is enough. */
+        private val also = Regex("""\s*\((shift\+tab|tab|enter|ctrl\+\w)\)$""")
         private val checkbox = Regex("""^(\[[ xX✓✔]?]|[☐☑☒◻◼])\s*""")
         private const val EDGES = "│┃║|▌▏▕"
         private const val RULES = "─━═╌┄╭╮╰╯┌┐└┘├┤▔▁╔╗╚╝"
@@ -79,6 +81,7 @@ data class Question(val ask: String, val about: List<String>, val choices: List<
                 while (at <= last && !option.matches(lines[at])) at++
                 val key = shortcut.find(label)
                 if (key != null) label = label.removeRange(key.range)
+                label = label.replace(also, "")
                 choices += Choice(m.groupValues[3].toInt(), plainText(label.trim()), plainText(detail).ifBlank { null }, key?.groupValues?.get(1), m.groupValues[2].isNotBlank())
             }
             if (choices.count { it.selected } != 1 || choices.any { it.label.isBlank() }) return null

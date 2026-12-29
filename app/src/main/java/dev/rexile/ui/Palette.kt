@@ -673,10 +673,10 @@ private fun commandsShown(c: Controller, scope: Scope, spot: Controller.Place?):
     val actions = remember(settings, map, command, spot) {
         fun of(a: Action, recent: Int = 0): PaletteEntry {
             val setting = a.category == "Settings"
-            val page = if (setting) settingsFound().firstOrNull { it.first == a.title }?.second else null
+            val found = if (setting) index.firstOrNull { it.title == a.title } else null
             return PaletteEntry(
                 "do:${a.name}", a.title.trimEnd('…'), words = a.keywords, section = a.category, icon = iconFor(a.name, a.category, command), keys = map.keyFor[a.name], value = a.now?.invoke(), stay = setting, leads = a.title.endsWith('…'), boost = if (setting) recent - 150 else recent,
-                danger = false, extras = if (page != null) listOf(PaletteExtra("Show in Settings", Glyphs.Settings) { c.palette = null; c.openSettings(page) }) else emptyList(),
+                danger = false, extras = if (found != null) listOf(PaletteExtra("Show in Settings", Glyphs.Settings) { c.palette = null; c.openSettings(found.page, found.spot) }) else emptyList(),
             ) {
                 c.graph.store.updateSettings { it.copy(recentActions = (listOf(a.name) + (it.recentActions - a.name)).take(6)) }
                 c.run(a.name)
@@ -689,8 +689,8 @@ private fun commandsShown(c: Controller, scope: Scope, spot: Controller.Place?):
             PaletteEntry("do:${a.name}", a.title ?: a.name, words = "${a.name} ${a.keywords} ${a.description.orEmpty()}", note = a.description, section = a.category ?: "Actions", icon = PaletteSign(Glyphs.Zap), keys = map.keyFor[a.name]) { c.run(a.name) }
         }
         val known = usable.map { it.title }.toSet()
-        val pages = settingsFound().filter { (t) -> t !in known }.map { (t, page, words) ->
-            PaletteEntry("set:$t", t, words = "$words $page", section = "Settings", icon = PaletteSign(pageIcon(page)), leads = true, boost = -300) { c.openSettings(page) }
+        val pages = index.filter { it.title !in known }.map { f ->
+            PaletteEntry("set:${f.title}", f.title, words = "${f.words} ${f.page}", section = "Settings", icon = PaletteSign(pageIcon(f.page)), leads = true, boost = -300) { c.openSettings(f.page, f.spot) }
         }
         val recent = settings.recentActions.mapNotNull { n -> usable.firstOrNull { it.name == n } }
         val square = fitting(c, spot).mapNotNull { (n, short) -> usable.firstOrNull { it.name == n }?.let { a -> of(a).let { e -> PaletteEntry("fit:$n", e.title, icon = e.icon, short = short, run = e.run) } } }
@@ -731,7 +731,7 @@ private fun settingsPages(c: Controller): List<PaletteLine> = listOf(
     "general" to "General", "notifications" to "Notifications", "interface" to "Interface", "themes" to "Themes", "terminal" to "Terminal", "keyboard" to "Keyboard", "hosts" to "Remote Hosts", "tailscale" to "Tailscale", "about" to "About",
 ).map { (page, name) -> PaletteLine.One(PaletteEntry("page:$page", name, section = "Settings", icon = PaletteSign(pageIcon(page)), leads = true) { c.openSettings(page) }) }
 
-private fun Controller.openSettings(page: String) { if (page == "guide") openSetup(SetupStep.Welcome, tour = true) else push(Screen.Settings(page)) }
+private fun Controller.openSettings(page: String, find: String? = null) { if (page == "guide") openSetup(SetupStep.Welcome, tour = true) else push(Screen.Settings(page, find)) }
 
 /** A program that waits, with what it asks and its answers, so that nobody has to go there first. */
 @Composable
@@ -754,8 +754,11 @@ private fun Asking(c: Controller, p: Place, many: Boolean, on: Boolean) {
         if (q == null) Text(status?.message ?: activityLabel(ActivityState.Blocked, status?.kind), Modifier.padding(start = 2.dp, top = 9.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (q != null) {
             // The search and the keyboard leave little room, so what it's about goes without its heading.
-            QuestionAbout(if (q.about.size > 1) q.copy(about = listOf(q.about.drop(1).joinToString("\n"))) else q, Modifier.padding(top = 10.dp), lines = 2)
-            AnswerButtons(q, answering.given, Modifier.padding(top = 10.dp), quiet = if (rx.isDark) rx.pressed else rx.raised) { answering.give(q, it, feel) { open() } }
+            val reading = rememberReading(q)
+            val blind = q.blind(status?.kind)
+            QuestionAbout(if (q.about.size > 1) q.copy(about = listOf(q.about.drop(1).joinToString("\n"))) else q, Modifier.padding(top = 10.dp), lines = 3, reading = reading)
+            if (blind && answering.given == null) BigButton("Read it in the terminal", ::open, Modifier.fillMaxWidth().padding(top = 10.dp), Glyphs.Terminal, height = 44.dp)
+            AnswerButtons(if (blind) q.refusals() else q, answering.given, Modifier.padding(top = 10.dp), quiet = if (rx.isDark) rx.pressed else rx.raised, reading = reading) { answering.give(q, it, feel) { open() } }
         } else BigButton("Open it to answer", ::open, Modifier.fillMaxWidth().padding(top = 10.dp), height = 44.dp)
     }
 }
