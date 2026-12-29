@@ -47,6 +47,11 @@ class SuggestionTest {
         for (name in agents) assertEquals(name, "new line", Suggestions.of(pane(name)).first().note)
     }
 
+    @Test fun modelAndEffortAreNearTheFront() {
+        assertEquals(listOf("⌥P", "⇧↓", "⇧↑"), row("claude").subList(4, 7))
+        assertEquals(listOf("/model", "⇧↓", "⇧↑"), row("codex").subList(4, 7))
+    }
+
     @Test fun replsAndScriptsDiffer() {
         assertTrue("⇥4" in row("python3"))
         assertFalse("⇥4" in row("python3", script = "/srv/app.py"))
