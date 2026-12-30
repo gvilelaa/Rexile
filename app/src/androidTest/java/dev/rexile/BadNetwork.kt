@@ -57,7 +57,11 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
     private fun leavesAt(n: Int): Long {
         while (true) {
             val rate = downRate
-            if (rate == 0) return System.nanoTime()
+            if (rate == 0) {
+                // What was in line at the old rate must not count once the link gets slow again.
+                synchronized(bottleneck) { busyUntil = 0 }
+                return System.nanoTime()
+            }
             val full = synchronized(bottleneck) {
                 val now = System.nanoTime()
                 val start = maxOf(now, busyUntil)

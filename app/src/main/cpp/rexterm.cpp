@@ -8,6 +8,7 @@
 #include <android/bitmap.h>
 #include <ghostty/vt.h>
 #include <jni.h>
+#include <malloc.h>
 
 #include <algorithm>
 #include <atomic>
@@ -150,6 +151,7 @@ struct Term {
   std::condition_variable qcv;
   std::string queue;
   size_t head = 0;
+  uint64_t received = 0;
   bool closed = false;
 
   // Only pump() touches these.
@@ -157,6 +159,7 @@ struct Term {
   int phase = 0;  // 0 snapshot, 1 history, 2 live
   std::string served;
   size_t servedTotal = 0;
+  size_t unread = 0;  // at the end of served, not yet with the decoder
   std::string pending;
   std::string prefix;
 
@@ -204,6 +207,7 @@ struct Term {
     qcv.wait(l, [this] { return closed || head < queue.size(); });
     const size_t available = queue.size() - head;
     if (!available) return false;
+    received += std::min(cap, available);
     if (head == 0 && available <= cap) {
       out->swap(queue);
       queue.clear();
@@ -222,15 +226,21 @@ struct Term {
 
   static bool readSnapshot(void* ud, uint8_t* buf, size_t cap, size_t* n) {
     auto* self = static_cast<Term*>(ud);
-    // Reuse the live scratch buffer during restore, including small decoder reads.
-    auto& chunk = self->pending;
-    if (!self->take(&chunk, cap)) return false;
-    memcpy(buf, chunk.data(), chunk.size());
-    *n = chunk.size();
-    self->served += chunk;
-    self->servedTotal += chunk.size();
-    // Keep a tail only, to recover bytes the decoder read past FINISH.
-    if (self->served.size() > (2u << 20)) self->served.erase(0, self->served.size() - (1u << 20));
+    // The decoder skips an image that doesn't fit a byte at a time. Only a refill may touch the queue and its lock,
+    // or tens of megabytes of old images freeze the screen for minutes.
+    if (!self->unread) {
+      // Reuse the live scratch buffer during restore.
+      auto& chunk = self->pending;
+      if (!self->take(&chunk, 64u << 10)) return false;
+      // Keep a tail only, to recover bytes the decoder read past FINISH.
+      if (self->served.size() > (2u << 20)) self->served.erase(0, self->served.size() - (1u << 20));
+      self->served += chunk;
+      self->servedTotal += chunk.size();
+      self->unread = chunk.size();
+    }
+    *n = std::min(cap, self->unread);
+    memcpy(buf, self->served.data() + self->served.size() - self->unread, *n);
+    self->unread -= *n;
     return true;
   }
 
@@ -1004,7 +1014,12 @@ JNI(void, nWriteLocal)(JNIEnv* env, jobject, jlong h, jbyteArray data) {
   if (t->term) t->write(s.data(), s.size());
 }
 
-JNI(void, nFree)(JNIEnv*, jobject, jlong h) { delete T(h); }
+JNI(void, nFree)(JNIEnv*, jobject, jlong h) {
+  const bool large = T(h)->received > (4u << 20);
+  delete T(h);
+  // Android 10 keeps what was freed for the next allocation, which can be all the images of a closed pane.
+  if (large) mallopt(M_PURGE, 0);
+}
 
 JNI(void, nSetNonce)(JNIEnv* env, jobject, jlong h, jstring nonce) {
   const char* c = env->GetStringUTFChars(nonce, nullptr);
@@ -1049,6 +1064,7 @@ JNI(jint, nPump)(JNIEnv*, jobject, jlong h) {
     // needed to draw, select or search the retained terminal.
     t->pending = std::string();
     t->served = std::string();
+    t->unread = 0;
     std::lock_guard<std::mutex> l(t->qmu);
     t->closed = true;
     t->head = 0;

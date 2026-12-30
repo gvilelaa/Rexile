@@ -121,6 +121,7 @@ See [Tailscale setup](getting-started.md#with-tailscale) for the two device iden
 | Layout and pane reads | Up to 64 initial layouts at once, 16 concurrent layout refreshes and 24 metadata calls per host. Large hosts show the first 64 layouts before the rest finish. A full refresh has at most 12 pane workers. A repeated layout change during a read marks that layout for one more pass. |
 | Terminal and transfer data | Each socket queues 16 immutable chunks of up to 64 KiB plus the current WebSocket message. The native terminal accepts at most 512 KiB of unread input at a time. |
 | SSH socket search | One command per login, with at most 64 KiB of output read and 20 seconds in all. Its errors are discarded. The channels that carry data have none of these limits. |
+| Terminal history | Restored page by page behind the first screen, and compressed as it arrives. The server's own limit of about 64 MiB of pages applies here too. Each screen keeps its newest 48 MiB of images, and older ones are skipped without storing them. |
 | Session list | Keep one previous snapshot per displayed host. Rebuild a tab when it or any of its panes changes. Forget rows when their tabs leave the list. |
 | Cached resources | Eight terminal font families, 4 MiB of notification artwork and up to six warm terminals (two on low-RAM devices). Active panes stay open. Android trim callbacks release idle terminals and cached artwork. |
 

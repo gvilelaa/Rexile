@@ -363,6 +363,45 @@ class NativeTerminalTest {
         t.free()
     }
 
+    /** A program can print images without end. The app keeps the newest 48 MiB and lets go of everything on close. */
+    @Test fun imagesStayWithinTheirLimitAndLeaveWithTheTerminal() {
+        val watch = MemoryWatch()
+        val t = open(80, 40)
+        t.setNonce(1uL)
+        val pixels = ByteArray(1024 * 1024 * 3)
+        val producer = kotlin.concurrent.thread {
+            val random = java.util.Random(1)
+            repeat(40) { i ->
+                random.nextBytes(pixels)
+                val data = android.util.Base64.encode(pixels, android.util.Base64.NO_WRAP)
+                val out = java.io.ByteArrayOutputStream(data.size + 65_536)
+                for (at in data.indices step 4096) {
+                    val more = if (at + 4096 < data.size) 1 else 0
+                    out.write((if (at == 0) "\u001b_Ga=T,q=2,f=24,s=1024,v=1024,c=8,r=4,i=${i + 1},m=$more;" else "\u001b_Gm=$more;").encodeToByteArray())
+                    out.write(data, at, minOf(4096, data.size - at))
+                    out.write("\u001b\\".encodeToByteArray())
+                }
+                out.write("\r\n".encodeToByteArray())
+                t.feed(out.toByteArray())
+            }
+            t.closeInput()
+        }
+        while (t.pump() >= 0) { /* drain */ }
+        producer.join()
+        val peak = watch.stop() - watch.before
+        val f = NativeTerminal.Frame()
+        assertTrue(t.update(f))
+        // Four rows each and the cursor's below, so the screen has the last ten. The scrollback has the rest.
+        val shown = t.placements(10, 20).map { it.id }.toSet()
+        assertTrue("$shown", shown.containsAll((32L..40L).toList()))
+        // The test's own buffers are in the Java heap.
+        assertTrue("$peak", peak.mallocKb < 64 * 1024)
+        t.free()
+        val left = MemoryWatch.settled() - watch.before
+        android.util.Log.i("COST", "120 MiB of live images peak[$peak] left[$left]")
+        assertTrue("$left", left.gone())
+    }
+
     @Test fun decodesPngsAndDrawsThem() {
         val png = java.io.ByteArrayOutputStream().also { o -> Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF00FF00.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, o) }.toByteArray()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {

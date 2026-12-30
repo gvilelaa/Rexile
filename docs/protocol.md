@@ -79,6 +79,11 @@ the transfer, including on cancellation. The phone shares or saves the archive w
   request a fresh snapshot. This guard does not limit ordinary text or Kitty graphics.
 - Advance the resume offset only by the bytes handed to the decoder. A failed snapshot wakes the producer
   and starts over with a new ticket. Never resume that broken decoder.
+- The server retains [about 64 MiB](https://www.superlogical.com/rex/docs/automate/shell-scripting) of terminal pages for each
+  terminal, which is some 96,000 lines at 80 columns. As a snapshot that's 7.4 MiB of ASCII, or up to about 30 MiB with
+  four-byte characters or a new color in every cell. Images have a limit of their own. Rex 1.0.1 keeps the newest
+  128 MiB of pixels and sends them uncompressed, so only images take a snapshot past 100 MiB.
+- An image that a program hasn't finished sending comes before READY with all its bytes, so the first screen waits for it.
 - `client.key` with `key` set to `unidentified` types `text` of any length, in order with other keys.
   `com.superlogical.terminal.write` doesn't keep that order.
 
@@ -157,6 +162,6 @@ answer over the next connection fails with `not_found`. Close the prompt as soon
 
 ## Images
 
-The stream carries Kitty graphics as the program sent them, and the snapshot carries the images that are on screen. Sizes
-are in the cells of the client that owns the block, so scale them by `cell_width_px` and `cell_height_px` from the latest
-`resize` message to this screen's own cells.
+The stream carries Kitty graphics as the program sent them, and the snapshot carries the images of the screen and its
+history. Sizes are in the cells of the client that owns the block, so scale them by `cell_width_px` and `cell_height_px`
+from the latest `resize` message to this screen's own cells.

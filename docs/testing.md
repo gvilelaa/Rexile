@@ -71,7 +71,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a server that stops answering and finding the Rex socket |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
 | `StorageTest` | Migrations, interrupted writes, retry, SSH keys that outlive a failed write, a lost list or a broken Keystore, insufficient space and cleanup of failed downloads |
-| `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent and slow histories, saved layouts and recovery from partial and full network loss |
+| `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent, slow and [large](#large-histories) histories, saved layouts and recovery from partial and full network loss |
 | `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |
 | `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
 | `RenderedRowsTest` | Compare the hardware-rendered pixels of a reused terminal view with a fresh drawing after edits and scrolling |
@@ -152,6 +152,36 @@ without a cut, and to check that a stream that dies alone is noticed. The two te
 ```
 
 The `COST` lines in the log have the time to the first screen and to the last line, resumes and full restarts.
+
+### Large histories
+
+`NetworkCostTest#largeHistoriesStayWithinTheirLimits` restores 96 MiB of images by default, twice what the app keeps. It
+checks that the screen comes before the end, that memory follows what the app keeps, that every line and pixel is right
+and that closing gives it all back. Name other histories to reach what the server's limits allow:
+
+```sh
+adb shell am instrument -r -w -e rexServer http://10.0.2.2:7399 -e largeHistory all -e largeRounds 3 \
+  -e class dev.rexile.NetworkCostTest#largeHistoriesStayWithinTheirLimits \
+  dev.rexile.debug.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s COST:I
+```
+
+| `largeHistory` | What the server sends (Rex 1.0.1) |
+| --- | --- |
+| `small`, `medium` | 0.2 and 3.1 MiB of text |
+| `text`, `wide` | All the text that a terminal retains: 7.4 MiB of ASCII, or 29 MiB of four-byte characters |
+| `images`, `both` | All the images that it retains, 126 MiB, alone or with 27 MiB of text |
+| `single` | One image of 108 MiB, more than the app keeps |
+| `unfinished` | The same image without its end, which all comes before the first screen |
+| `unfinished-max` | The same with 263 MiB, which takes twice that in the app for a moment. Not part of `all`, because Android may stop it. |
+
+The `COST` lines have the bytes that the server really sent, the time to the first screen and to the end, and the growth
+of the Java heap, `malloc`, anonymous memory (Java, `malloc` and Ghostty's own pages) and PSS: at the peak, after the
+restore (`kept`), after scrolling through all of it (`read`) and once closed. The server needs up to 700 MB of memory of
+its own for `images` and `both`, so stop it afterwards.
+
+`largeRounds` also repeats `cancelsAndReconnectsWhileAHistoryLoads`, which closes the pane or cuts the connection on
+either side of the first screen.
 
 ### Compare builds
 
