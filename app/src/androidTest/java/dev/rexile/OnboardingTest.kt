@@ -385,6 +385,20 @@ class OnboardingTest {
                     SystemClock.sleep(250)
                     instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ENTER)
                     find("More actions")
+                    instrumentation.runOnMainSync {
+                        assertEquals(last, window.place()?.pane?.blockId)
+                        window.back()
+                    }
+                    // A correction, the arrow and Enter, all before the app can draw what the correction finds.
+                    click("Search and filter")
+                    type("maintenancee")
+                    find("No matches")
+                    instrumentation.runOnMainSync {
+                        for (key in listOf(android.view.KeyEvent.KEYCODE_DEL, android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_ENTER)) {
+                            for (action in 0..1) opened!!.dispatchKeyEvent(android.view.KeyEvent(action, key))
+                        }
+                    }
+                    find("More actions")
                     instrumentation.runOnMainSync { assertEquals(last, window.place()?.pane?.blockId) }
                 } finally {
                     hub.closeSession(sid)

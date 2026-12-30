@@ -46,6 +46,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Finding the Rex socket over SSH no longer crashes or hangs the app when the server refuses the command, prints without end or never answers. The error says what to do.
 - Progress bars stay for as long as the program reports them, instead of vanishing when it starts another program or while the app is still connecting.
 - A server that stops answering during an SSH sign-in is no longer reported as a refusal, and Rexile tries again.
+- In the session search, pressing an arrow or Enter right after typing opens the intended tab.
 
 ## [0.9.1] - 2026-12-29
 

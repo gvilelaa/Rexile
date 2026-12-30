@@ -272,13 +272,25 @@ fun SessionsScreen(c: Controller, selected: Screen.Terminal? = null, modifier: M
         // Lines stay readable on a phone that's held sideways.
         val side = maxOf(16.dp, (maxWidth - 720.dp) / 2)
         // Another view or filter starts from the top. Asked before the list is laid out, so that it all moves in one go.
-        val view = listOf(settings.activityView, find.searching, find.show, find.host, find.query)
+        fun view() = listOf(settings.activityView, find.searching, find.show, find.host, find.query)
+        val view = view()
         // Keep a keyboard selection attached to the result even if activity changes the order.
         val hits = remember(lines, find.searching) { if (find.searching) lines.filterIsInstance<Line.Row>() else emptyList() }
-        var choice by remember(view) { mutableStateOf<String?>(null) }
+        // Keys can arrive after an edit and before the frame with its results. They go by what the search says at that
+        // moment, and a choice holds for the search that it was made in.
+        fun found() = if (view() == view) hits else (if (settings.activityView) byPriority(states, settings, find, several, emptySet()) else bySession(states, settings, find, several)).filterIsInstance<Line.Row>()
+        var picked by remember { mutableStateOf<Pair<List<Any?>, String>?>(null) }
+        fun choice() = picked?.takeIf { it.first == view() }?.second
+        val choice = choice()
         val pointed = if (choice == null) null else hits.firstOrNull { it.key == choice }
         val shown = remember { arrayOf<Any>(view) }
-        SideEffect { if (shown[0] != view) { shown[0] = view; list.requestScrollToItem(0) } }
+        SideEffect {
+            if (shown[0] != view) {
+                shown[0] = view
+                list.requestScrollToItem(0)
+                if (picked?.first != view) picked = null
+            }
+        }
         val still = !animated()
 
         LaunchedEffect(choice, pointed?.key) {
@@ -325,19 +337,23 @@ fun SessionsScreen(c: Controller, selected: Screen.Terminal? = null, modifier: M
         }
         Veil(barHeight + 16.dp, 0.45f, Modifier.align(Alignment.BottomCenter))
         HomeBar(c, settings.activityView, find, drag, hubs, states, tally, condensed, onMove = { direction ->
-            if (hits.isNotEmpty()) {
-                val at = hits.indexOfFirst { it.key == choice }
+            val now = found()
+            if (now.isNotEmpty()) {
+                val chosen = choice()
+                val at = now.indexOfFirst { it.key == chosen }
                 val start = if (at < 0 && direction < 0) 0 else at
-                choice = hits[(start + direction + hits.size) % hits.size].key
+                picked = view() to now[(start + direction + now.size) % now.size].key
             }
-        }, onOpen = {
-            val hit = if (choice == null) hits.firstOrNull() else pointed
+        }, onOpen = open@{
+            if (!find.searching) return@open
+            val chosen = choice()
+            val hit = found().firstOrNull { chosen == null || it.key == chosen }
             val pane = hit?.row?.pane
             if (hit != null && pane != null) {
                 find.stop()
                 c.open(hit.hub, hit.s.id, pane.blockId)
-            } else if (choice != null) {
-                choice = null
+            } else if (chosen != null) {
+                picked = null
                 c.toast("The selected tab is no longer available")
             } else c.toast("No matching tabs")
         }, modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { controls = it.height })
