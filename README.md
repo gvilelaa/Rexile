@@ -6,10 +6,10 @@
 
 **Your [Rex](https://www.superlogical.com/rex) terminals and coding agents on Android**
 
-[![Android 10+](https://img.shields.io/badge/Android-10%2B-3ddc84?logo=android&logoColor=white)](docs/getting-started.md)
 [![Stable release](https://img.shields.io/github/v/release/gvilelaa/Rexile?label=stable&color=3551f3)](https://github.com/gvilelaa/Rexile/releases/latest)
-[![CI](https://github.com/gvilelaa/Rexile/actions/workflows/ci.yml/badge.svg)](https://github.com/gvilelaa/Rexile/actions/workflows/ci.yml)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Android 10+](https://img.shields.io/badge/Android-10%2B-187653?style=flat&logo=android&logoColor=white)](docs/getting-started.md)
+[![Powered by Ghostty](https://img.shields.io/badge/Powered%20by-Ghostty-3551f3?style=flat&logo=ghostty&logoColor=white)](docs/architecture.md#from-bytes-to-pixels)
+[![Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-475569?style=flat&logo=apache&logoColor=white)](LICENSE)
 
 [**Download APK**](https://github.com/gvilelaa/Rexile/releases/latest) ·
 [Get started](docs/getting-started.md) ·
