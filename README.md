@@ -43,7 +43,7 @@ that runs your programs.
 | Download | What to expect |
 | --- | --- |
 | [Latest stable APK](https://github.com/gvilelaa/Rexile/releases/latest) | Recommended for daily use. The [0.9.1 guides](https://github.com/gvilelaa/Rexile/tree/v0.9.1/docs) cover the current stable release. |
-| [0.10.0-rc.2](https://github.com/gvilelaa/Rexile/releases/tag/v0.10.0-rc.2) | Try the interactive demo, pinned tabs, agent activity detection and the updated command palette described below. |
+| [0.10.0-rc.3](https://github.com/gvilelaa/Rexile/releases/tag/v0.10.0-rc.3) | Try the interactive demo, pinned tabs, agent activity detection, model and effort choices, several SSH keys and the other changes [not in a stable version yet](CHANGELOG.md#unreleased). |
 
 Download the file ending in `-arm64-v8a.apk` and open it on Android. You may need to allow your browser
 or file manager to install apps. You can [verify the APK and signing certificate](SECURITY.md#check-that-an-apk-is-genuine)
