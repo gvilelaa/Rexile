@@ -285,20 +285,27 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
 
     fun openSocket(timeoutMs: Int): StreamSocketFactory.Streams {
         val path = findSocket()
-        val ch = main.openChannel("direct-streamlocal@openssh.com") as ChannelDirectStreamLocal
-        ch.setSocketPath(path)
+        val session = main
         val pipe = Pipe()
-        ch.setOutputStream(pipe.output)
-        val input = pipe.input
-        val output = ch.outputStream
-        try {
-            ch.connect(timeoutMs)
-        } catch (e: JSchException) {
-            throw IOException("Signed in, but couldn’t open the Rex socket at $path. Check that the server runs there.", e)
-        }
-        return StreamSocketFactory.Streams(input, output) {
+        var channel: Channel? = null
+        val release: () -> Unit = {
             pipe.input.close()
-            ch.disconnect()
+            channel?.disconnect()
+        }
+        try {
+            // JSch has no channel to give while the session shuts down.
+            val ch = session.openChannel("direct-streamlocal@openssh.com") as? ChannelDirectStreamLocal ?: throw IOException("The SSH connection dropped.")
+            channel = ch
+            ch.setSocketPath(path)
+            ch.setOutputStream(pipe.output)
+            val output = ch.outputStream
+            ch.connect(timeoutMs)
+            // JSch swallows a network error here and returns as if the channel had opened.
+            if (!ch.isConnected) throw IOException("The SSH connection dropped.")
+            return StreamSocketFactory.Streams(pipe.input, output, release)
+        } catch (e: Exception) {
+            release()
+            throw e as? IOException ?: IOException("Signed in, but couldn’t open the Rex socket at $path. Check that the server runs there.", e)
         }
     }
 

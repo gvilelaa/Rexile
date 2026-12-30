@@ -9,6 +9,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketAddress
+import java.net.SocketException
 import javax.net.SocketFactory
 
 /** [failure] explains why the proxy couldn't reach a host and port. */
@@ -83,18 +84,31 @@ class StreamSocketFactory(private val open: (timeoutMs: Int) -> Streams) : Plain
     class Streams(val input: InputStream, val output: OutputStream, val close: () -> Unit)
 
     override fun createSocket(): Socket = object : Socket() {
+        // Settles whether an opened channel or a close came first. Never held while opening or releasing one.
+        private val lock = Any()
         @Volatile private var s: Streams? = null
         @Volatile private var done = false
         private var timeout = 0
         private var peer: InetSocketAddress? = null
 
         override fun connect(endpoint: SocketAddress, timeout: Int) {
+            if (done) throw closed()
             peer = endpoint as InetSocketAddress
-            s = open(if (timeout > 0) timeout else 15_000)
+            val opened = open(if (timeout > 0) timeout else 15_000)
+            val late = synchronized(lock) {
+                if (!done) s = opened
+                done
+            }
+            // The close found nothing to release, and nobody else knows about this channel.
+            if (late) {
+                opened.close()
+                throw closed()
+            }
         }
 
         override fun connect(endpoint: SocketAddress) = connect(endpoint, 0)
-        private fun streams() = s ?: throw IOException("Not connected.")
+        private fun closed() = SocketException("Socket closed")
+        private fun streams() = if (done) throw closed() else s ?: throw IOException("Not connected.")
         override fun getInputStream(): InputStream = streams().input
         override fun getOutputStream(): OutputStream = streams().output
         override fun isConnected() = s != null
@@ -109,10 +123,12 @@ class StreamSocketFactory(private val open: (timeoutMs: Int) -> Streams) : Plain
         override fun getSoTimeout() = timeout
         override fun setTcpNoDelay(on: Boolean) {}
         override fun close() {
-            if (!done) {
+            val opened = synchronized(lock) {
+                if (done) return
                 done = true
-                s?.close?.invoke()
+                s
             }
+            opened?.close?.invoke()
         }
     }
 }
