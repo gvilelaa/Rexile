@@ -70,6 +70,7 @@ If the transfer fails, Rexile asks Android to remove the pending entry.
 | Permission | Why | When Android asks |
 | --- | --- | --- |
 | Network | To reach your servers | Never |
+| Nearby devices | To reach servers on your own Wi-Fi or Ethernet network, from Android 17 on | Never. Android allows it by itself, and you can turn it off in its settings. |
 | Notifications | Alerts, and the notice that Android requires while staying connected | When you turn alerts on |
 | Live notifications | The progress of an agent in the status bar, from Android 16 on | Never |
 | Foreground service | Keep Connected | Never |

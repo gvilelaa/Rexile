@@ -74,6 +74,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `PaneKeyboardTest` | The resizes that opening the keyboard sends, and the rows left in view, for panes that shrink and panes that keep their size. The split needs a window at least 600 dp wide. |
 | `ProgramIconTest` | That every program icon loads |
 | `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a server that stops answering, finding the Rex socket and starting a server that is stopped, slow, broken or out of bounds |
+| `LocalNetworkTest` | That a connection which Android blocks isn't blamed on the server or the sign-in. Most of it needs [the restriction](#local-network-restriction). |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
 | `UpdateCheckTest` | The states of the update check in About, its links and its request, against a stand-in for GitHub on the device. `captureUpdates=true` takes screenshots. |
 | `StorageTest` | Migrations, interrupted writes, retry, SSH keys that outlive a failed write, a lost list or a broken Keystore, insufficient space and cleanup of failed downloads |
@@ -114,6 +115,23 @@ tests are skipped if there's a `rex` in `/opt/homebrew/bin` or `/usr/local/bin`,
 
 On a physical device, forward both ports with `adb reverse` and put `127.0.0.1` in the addresses. Both hops of
 `passesThroughAJumpHost` then have the same name, so that one fails there.
+
+### Local network restriction
+
+Android 16 can apply an early version of Android 17's rules to one app, which is enough to see what a blocked connection
+looks like. Use an emulator. Android reads the flag when an app is installed, so install again after each change.
+
+```sh
+adb shell am compat enable RESTRICT_LOCAL_NETWORK dev.rexile.debug
+adb install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
+adb shell am instrument -r -w -e rexServer http://10.0.2.2:7399 -e restricted true \
+  -e class dev.rexile.LocalNetworkTest dev.rexile.debug.test/androidx.test.runner.AndroidJUnitRunner
+adb shell am compat reset RESTRICT_LOCAL_NETWORK dev.rexile.debug
+adb uninstall dev.rexile.debug
+```
+
+Android 16 counts wider ranges, also inside a VPN. The new permission itself, its question and its settings need a device
+with Android 17, where none of this has been tried yet.
 
 ### Tailscale routes
 

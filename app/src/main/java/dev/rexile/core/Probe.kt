@@ -26,11 +26,10 @@ internal suspend fun probe(router: Router, host: Host, address: String, me: Clie
             conn = ControlConnection.dial(route, 12_000)
             conn.greet(me, null, 8_000)
             return Probe.Works(route.description, (System.nanoTime() - at) / 1_000_000)
-        } catch (e: CancellationException) {
-            if (e !is TimeoutCancellationException) throw e
-            first = first ?: e
         } catch (e: Exception) {
-            first = first ?: e
+            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            // Once connected, the network can't be what's in the way.
+            first = first ?: if (conn == null) router.explain(e, host, way) else e
         } finally {
             conn?.close(clean = true)
             route?.close()

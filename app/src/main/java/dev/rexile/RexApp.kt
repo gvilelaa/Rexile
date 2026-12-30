@@ -15,6 +15,7 @@ import dev.rexile.data.BoldBrightPref
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Settings
 import dev.rexile.net.Address
+import dev.rexile.net.LocalNetwork
 import dev.rexile.net.Router
 import dev.rexile.net.SshPrompts
 import dev.rexile.net.Tailscale
@@ -60,7 +61,8 @@ class Graph(private val app: Application) {
     val store = AppStore(app)
     val sshPrompts = SshPrompts { foreground.value }
     val tailscale = Tailscale(app)
-    private val router = Router(store, tailscale, sshPrompts)
+    internal val localNetwork = LocalNetwork(app)
+    private val router = Router(store, tailscale, sshPrompts, localNetwork)
 
     /** Tests put one here that asks a server of theirs. */
     internal var updates = Updates(scope)

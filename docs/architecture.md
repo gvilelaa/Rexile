@@ -113,6 +113,22 @@ The transport label describes what Rexile opens. Android can route the underlyin
 
 See [Tailscale setup](getting-started.md#with-tailscale) for the two device identities.
 
+### The local network permission
+
+Android 17 keeps an app without `ACCESS_LOCAL_NETWORK` off the local network. While Rexile targets API 36, Android grants
+it without asking, but the person can take it back. A blocked TCP connection gets no error: it times out, like one to a
+computer that's off. [`LocalNetwork`](../app/src/main/java/dev/rexile/net/LocalNetwork.kt) tells the two apart once an
+attempt has failed. It blames Android only if all of this is true:
+
+- The permission is missing, on a version that has it.
+- Nothing came back. A refused connection, a wrong key or a bad certificate means that the packets got through.
+- What the phone itself dials is on its Wi-Fi or Ethernet network, going by the ranges that Android documents. That's the proxy or the first jump host if there is one.
+  Tailnet addresses, addresses that a VPN takes and anything over mobile data don't count.
+
+The result goes through the same errors as any other, so a test of an address, the host's status, Diagnostics and the
+connection history agree. It never stops an attempt, and attempts go on, so a permission that comes back works without a
+tap. Nothing asks for the permission yet. [Releasing](releasing.md#moving-to-api-37) has what raising the target takes.
+
 ### Starting a stopped server
 
 After an SSH login, [`lookForRex`](../app/src/main/java/dev/rexile/net/SocketDiscovery.kt) runs

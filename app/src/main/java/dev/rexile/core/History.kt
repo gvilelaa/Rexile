@@ -2,6 +2,7 @@ package dev.rexile.core
 
 import android.os.SystemClock
 import dev.rexile.net.Address
+import dev.rexile.net.LocalNetworkBlocked
 import dev.rexile.net.Route
 import dev.rexile.net.SignInRefused
 import dev.rexile.net.TailnetBlocked
@@ -40,7 +41,8 @@ enum class Way(val words: String) {
 data class Trouble(val kind: Kind, val code: Int? = null) {
     enum class Kind(val words: String) {
         Name("the name wasn’t found"), Silence("nothing answered"), Slow("no answer in time"), Certificate("the certificate isn’t valid"),
-        SignIn("the sign-in was refused"), Tailnet("the tailnet keeps this device out"), Forbidden("the server doesn’t let this device in"),
+        SignIn("the sign-in was refused"), Tailnet("the tailnet keeps this device out"), LocalNetwork("Android keeps the app off the local network"),
+        Forbidden("the server doesn’t let this device in"),
         NotRex("the answer wasn’t from Rex"), Closed("the server closed it"), Refused("the server refused the stream"),
         Screen("the screen couldn’t be restored"), Broken("the connection broke"), Other("something else went wrong"),
     }
@@ -57,6 +59,7 @@ data class Trouble(val kind: Kind, val code: Int? = null) {
         private fun known(e: Throwable): Trouble? = when (e) {
             is SignInRefused -> Trouble(Kind.SignIn)
             is TailnetBlocked -> Trouble(Kind.Tailnet)
+            is LocalNetworkBlocked -> Trouble(Kind.LocalNetwork)
             is java.net.UnknownHostException -> Trouble(Kind.Name)
             is java.net.ConnectException, is java.net.NoRouteToHostException -> Trouble(Kind.Silence)
             is java.net.SocketTimeoutException, is kotlinx.coroutines.TimeoutCancellationException -> Trouble(Kind.Slow)

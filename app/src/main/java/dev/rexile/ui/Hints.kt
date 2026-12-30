@@ -43,6 +43,7 @@ internal object Hints {
     /** What to do about a connection that failed, from what's known about it. */
     fun advice(error: String, ssh: Boolean, tailnet: Boolean, byRules: Boolean): List<String> = when {
         byRules -> listOf("The rules of your tailnet keep this phone out. Someone who runs it can let it in.")
+        "Nearby devices" in error -> listOf("Open Android’s settings for Rexile, and allow Nearby devices under Permissions.", "Rexile tries again when you come back.")
         "certificate" in error -> listOf("Use the computer’s full name, the way its certificate has it.", "On a network you trust, an address that starts with http:// needs no certificate.")
         "refused the sign-in" in error -> listOf("Check the user name and the password.", "Or go back and send this phone’s key to the computer.")
         "host key" in error -> emptyList()

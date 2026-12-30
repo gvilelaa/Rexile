@@ -2,6 +2,7 @@ package dev.rexile.net
 
 import dev.rexile.data.AppStore
 import dev.rexile.data.Host
+import dev.rexile.data.ProxyKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -24,7 +25,10 @@ class Route(
     fun close() = closer()
 }
 
-class Router(private val store: AppStore, private val tailscale: Tailscale, private val prompts: SshPrompts) {
+class Router(
+    private val store: AppStore, private val tailscale: Tailscale, private val prompts: SshPrompts,
+    private val local: LocalNetwork? = null,
+) {
     private val base by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
@@ -41,6 +45,9 @@ class Router(private val store: AppStore, private val tailscale: Tailscale, priv
     fun tryAgain(host: Host) = host.addresses.forEach { a ->
         if (a.trim().startsWith("ssh://")) runCatching { Address.parseSsh(a.trim()) }.onSuccess { prompts.starts.tryAgain(SshLink.serverOf(it, host)) }
     }
+
+    /** Why nothing answered at [address]: [e] itself, or Android if it keeps this app off the network that the way there starts on. */
+    suspend fun explain(e: Throwable, host: Host, address: Address): Throwable = local?.explain(e, firstHop(host, address)) ?: e
 
     /** [mayStart] is whether a Rex server that isn't running can be started, once someone agrees. */
     suspend fun open(host: Host, address: Address, mayStart: Boolean = true): Route = when (address) {
@@ -72,6 +79,20 @@ class Router(private val store: AppStore, private val tailscale: Tailscale, priv
                 address,
                 link::close,
             )
+        }
+    }
+
+    internal companion object {
+        /** What the phone itself dials. The rest is up to a proxy or the first jump host. */
+        fun firstHop(host: Host, address: Address): String = when (address) {
+            is Address.Web -> address.host
+            is Address.Ssh -> {
+                val o = host.ssh
+                val jump = o.jumps.firstOrNull { it.isNotBlank() }
+                if (o.proxy != ProxyKind.None && o.proxyAddress.isNotBlank()) o.proxyAddress.substringBeforeLast(':')
+                else if (jump != null) Address.parseSsh("ssh://" + jump.trim().removePrefix("ssh://")).host
+                else address.host
+            }
         }
     }
 }

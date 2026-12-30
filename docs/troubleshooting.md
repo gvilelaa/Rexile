@@ -27,6 +27,17 @@ Then tap **Reconnect** in Diagnostics. See [both setup paths](getting-started.md
 
 Something else is listening at that address. Check the port. Rex's own is 7297.
 
+### Android isn't letting Rexile use your local network
+
+From Android 17 on, an app needs a permission to reach other devices on your Wi-Fi or Ethernet network. Android gives it
+to Rexile by itself, but it can be turned off. Open Android's settings for Rexile and allow **Nearby devices** under
+**Permissions**. Rexile tries again when you come back.
+
+Android drops the connection without an error, so it looks the same as a server that's off. Rexile says this when the
+permission is missing and nothing answers at a local address, so check that the computer is on too. A server that you
+reach through a tailnet, another VPN or the internet doesn't need the permission. If you go through a jump host or a
+proxy, what counts is where that one is.
+
 ### SSH says the host key isn't trusted
 
 Compare the fingerprint with the server administrator over a trusted channel. If a reinstall or key

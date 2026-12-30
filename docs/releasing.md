@@ -83,6 +83,31 @@ The script refuses an existing remote tag.
 7. Push the release commit. With a clean working tree at the upstream tip, run `scripts/release.sh publish`. It verifies the checksum, pushes the annotated tag and uploads the draft.
 8. Read the draft on GitHub and publish it.
 
+## Moving to API 37
+
+Raising `targetSdk` to 37 turns off the local network until the person allows it, so hosts on a home network stop
+connecting after the update. Read Android's [guide](https://developer.android.com/privacy-and-security/local-network-permission)
+and its [definition of a local network](https://developer.android.com/privacy-and-security/local-network-definition) again
+first. Do all of this in the same release, and try it on a device with Android 17 or later:
+
+1. Declare `ACCESS_LOCAL_NETWORK` in the manifest. Android's guide says not to while the target is 36 or lower.
+2. Ask for it when someone connects to, tests or adds a host whose first hop is on the local network. `LocalNetwork` and
+   `Router.firstHop` know which ones are. Don't ask for tailnet, VPN, internet or loopback addresses.
+3. Ask only from a tap in a visible window. Alerts, `ConnectionService`, automatic reconnects and the start of the app may
+   only show the error.
+4. After the update, existing hosts have no permission and nobody tapped anything. Show the error on the host with a
+   button that asks.
+5. After a refusal, the button opens Android's settings for Rexile once Android no longer asks, as `NotificationAccess`
+   does. Rexile already tries again when it's back on screen.
+6. The built-in Tailscale node needs the permission only for a control server on the local network and for direct paths to
+   devices there. Without it, check that peers still connect through a relay.
+7. Check what happens to a `.local` name, a name from the router's DNS, a VPN with a subnet of its own and an address
+   behind a second router. Android's documentation and its source don't agree on the last two.
+8. Update the permission table in [Privacy](privacy.md#permissions) and [Troubleshooting](troubleshooting.md#connecting).
+
+`android_getnetworkblockedreason` in the NDK, new in API 37, names the reason for a blocked socket. It could replace the
+guess in `LocalNetwork`, but needs the file descriptor before the socket closes.
+
 ## Rules
 
 - A published version never changes. Don't replace its APKs or move its tag. Publish the next number.

@@ -522,9 +522,9 @@ class HostHub(
                         return@launch
                     } catch (e: CancellationException) {
                         if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-                        failures[i] = failures[i] ?: e
+                        failures[i] = failures[i] ?: router.explain(e, host, address)
                     } catch (e: Throwable) {
-                        failures[i] = failures[i] ?: e
+                        failures[i] = failures[i] ?: router.explain(e, host, address)
                         if (e is RexException && e.code == "forbidden") break
                     } finally {
                         route?.close()

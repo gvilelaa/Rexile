@@ -49,6 +49,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Finding the Rex socket over SSH no longer crashes or hangs the app when the server refuses the command, prints without end or never answers. The error says what to do.
 - Progress bars stay for as long as the program reports them, instead of vanishing when it starts another program or while the app is still connecting.
 - A server that stops answering during an SSH sign-in is no longer reported as a refusal, and Rexile tries again.
+- On Android 17, Rexile says when Android is keeping it off your local network, instead of saying that the server took too long to answer.
 - In the session search, pressing an arrow or Enter right after typing opens the intended tab.
 - The terminal no longer disappears at times after you turn an older phone with the keyboard open, and three-button navigation no longer covers buttons on a phone on its side.
 
