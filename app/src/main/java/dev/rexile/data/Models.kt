@@ -235,6 +235,8 @@ data class Settings(
     val joystickVertical: Int = 90,
     val joystickHorizontal: Int = 50,
     val haptics: Boolean = true,
+    /** Keys on the screen that send Ctrl+C have to be held where [dev.rexile.core.Interrupt.mayClear] says so. */
+    val holdToInterrupt: Boolean = false,
     // Tailscale
     val tailscaleEnabled: Boolean = false,
     val tailscaleHostname: String = "",

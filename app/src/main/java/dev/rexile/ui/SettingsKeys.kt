@@ -61,6 +61,8 @@ internal fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go
         ToggleRow("Use Symbols", s.keySymbols, "⎋ instead of esc") { v -> set { it.copy(keySymbols = v) } }
         RowDivider()
         ToggleRow("Haptic Feedback", s.haptics) { v -> set { it.copy(haptics = v) } }
+        RowDivider()
+        ToggleRow("Hold to Send Ctrl+C", s.holdToInterrupt, "Where it could clear what you’re writing. Running programs still stop at once.") { v -> set { it.copy(holdToInterrupt = v) } }
     }
     Column(Modifier.cascade().fillMaxWidth().spotted("Characters").padding(bottom = 24.dp)) {
         RexField("Characters", s.characters, { v -> set { it.copy(characters = v.filterNot(Char::isWhitespace)) } }, mono = true)

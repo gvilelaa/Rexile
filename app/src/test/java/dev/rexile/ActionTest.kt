@@ -84,7 +84,7 @@ class ActionTest {
             themes.dark.palette terminal.typography.font terminal.typography.size terminal.typography.line_height terminal.colors.contrast terminal.colors.palette terminal.colors.bold_bright
             terminal.cursor.blink terminal.cursor.style terminal.cursor.force terminal.cursor.shaders terminal.cursor.shader terminal.scrolling.smooth terminal.resizing.smooth terminal.titles.prefer_generated terminal.following.focus terminal.following.tabs
             developer.mode.enabled keyboard.on_screen.autocorrect keyboard.on_screen.keep_open keyboard.on_screen.open_manually keyboard.on_screen.hide_after_send keyboard.on_screen.return_starts_line keyboard.hardware.key_repeat keyboard.hardware.repeat_delay
-            keyboard.hardware.repeat_interval keyboard.hardware.repeat_letters keyboard.hardware.hide_key_bar keyboard.key_bar.symbols keyboard.key_bar.haptics
+            keyboard.hardware.repeat_interval keyboard.hardware.repeat_letters keyboard.hardware.hide_key_bar keyboard.key_bar.symbols keyboard.key_bar.haptics keyboard.key_bar.hold_to_interrupt
         """.trim().split(Regex("\\s+")).map { "client.setting.$it" }
         assertEquals(expectedActions.toSet(), actions.keys)
         val shaders = actions.getValue("client.setting.terminal.cursor.shader").args.single().choices

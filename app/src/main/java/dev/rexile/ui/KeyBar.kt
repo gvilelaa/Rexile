@@ -99,8 +99,8 @@ private sealed interface Above {
 internal fun KeyBar(
     view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, stop: Suggestion?, composing: Boolean,
     blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit, low: Boolean = false, dock: (@Composable () -> Unit)?, hasDraft: Boolean = false,
-    shortcuts: Boolean = true, startsLine: Boolean = false, hidden: Boolean = false, onSend: (Suggestion) -> Unit = {},
-) {
+    shortcuts: Boolean = true, startsLine: Boolean = false, hidden: Boolean = false, onTell: (String) -> Unit = {}, onSend: (Suggestion) -> Unit = {},
+) = CompositionLocalProvider(LocalInterruptGuard provides guardOf(view.takeIf { settings.holdToInterrupt }, onTell)) {
     var panel by remember(view, shortcuts) { mutableStateOf<BarKey?>(null) }
     androidx.activity.compose.BackHandler(enabled = panel != null && view != null) { panel = null }
     // Whoever pressed a key here with a mouse or the Tab key goes on typing in the terminal.
@@ -117,8 +117,13 @@ internal fun KeyBar(
         onDispose { view?.mods?.onChange = null }
     }
     val feel = LocalFeel.current
+    val guard = LocalInterruptGuard.current
     val echo = remember { KeyEcho() }
-    fun send(s: Suggestion) { if (shortcuts) { feel(if (s == stop) Feel.Confirm else Feel.Key); onSend(s) } }
+    fun send(s: Suggestion) {
+        if (!shortcuts) return
+        feel(if (s == stop) Feel.Confirm else if (s.interrupts && guard?.needed() == true) Feel.Lift else Feel.Key)
+        onSend(s)
+    }
     val above = panel?.takeUnless { hidden }?.let(Above::Panel) ?: when {
         keyboardUp && (!settings.suggestedKeys || low) -> Above.Nothing
         keyboardUp && suggestions.isNotEmpty() -> Above.Keys
@@ -175,7 +180,7 @@ internal fun KeyBar(
                                 // In a window with no height to spare, they go on in the same line.
                                 if (low && keyboardUp && settings.suggestedKeys && suggestions.isNotEmpty()) key(target, suggestions) {
                                     Box(Modifier.padding(horizontal = 6.dp).size(1.dp, 18.dp).background(ink.line))
-                                    Row(Modifier.padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { suggestions.forEach { s -> SmallKey(s, ink, echo) { send(s) } } }
+                                    Row(Modifier.padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { suggestions.forEach { s -> SmallKey(s, ink, echo, guard = guard.takeIf { s.interrupts }) { send(s) } } }
                                 }
                             }
                         }
@@ -236,6 +241,13 @@ private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: Key
 }
 
 @Composable
+private fun guardOf(view: TerminalView?, onTell: (String) -> Unit): InterruptGuard? {
+    val feel = LocalFeel.current
+    val tell by rememberUpdatedState(onTell)
+    return remember(view, feel) { view?.let { InterruptGuard(it, feel) { s -> tell(s) } } }
+}
+
+@Composable
 private fun PlainKey(k: BarKey, view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, modifier: Modifier = Modifier, cap: Boolean = false, startsLine: Boolean = false) {
     val os = LocalServerOs.current
     val feel = LocalFeel.current
@@ -249,9 +261,10 @@ private fun PlainKey(k: BarKey, view: TerminalView?, settings: Settings, ink: In
         )
         return
     }
+    val guard = LocalInterruptGuard.current.takeIf { view != null && k == BarKey.Esc }
     Key(
-        if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, ink, echo, modifier, icon = k.icon(settings, os), repeats = k.repeats, hint = k.hintOn(os), cap = cap,
-        onUp = k.upOn(os)?.let { up -> { feel(Feel.Lift); KeyInput.parse(up)?.let { view?.send(it) } } },
+        if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, ink, echo, modifier, icon = k.icon(settings, os), repeats = k.repeats, hint = k.hintOn(os), cap = cap, guard = guard,
+        onUp = k.upOn(os)?.let { up -> { feel(Feel.Lift); KeyInput.parse(up)?.let { if (guard != null) guard.send(it) else view?.send(it) } } },
         onTap = { feel(Feel.Key); KeyInput.parse(k.key!!)?.let { view?.send(it) } },
     )
 }
@@ -296,7 +309,8 @@ private fun ProgramKeys(all: List<Suggestion>, stop: Suggestion?, ink: Ink, echo
             Row(
                 Modifier.weight(1f, fill = false).fadeOverflow(row).horizontalScroll(row).padding(start = if (stop != null) 6.dp else 10.dp, end = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
             ) {
-                all.forEach { s -> if (s != stop) SmallKey(s, ink, echo) { if (enabled) send(s) } }
+                val guard = LocalInterruptGuard.current
+                all.forEach { s -> if (s != stop) SmallKey(s, ink, echo, guard = guard.takeIf { s.interrupts }) { if (enabled) send(s) } }
                 Box(Modifier.padding(horizontal = 2.dp).size(1.dp, 18.dp).background(ink.line))
                 SmallKey(Suggestion("Yours", emptyList()), ink, null, "Your keys", Glyphs.Plus, onTap = onOwnKeys)
             }
@@ -347,7 +361,8 @@ private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho,
             val items = settings.shortcutGroups.firstOrNull { it.id == group }?.items.orEmpty()
             // Long names need wide keys, and there are fewer of them on a line.
             val longest = items.maxOfOrNull { it.label.length } ?: 1
-            key(group) { KeyGrid(items, (width / (if (longest <= 3) 60 else 92).dp).toInt().coerceIn(1, 12)) { i, m -> Key(i.label, i.label, ink, echo, m, cap = true, onTap = { onSend(i) }) } }
+            val guard = LocalInterruptGuard.current.takeIf { view != null }
+            key(group) { KeyGrid(items, (width / (if (longest <= 3) 60 else 92).dp).toInt().coerceIn(1, 12)) { i, m -> Key(i.label, i.label, ink, echo, m, cap = true, guard = guard.takeIf { Suggestion.of(i).interrupts }, onTap = { onSend(i) }) } }
             if (items.isEmpty()) Text("This group is empty. Fill it in Settings, under Keyboard.", Modifier.padding(horizontal = 8.dp, vertical = 14.dp), color = ink.soft, style = MaterialTheme.typography.bodyMedium)
         }
     }

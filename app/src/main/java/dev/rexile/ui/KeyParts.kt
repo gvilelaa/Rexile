@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import dev.rexile.data.Settings
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -63,6 +65,9 @@ internal class KeyEcho {
     private var down by mutableStateOf(false)
     private var lifted by mutableStateOf(false)
 
+    /** How far a press is that has to be held, and null for all the others. */
+    private var held by mutableStateOf<Float?>(null)
+
     fun within(c: LayoutCoordinates) { root = c }
 
     fun press(f: Face, key: LayoutCoordinates?) {
@@ -71,8 +76,11 @@ internal class KeyEcho {
         at = r.localPositionOf(key, Offset(key.size.width / 2f, 0f))
         face = f
         lifted = false
+        held = null
         down = true
     }
+
+    fun hold(part: Float?) { if (down) held = part }
 
     fun change(f: Face) { face = f }
 
@@ -96,8 +104,12 @@ internal class KeyEcho {
                 face = null
             }
         }
-        val back by animateColorAsState(if (lifted) rx.accent else rx.raised, moving(tween(90)), label = "echo")
-        val ink = if (lifted) rx.onAccent else rx.content
+        val part = held
+        // One that's held looks sent once it is, and not while it fills up.
+        val sends = if (part == null) lifted else part >= 1f
+        val back by animateColorAsState(if (sends) rx.accent else rx.raised, moving(tween(90)), label = "echo")
+        val ink = if (sends) rx.onAccent else rx.content
+        val fill = rx.accent.copy(alpha = 0.32f)
         Box(
             Modifier.zIndex(5f).clearAndSetSemantics {}.layout { m, limits ->
                 val p = m.measure(limits.copy(minWidth = 0, minHeight = 0))
@@ -116,14 +128,15 @@ internal class KeyEcho {
             },
         ) {
             Floating(shape = RoundedCornerShape(17.dp), color = back, elevation = 9.dp) {
-                Column(Modifier.defaultMinSize(minWidth = 52.dp, minHeight = 54.dp).padding(horizontal = 14.dp, vertical = 7.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+                Column(Modifier.defaultMinSize(minWidth = 52.dp, minHeight = 54.dp).drawBehind { if (part != null && !sends) drawRect(fill, Offset(0f, size.height * (1f - part)), size) }.padding(horizontal = 14.dp, vertical = 7.dp), Arrangement.Center, Alignment.CenterHorizontally) {
                     if (lifted && f.hint != null) Text(f.hint, color = ink, fontSize = 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                     else {
                         if (f.hint != null) Text(f.hint, color = rx.secondary, fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                         if (f.icon != null) Icon(f.icon, null, Modifier.padding(vertical = 2.dp).size(23.dp), tint = ink)
                         else Text(f.label, color = ink, fontSize = if (f.label.length > 3) 18.sp else 22.sp, lineHeight = 27.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                        if (f.note != null) Text(f.note, color = rx.secondary, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
+                        if (f.note != null && part == null) Text(f.note, color = rx.secondary, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
                     }
+                    if (part != null) Text(if (sends) "sent" else "hold", color = ink, fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
                 }
             }
         }
@@ -155,11 +168,15 @@ private fun Modifier.squeezed(down: Boolean): Modifier {
 private fun eased(color: Color, lit: Boolean): Color = animateColorAsState(color, if (lit) snap() else moving(tween(240)), label = "key color").value
 
 /**
- * Waits for a tap, a hold that repeats, or a slide up. It lets go as soon as the row it's in starts to scroll.
+ * Waits for a tap, a hold that repeats, or a slide up. It lets go as soon as the row it's in starts to scroll. With a
+ * [guard], the slide up, or the tap where there's none, may have to be held. It then goes out once, under the finger, and
+ * [onHold] hears how far it is, or null when the finger leaves.
  */
 @Composable
-internal fun Modifier.keyPress(repeats: Boolean, onDown: (Boolean) -> Unit, onTap: () -> Unit, onUp: (() -> Unit)?, onLift: (Boolean) -> Unit): Modifier {
+internal fun Modifier.keyPress(repeats: Boolean, onDown: (Boolean) -> Unit, onTap: () -> Unit, onUp: (() -> Unit)?, guard: InterruptGuard? = null, onHold: (Float?) -> Unit = {}, onLift: (Boolean) -> Unit): Modifier {
     val scope = rememberCoroutineScope()
+    val guarded by rememberUpdatedState(guard)
+    val smooth by rememberUpdatedState(animated())
     val tap by rememberUpdatedState(onTap)
     val up by rememberUpdatedState(onUp)
     return pointerInput(repeats) {
@@ -178,6 +195,27 @@ internal fun Modifier.keyPress(repeats: Boolean, onDown: (Boolean) -> Unit, onTa
             var at = Offset.Zero
             var lifted = false
             var released = false
+            val gate = guarded?.takeIf { it.needed() }
+            val aim = gate?.aim()
+            val slides = up != null
+            var hold: Job? = null
+            // Sent or given up. What the finger does until it leaves no longer matters.
+            var over = false
+            fun giveUp() {
+                over = true
+                hold?.cancel()
+                onLift(false)
+                onHold(null)
+            }
+            fun begin() {
+                hold = scope.launch {
+                    InterruptGuard.wait(maxOf(InterruptGuard.MS, viewConfiguration.longPressTimeoutMillis), smooth, onHold)
+                    over = true
+                    if (aim?.invoke() == true) (if (slides) up else tap)?.invoke() else giveUp()
+                }
+            }
+            fun near() = abs(at.y) < 40.dp.toPx() && abs(at.x) < 30.dp.toPx()
+            if (gate != null && !slides) begin()
             try {
                 while (true) {
                     val e = awaitPointerEvent().changes.firstOrNull { it.id == finger } ?: break
@@ -189,10 +227,17 @@ internal fun Modifier.keyPress(repeats: Boolean, onDown: (Boolean) -> Unit, onTa
                     }
                     at += e.positionChange()
                     val now = up != null && !held && at.y < -16.dp.toPx() && abs(at.y) > abs(at.x)
+                    // Past the echo, or back where it came from, isn't holding it any more.
+                    if (gate != null && !over && (if (slides) lifted && !now || at.y < -120.dp.toPx() else !near())) giveUp()
+                    if (over) {
+                        e.consume()
+                        continue
+                    }
                     if (now != lifted) {
                         lifted = now
                         if (now) job?.cancel()
                         onLift(now)
+                        if (now && gate != null) begin()
                     }
                     if (lifted) e.consume()
                     else if (awaitPointerEvent(PointerEventPass.Final).changes.any { it.id == finger && it.isConsumed }) break
@@ -200,10 +245,14 @@ internal fun Modifier.keyPress(repeats: Boolean, onDown: (Boolean) -> Unit, onTa
             } finally {
                 // Android can cancel a gesture when a keyboard, window or another pointer takes over.
                 job?.cancel()
+                hold?.cancel()
                 onDown(false)
                 onLift(false)
             }
-            if (released) if (lifted) up?.invoke() else if (!held && abs(at.y) < 40.dp.toPx() && abs(at.x) < 30.dp.toPx()) tap()
+            if (!released || over || !lifted && (held || !near())) return@awaitEachGesture
+            // What ran when the finger came down can be done by now.
+            val early = if (lifted || !slides) gate ?: guarded?.takeIf { it.needed() } else null
+            if (early != null) early.early(slides) else if (lifted) up?.invoke() else tap()
         }
     }
 }
@@ -217,11 +266,12 @@ internal enum class Held { No, Once, Locked, Open }
 
 /**
  * A key of the bar. A slide up sends [onUp], which its corner names as [hint]. One in a [cap] stands by itself, and the
- * others share the background of their group. A [tone] marks one that does more than type.
+ * others share the background of their group. A [tone] marks one that does more than type. A [guard] is for the slide up, or
+ * for the tap where there's none.
  */
 @Composable
 internal fun Key(
-    label: String, description: String, ink: Ink, echo: KeyEcho?, modifier: Modifier = Modifier, held: Held = Held.No, repeats: Boolean = false, icon: ImageVector? = null, hint: String? = null, onUp: (() -> Unit)? = null, cap: Boolean = false, badge: Boolean = false, tone: Color? = null, onTap: () -> Unit,
+    label: String, description: String, ink: Ink, echo: KeyEcho?, modifier: Modifier = Modifier, held: Held = Held.No, repeats: Boolean = false, icon: ImageVector? = null, hint: String? = null, onUp: (() -> Unit)? = null, cap: Boolean = false, badge: Boolean = false, tone: Color? = null, guard: InterruptGuard? = null, onTap: () -> Unit,
 ) {
     val act by rememberUpdatedState(onTap)
     var down by remember { mutableStateOf(false) }
@@ -255,10 +305,11 @@ internal fun Key(
                     Held.Open -> stateDescription = "Open"
                     Held.No -> {}
                 }
-                onClick { act(); true }
-                if (onUp != null) customActions = listOf(CustomAccessibilityAction("Slide up for $hint") { onUp(); true })
+                if (guard != null && onUp == null) interrupts(guard) { act() }
+                else onClick { act(); true }
+                if (onUp != null) customActions = listOf(CustomAccessibilityAction(if (guard != null) InterruptGuard.ACTION else "Slide up for $hint") { onUp(); true })
             }
-            .keyPress(repeats, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, onUp) { echo?.lift(it) },
+            .keyPress(repeats, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, onUp, guard, { echo?.hold(it) }) { echo?.lift(it) },
         contentAlignment = Alignment.Center,
     ) {
         val faceAt = Modifier.padding(top = if (hint == null) 0.dp else 8.dp)
@@ -278,9 +329,15 @@ internal fun Key(
     }
 }
 
+/** Pressing it without a finger counts as a tap, which may have to be held. The action always sends, and needs no timing. */
+private fun SemanticsPropertyReceiver.interrupts(guard: InterruptGuard, send: () -> Unit) {
+    onClick { if (guard.needed()) guard.explain() else send(); true }
+    customActions = listOf(CustomAccessibilityAction(InterruptGuard.ACTION) { send(); true })
+}
+
 /** A key that suits the program on screen, with a word on what it does there. */
 @Composable
-internal fun SmallKey(s: Suggestion, ink: Ink, echo: KeyEcho? = null, description: String? = null, icon: ImageVector? = null, tone: Color? = null, onTap: () -> Unit) {
+internal fun SmallKey(s: Suggestion, ink: Ink, echo: KeyEcho? = null, description: String? = null, icon: ImageVector? = null, tone: Color? = null, guard: InterruptGuard? = null, onTap: () -> Unit) {
     val act by rememberUpdatedState(onTap)
     var down by remember { mutableStateOf(false) }
     val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -288,8 +345,8 @@ internal fun SmallKey(s: Suggestion, ink: Ink, echo: KeyEcho? = null, descriptio
     val rest = tone?.copy(alpha = if (ink.dark) 0.2f else 0.13f) ?: ink.chip
     Row(
         Modifier.squeezed(down).height(KEY.dp).widthIn(min = KEY.dp).onPlaced { place[0] = it }
-            .semantics { role = Role.Button; contentDescription = description ?: listOfNotNull(s.label, s.note).joinToString(", "); onClick { act(); true } }
-            .keyPress(false, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, null, {})
+            .semantics { role = Role.Button; contentDescription = description ?: listOfNotNull(s.label, s.note).joinToString(", "); if (guard != null) interrupts(guard) { act() } else onClick { act(); true } }
+            .keyPress(false, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, null, guard, { echo?.hold(it) }) {}
             .padding(vertical = 3.dp).clip(CircleShape).background(eased(if (down) tone?.copy(alpha = 0.4f) ?: ink.pressed else rest, down)).padding(horizontal = 13.dp),
         Arrangement.Center, Alignment.CenterVertically,
     ) {

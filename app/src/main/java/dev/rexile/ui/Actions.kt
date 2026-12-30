@@ -164,6 +164,7 @@ internal class SettingActions(private val get: () -> Settings, private val set: 
         toggle("keyboard.hardware.repeat_letters", "Repeat Held Letters", "hold hardware", { it.repeatLetters }) { s, v -> s.copy(repeatLetters = v) }
         toggle("keyboard.key_bar.symbols", "Use Symbols in Key Bar", "icons names", { it.keySymbols }) { s, v -> s.copy(keySymbols = v) }
         toggle("keyboard.key_bar.haptics", "Key Bar Haptic Feedback", "vibration", { it.haptics }) { s, v -> s.copy(haptics = v) }
+        toggle("keyboard.key_bar.hold_to_interrupt", "Hold to Send Ctrl+C", "interrupt long press prompt accidental", { it.holdToInterrupt }) { s, v -> s.copy(holdToInterrupt = v) }
         list
     }
 }

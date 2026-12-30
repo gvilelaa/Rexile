@@ -1227,6 +1227,12 @@ class HostHub(
         return false
     }
 
+    /**
+     * Sends [t] over the connection there is, or not at all. For an interrupt: later it could stop something else, and
+     * ahead of text that still waits it would clear the wrong line. False if it stayed behind.
+     */
+    internal fun typeNow(t: Typed): Boolean = synchronized(outbox) { t.blockId !in outbox && live.value?.conn?.type(t) == true }
+
     /** Asks the server what runs in a block and what it shows, and then sends what waits for it or says why not. */
     private suspend fun settle(l: Live, id: String) {
         val conn = l.conn

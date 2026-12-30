@@ -83,10 +83,11 @@ class StorageTest {
             assertFalse(store.settings.value.hideKeyboardAfterSend)
             assertFalse(store.settings.value.returnStartsLine)
             assertFalse(store.settings.value.hideKeyBar)
-            store.updateSettings { it.copy(hideKeyboardAfterSend = true, returnStartsLine = true, hideKeyBar = true) }
-            file.awaitSaved { it.contains("\"hideKeyboardAfterSend\":true") && it.contains("\"returnStartsLine\":true") && it.contains("\"hideKeyBar\":true") }
+            assertFalse(store.settings.value.holdToInterrupt)
+            store.updateSettings { it.copy(hideKeyboardAfterSend = true, returnStartsLine = true, hideKeyBar = true, holdToInterrupt = true) }
+            file.awaitSaved { it.contains("\"hideKeyboardAfterSend\":true") && it.contains("\"returnStartsLine\":true") && it.contains("\"hideKeyBar\":true") && it.contains("\"holdToInterrupt\":true") }
             val again = AppStore(app).settings.value
-            assertTrue(again.hideKeyboardAfterSend && again.returnStartsLine && again.hideKeyBar)
+            assertTrue(again.hideKeyboardAfterSend && again.returnStartsLine && again.hideKeyBar && again.holdToInterrupt)
             assertFalse(again.keepKeyboardOpen)
         } finally {
             root.deleteRecursively()

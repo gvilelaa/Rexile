@@ -95,6 +95,7 @@ internal val index = listOf(
     Found("Up and Down Interval", "keyboard", "joystick vertical arrows repeat"),
     Found("Left and Right Interval", "keyboard", "joystick horizontal arrows repeat"),
     Found("Key Bar Haptic Feedback", "keyboard", "vibration vibrate", "Haptic Feedback"),
+    Found("Hold to Send Ctrl+C", "keyboard", "interrupt cancel stop long press prompt accidental escape key bar"),
     Found("Hide Key Bar with Hardware Keyboard", "keyboard", "bluetooth external physical room", "Hide Key Bar"),
     Found("Hardware Key Repeat", "keyboard", "bluetooth hold", "Key Repeat"),
     Found("Hardware Key Repeat Delay", "keyboard", "delay until repeat", "Delay Until Repeat"),

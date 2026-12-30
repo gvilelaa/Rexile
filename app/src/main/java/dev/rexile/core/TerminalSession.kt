@@ -585,6 +585,12 @@ class TerminalSession(
         return hub.type(Typed.key(sessionId, blockId, e, prefix), ::shown)
     }
 
+    /** The same for a key that never waits. False if it wasn't sent. */
+    internal fun keyNow(e: KeyInput): Boolean {
+        typedAt = android.os.SystemClock.uptimeMillis()
+        return hub.typeNow(Typed.key(sessionId, blockId, e, emptyList()))
+    }
+
     private fun shown(): Shown? {
         for (w in watchers) w.shown()?.let { return it }
         if (watchers.isNotEmpty()) return null

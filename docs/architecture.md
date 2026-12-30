@@ -239,6 +239,37 @@ the keyboard stays up. A key on the bar sends a plain Enter, which is a `Send` a
   Ctrl+J does nothing in the ones that were tried, and the key that sends confirms them.
 - Before adding an agent, check the key in the program. Alt+Enter starts a line in three of these and sends in Pi.
 
+## Ctrl+C from the screen
+
+**Hold to Send Ctrl+C** asks for a hold of 0.6 seconds, or Android's own long press if that's longer.
+[`Interrupt`](../app/src/main/java/dev/rexile/core/Interrupt.kt) decides when, each time a finger comes down. It reads what's
+already known about the block and never the screen, so it can't tell an empty prompt from a full one.
+
+| In front | Ctrl+C |
+| --- | --- |
+| A shell at its prompt, or an agent that isn't working | Held |
+| A shell's script, an agent that reports work or shows it, or any other program | At once |
+| A program that reads lines, such as `psql` or `python`, or that can have another prompt inside, such as `ssh`, `tmux`, `docker` or `sudo` | Held, unless it reports progress |
+| Nothing known yet, or the program has ended | Held |
+
+A server on Linux doesn't name the script that a shell runs. While a shell below the pane's own is in front, `TellScripts`
+asks for the terminal's `input_mode` each time output goes quiet: a prompt that edits its line turns whole lines off, and a
+script leaves them on. That says nothing about other programs, since `sqlite3` can leave them on at its prompt.
+
+In doubt it's held. That costs half a second where something runs, and a cleared prompt doesn't come back.
+
+| Way to send it | Covered | Why |
+| --- | --- | --- |
+| Sliding up on Escape, a suggested **^C**, someone's own key or a shortcut with Ctrl+C in it | Yes | One touch is enough to slip |
+| **Stop**, in the dock, in the tab overview or next to the suggested keys | No | It's only there while an agent reports work, and it checks that this is still so |
+| Ctrl latched on the bar, then C | No | That's two touches, and Android's keyboard doesn't say how long one lasts |
+| A hardware keyboard, a key binding or remote control | No | Nobody slips there |
+
+[`InterruptGuard`](../app/src/main/java/dev/rexile/ui/InterruptGuard.kt) remembers the connection and the program that a press
+began with, and sends nothing if either has changed by its end. Leaving the pane or losing the key bar cancels the press.
+With the option on, `HostHub.typeNow` sends these keys, held or not. They never wait for a connection like
+[other typing](#typing-through-an-outage), and don't overtake text that does.
+
 ## From bytes to pixels
 
 1. The data connection hands over bytes. Its queue is limited, so a slow phone slows the server down instead of filling

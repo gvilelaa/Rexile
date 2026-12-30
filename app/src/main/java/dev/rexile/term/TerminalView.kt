@@ -45,6 +45,7 @@ import androidx.core.widget.EdgeEffectCompat
 import dev.rexile.core.EnterRole
 import dev.rexile.core.GridSize
 import dev.rexile.core.KeyInput
+import dev.rexile.core.ProcessInfo
 import dev.rexile.core.Shown
 import dev.rexile.core.TerminalSession
 import dev.rexile.data.*
@@ -1710,11 +1711,22 @@ class TerminalView(context: Context) : View(context) {
     fun pressReturn() = send(KeyInput("enter"), typed = true)
 
     private fun send(k: KeyInput, typed: Boolean) {
+        press(prepare(k) ?: return, typed)
+    }
+
+    /** Sends a key that must not wait for a connection. False if there's none to send it on. */
+    internal fun sendNow(k: KeyInput): Boolean {
+        val key = prepare(k) ?: return true
+        jumpIfScrolled()
+        return session?.keyNow(key) == true
+    }
+
+    /** [k] with what's latched on the bar, or null if a binding took it. */
+    private fun prepare(k: KeyInput): KeyInput? {
         commitTyping()
         val (c, a, s) = mods.take()
         val key = if (c || a || s) k.copy(ctrl = k.ctrl || c, alt = k.alt || a, shift = k.shift || s) else k
-        if (host?.onKey(key) == true) return
-        press(key, typed)
+        return key.takeUnless { host?.onKey(it) == true }
     }
 
     /**
@@ -1762,6 +1774,9 @@ class TerminalView(context: Context) : View(context) {
         if (kept.follow()) invalidate()
         if (!frame.atBottom || shift != 0f) jumpToEnd()
     }
+
+    /** A shell that leaves lines to the terminal, as a script does and a prompt doesn't. Only known while Ctrl+C is guarded. */
+    internal var lineReader: ProcessInfo? = null
 
     /** The program turned echo off to read a secret, as the server tells it. */
     var hidden = false

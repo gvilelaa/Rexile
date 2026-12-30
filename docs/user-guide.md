@@ -120,6 +120,11 @@ With **Follow Tabs and Sessions Too** the phone may also leave that tab. Termina
   and Pi without sending the first one. A send key joins the bar there, and sliding up on the bar's Return sends too. Use
   either to run a slash command or pick from a menu that has no numbers. Answers to numbered questions, other programs and
   hardware keyboards work as before. It relies on the agent's default key for a new line, Ctrl+J.
+- **Hold to Send Ctrl+C**, in **Settings > Keyboard > Key bar**, keeps a slip of the finger from clearing a long prompt. At a
+  prompt, slide up on **esc** and hold until the bubble fills, or hold a **^C** key. Let go or move away before that and
+  nothing is sent. A running program or a working agent still stops at once. Where Rexile can't tell, such as inside SSH or
+  tmux, it asks you to hold. Screen readers and switches have a **Send Ctrl+C** action on the same keys. Stop, Ctrl followed
+  by C, and hardware keyboards work as before.
 - **Hide Key Bar**, in **Settings > Keyboard > Hardware keyboard**, gives the bar's row to the terminal while a keyboard is
   connected. The keyboard button next to **Arrange panes** brings the bar back until that keyboard disconnects or folds
   away. Paste, photos, files, the composer and the palette are in the terminal's menu meanwhile. The bar always comes with

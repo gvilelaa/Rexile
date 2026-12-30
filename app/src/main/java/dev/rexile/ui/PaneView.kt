@@ -232,6 +232,7 @@ fun PaneView(
             view.hidden = false
         } else view.hidden = false
     }
+    if (focused && settings.holdToInterrupt) TellScripts(session, stream, view)
     val calls by rememberUpdatedState(hooks)
     val focus by rememberUpdatedState(onFocus)
 

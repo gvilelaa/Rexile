@@ -2,12 +2,16 @@ package dev.rexile.ui
 
 import dev.rexile.core.ActivityState
 import dev.rexile.core.BlockInfo
+import dev.rexile.core.Interrupt
 import dev.rexile.core.KeyInput
 import dev.rexile.data.ShortcutItem
 import dev.rexile.term.TerminalView
 
 /** A key, or a few in a row, that's worth having at hand in the program on screen. */
 data class Suggestion(val label: String, val steps: List<Step>, val note: String? = null) {
+    /** Whether one of the keys is Ctrl+C. */
+    val interrupts by lazy(LazyThreadSafetyMode.NONE) { steps.any { it is Press && KeyInput.parse(it.key)?.let(Interrupt::isOne) == true } }
+
     sealed interface Step
     data class Press(val key: String) : Step
     data class Type(val text: String) : Step
@@ -38,9 +42,10 @@ data class Suggestion(val label: String, val steps: List<Step>, val note: String
             }
             return
         }
+        val now = interrupts && c.graph.settings.value.holdToInterrupt
         steps.forEach { s ->
             when (s) {
-                is Press -> KeyInput.parse(s.key)?.let(v::send)
+                is Press -> KeyInput.parse(s.key)?.let { if (!now) v.send(it) else if (!v.sendNow(it)) return c.toast(InterruptGuard.LOST) }
                 is Type -> { v.commitTyping(); session.type(s.text) }
             }
         }

@@ -27,6 +27,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Select files across folders and review the quoted paths before inserting them. Transitions respect reduced motion.
 - Turn on **Hide Keyboard After Sending** in **Settings > Keyboard** to make room for the reply when you send a message or run a command. Shift on the key bar now also works with the keyboard’s own Enter.
 - Turn on **Return Starts a New Line** in **Settings > Keyboard** to write several lines to Codex, Claude Code, OpenCode and Pi. The key bar gets a key that sends.
+- **Hold to Send Ctrl+C** in **Settings > Keyboard** asks for a long press where Ctrl+C could clear what you’re writing. Running programs still stop at once.
 - **Hide Key Bar** in **Settings > Keyboard** gives the key bar’s row to the terminal while a hardware keyboard is connected. A button brings it back.
 - Choose in **Pane details** whether a pane keeps its size when the keyboard opens. The view then moves to the prompt, and the program isn’t resized.
 - Follow the pane in focus on your computer, without taking over its size. Turn it on in **Settings > Terminal**, and choose there whether it may also change tabs and sessions.
