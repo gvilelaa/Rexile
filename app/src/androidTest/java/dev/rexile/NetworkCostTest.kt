@@ -629,6 +629,79 @@ class NetworkCostTest {
         Unit
     }
 
+    /**
+     * A pane that opens while the layouts are still on their way is known only from its events until its own layout
+     * comes. The end of the first load must not take those away, nor keep what closed in the meantime.
+     */
+    @Test fun eventsDuringTheFirstLoadOutliveIt() = runBlocking {
+        val count = InstrumentationRegistry.getArguments().getString("hostSessions")?.toInt() ?: 8
+        setup.background = true
+        while (made.size < count) made += setup.newSession("load-${made.size}")
+        val relay = java.net.URI(server).let { StreamRelay(it.host, it.port) }
+        val phone = hub(relay.url)
+        suspend fun close(session: Pair<String, String>) {
+            made -= session
+            setup.closeSession(session.first)
+        }
+        fun info(session: Pair<String, String>) = phone.state.value.blocks[session.second]
+        /** Opens and closes sessions while the layouts are held back, and lets go of the new one's last. */
+        suspend fun changeWhileLoading() {
+            val gone = made.last()
+            val opened = setup.newSession("late", command = "printf '\\033]7;file:///usr\\007\\033]9;4;1;40\\007'; sleep 6; printf '\\033]9;4;0\\007'").also { made += it }
+            val brief = setup.newSession("brief", command = "printf '\\033]9;4;1;70\\007'; sleep 60").also { made += it }
+            withTimeout(5_000) { while (info(opened)?.report?.progress != 40 || info(opened)?.pwd == null || info(brief)?.report?.progress != 70) delay(20) }
+            val reported = System.nanoTime()
+            close(gone)
+            close(brief)
+            withTimeout(5_000) { while (info(brief) != null) delay(20) }
+            relay.hold = { "\"session.view\"" in it && opened.first in it }
+            withTimeout(15_000) { phone.awaitViews() }
+            assertEquals("Lost with the first load", 40, info(opened)?.report?.progress)
+            relay.hold = { false }
+            withTimeout(15_000) { phone.state.first { it.link == LinkState.Online && it.order.toSet() == it.views.keys && opened.first in it.views && gone.first !in it.views && brief.first !in it.views } }
+            assertTrue(info(opened)?.pwd != null && info(opened)?.title != null)
+            withTimeout(10_000) { while (info(opened)?.report != null) { assertEquals(40, info(opened)?.report?.progress); delay(20) } }
+            val shown = (System.nanoTime() - reported) / 1_000_000
+            log("progress through a load of ${made.size} sessions=${shown}ms")
+            assertTrue("Shown for $shown ms of 6000", shown > 4_500)
+            assertTrue("Kept a closed pane", info(gone) == null && info(brief) == null)
+            val panes = phone.state.value.views.values.flatMap { it.tabs }.flatMap { it.panes }.map { it.blockId }.toSet()
+            assertEquals(emptySet<String>(), phone.state.value.blocks.keys - panes)
+        }
+        try {
+            relay.hold = { "\"session.view\"" in it }
+            phone.start()
+            withTimeout(10_000) { phone.online.first { it } }
+            changeWhileLoading()
+
+            // Closed during an outage, so no event will ever say so.
+            val missed = made.last()
+            val (runs, dies) = made
+            for (s in listOf(runs, dies)) {
+                setup.ensureAttached(s.first)
+                setup.terminal(s.first, s.second, "write") { put("data", "bash -c 'printf \"\\033]9;4;1;20\\007\"; sleep 60; true'\n") }
+            }
+            withTimeout(15_000) { while (info(missed) == null || listOf(runs, dies).any { info(it)?.report?.progress != 20 || info(it)?.parents.isNullOrEmpty() }) delay(20) }
+            relay.hold = { "\"session.bootstrap\"" in it || "\"session.view\"" in it }
+            relay.cutControl()
+            withTimeout(5_000) { phone.online.first { !it } }
+            close(missed)
+            setup.terminal(dies.first, dies.second, "write") { put("data", "\u0003") }
+            delay(500)
+            relay.hold = { "\"session.view\"" in it }
+            withTimeout(15_000) { phone.online.first { it } }
+            changeWhileLoading()
+            assertEquals("Kept a pane that closed during the outage", null, info(missed))
+            withTimeout(10_000) { while (info(dies)?.report != null) delay(20) }
+            assertEquals("Lost over the outage", 20, info(runs)?.report?.progress)
+        } finally {
+            phone.stop(clean = true)
+            relay.close()
+            for ((sid, _) in made.drop(4)) setup.call("session.destroy") { put("session_id", sid) }
+            made.subList(4, made.size).clear()
+        }
+    }
+
     @Test fun connectsAndRecovers() = runBlocking {
         net.delayMs = 150
         val h = hub(net.url)

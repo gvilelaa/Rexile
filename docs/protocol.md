@@ -145,7 +145,9 @@ the transfer, including on cancellation. The phone shares or saves the archive w
   translations, clipped output and new layouts can hide recognizable cues.
 - `progress_report` (OSC 9;4) arrives as an event of its own. The server doesn't turn it into a program status, and there's
   no method to read it later, so it's lost if it changed while the client was away. A paused progress bar can trigger
-  one check for a prompt in a recognized agent. Pause alone is insufficient to report a question.
+  one check for a prompt in a recognized agent. Pause alone is insufficient to report a question. The server sends no
+  removal when a program dies, and `process_changed` can come about 100 ms after the first report of a new program. Keep
+  a report while programs start, and drop it once a process from the previous `ancestors` is back in front.
 - `server.version` names the version `rex_version`.
 
 ## Prompts

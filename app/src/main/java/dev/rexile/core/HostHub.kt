@@ -669,7 +669,8 @@ class HostHub(
             val next = s.views.toMutableMap()
             for (v in read) if (v != null && v.id in listed && (next[v.id]?.revision ?: -1) <= v.revision) next[v.id] = v
             if (!complete) return@update s.copy(views = next)
-            val present = HashSet<String>()
+            // A pane that opened during the load may be known only from its events, and those aren't sent again.
+            val present = synchronized(touched) { touched.keys.toHashSet() }
             for (v in next.values) for (t in v.tabs) for (pane in t.panes) present.add(pane.blockId)
             s.copy(views = next, blocks = s.blocks.filterKeys { it in present })
         }
@@ -681,6 +682,7 @@ class HostHub(
     // Decode each reply once, outside the edit lock. A deferred read needn't keep three JSON trees.
     private class Loaded(pr: JsonObject?, title: JsonObject?, status: JsonObject?, val read: BlockRead) {
         val process = (pr?.obj("foreground") ?: pr?.obj("child"))?.let(::parseProcess)
+        val parents = pr?.parents().orEmpty()
         val home = pr?.str("home")
         val exited = pr?.let { it.obj("last_exit") != null && it.obj("child") == null }
         val title = title?.str("title")?.let(::plainText)
@@ -761,7 +763,10 @@ class HostHub(
         loaded
     }
 
-    /** What events have said since the connection began, as block and kind. It's newer than an answer that was on its way. */
+    /**
+     * What events have said since the connection began, as block and kind. It's newer than an answer that was on its way.
+     * A block stays listed, even without kinds, until it closes.
+     */
     private val touched = HashMap<String, MutableSet<String>>()
     private fun touch(id: String, kind: String) = synchronized(touched) { touched.getOrPut(id) { HashSet() }.add(kind) }
     private fun touched(id: String, kind: String) = synchronized(touched) { touched[id]?.contains(kind) == true }
@@ -777,8 +782,12 @@ class HostHub(
     private fun BlockInfo.with(id: String, l: Loaded): BlockInfo {
         // One that was removed while the answer was on its way stays gone.
         val records = l.records?.let { if (l.read.removed.isEmpty()) it else it - l.read.removed }
+        val read = l.process?.takeIf { !touched(id, "process") }
         val fresh = copy(
-            process = if (touched(id, "process")) process else l.process ?: process,
+            process = read ?: process,
+            parents = if (read != null) l.parents else parents,
+            // The program may have ended during an outage, and nothing would say so.
+            report = if (read != null && process != null && process.pid != read.pid && process.pid !in l.parents && !touched(id, "progress")) null else report,
             home = l.home ?: home,
             title = if (touched(id, "title")) title else l.title ?: title,
             exited = if (l.exited == null) exited else touched(id, "exited") || l.exited,
@@ -943,7 +952,7 @@ class HostHub(
         }
         if (name?.startsWith("program_status") != true && defer { droppedBlocks[id] = sid }) return
         // Drop the old event markers just before the request. Newer events still win the race.
-        synchronized(touched) { touched.remove(id) }
+        synchronized(touched) { touched[id]?.clear() }
         val old = mutable.value.blocks[id]?.main
         if (!loadBlock(conn, sid, id, statusOnly = background)) return
         val now = mutable.value.blocks[id]?.main ?: return
@@ -991,6 +1000,7 @@ class HostHub(
                 }
             }
             "progress_report" -> {
+                touch(id, "progress")
                 val report = parseProgress(p)
                 val was = mutable.value.blocks[id]
                 val changed = was?.canObserveAgent == true && (was.report?.state != report?.state || was.report?.paused != report?.paused)
@@ -1001,15 +1011,21 @@ class HostHub(
                 // Paused progress alone doesn't mean someone must answer. Look for a real prompt.
                 if (changed && (report == null || report.paused) && id !in visibleBlocks.value) live.value?.inspect(sessionId, id)
             }
-            "pwd_changed" -> editBlock(id, soon = true, kind = "pwd") { it.copy(pwd = p.str("pwd")) }
+            "pwd_changed" -> {
+                touch(id, "pwd")
+                editBlock(id, soon = true, kind = "pwd") { it.copy(pwd = p.str("pwd")) }
+            }
             "process_changed" -> {
                 val f = (p.obj("foreground") ?: p.obj("child"))?.let(::parseProcess)
                 touch(id, "process")
                 val old = mutable.value.blocks[id]
                 val agent = f != null && Programs.find(BlockInfo(process = f)).agent
                 val switched = old?.sameProgram(f) != true
-                editBlock(id, soon = !switched || !agent && old?.observed == null, kind = "process") {
-                    it.withProcess(f)
+                // Only the latest change waits, but whether a report still stands depends on each one.
+                val reporting = old?.report != null || synchronized(later) { later[id]?.containsKey("progress") == true }
+                val parents = p.parents()
+                editBlock(id, soon = !reporting && (!switched || !agent && old?.observed == null), kind = "process") {
+                    it.withProcess(f, parents)
                 }
                 if (switched && agent && !background && id !in visibleBlocks.value) live.value?.inspect(sessionId, id)
             }

@@ -1088,12 +1088,49 @@ class LiveServerTest {
         }
     }
 
+    /** The time between a program's report and its removal is the program's. Only its end may shorten it. */
     @Test fun followsProgressReports() = runBlocking {
         val t = open()
-        t.type("printf '\\033]9;4;1;40\\007'; sleep 2; printf '\\033]9;4;0\\007'\n")
-        withTimeout(10_000) { while (hub.state.value.blocks[t.blockId]?.status?.progress != 40) delay(50) }
-        withTimeout(10_000) { while (hub.state.value.blocks[t.blockId]?.status != null) delay(50) }
-        t.close()
+        try {
+            fun progress() = hub.state.value.blocks[t.blockId]?.status?.progress
+            suspend fun shownFor(command: String): Long {
+                t.type(command + "\n")
+                withTimeout(10_000) { while (progress() != 40) delay(20) }
+                val since = System.nanoTime()
+                withTimeout(10_000) { while (hub.state.value.blocks[t.blockId]?.status != null) delay(20) }
+                return (System.nanoTime() - since) / 1_000_000
+            }
+            // The shell reports and then starts another program.
+            val removed = shownFor("printf '\\033]9;4;1;40\\007'; sleep 2; printf '\\033]9;4;0\\007'")
+            // The server says nothing about the progress of a program that dies.
+            val killed = shownFor("bash -c 'printf \"\\033]9;4;1;40\\007\"; sleep 2; kill -9 \$\$'")
+            android.util.Log.i("COST", "progress removed=${removed}ms killed=${killed}ms")
+            assertTrue("Shown for $removed ms of 2000", removed in 1_500..3_500)
+            assertTrue("Shown for $killed ms of 2000", killed in 1_500..3_500)
+        } finally {
+            t.close()
+        }
+    }
+
+    /** In the background edits wait for someone to look, and only the latest of a kind is kept. */
+    @Test fun progressIsCurrentAfterTheBackground() = runBlocking {
+        val t = open()
+        try {
+            suspend fun away(command: String, ms: Long): Int? {
+                hub.background = true
+                t.type(command + "\n")
+                delay(ms)
+                hub.background = false
+                delay(500)
+                return hub.state.value.blocks[t.blockId]?.report?.progress
+            }
+            assertEquals("Kept for a program that died", null, away("bash -c 'printf \"\\033]9;4;1;30\\007\"; sleep 1; kill -9 \$\$'", 2_000))
+            assertEquals("Lost for a program that runs", 40, away("bash -c 'printf \"\\033]9;4;1;40\\007\"; sleep 4; true'", 1_500))
+            withTimeout(10_000) { while (hub.state.value.blocks[t.blockId]?.report != null) delay(50) }
+        } finally {
+            hub.background = false
+            t.close()
+        }
     }
 
     /** The server checks the list of actions that it gets, so this finds a schema it can't read. */

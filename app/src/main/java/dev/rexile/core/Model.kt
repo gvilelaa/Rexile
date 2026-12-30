@@ -238,10 +238,15 @@ fun parseProcess(o: JsonObject) = ProcessInfo(
     cwd = o.str("cwd"),
 )
 
+/** The processes that the one in front runs under, nearest first. The server leaves them out for the pane's own shell. */
+internal fun JsonObject.parents(): List<Int> = arr("ancestors").objects().mapNotNull { it.int("pid") }
+
 /** What the app knows about one block beyond the layout. */
 data class BlockInfo(
     val title: String? = null,
     val process: ProcessInfo? = null,
+    /** The IDs of the processes above [process], nearest first. */
+    val parents: List<Int> = emptyList(),
     val pwd: String? = null,
     val home: String? = null,
     val statuses: Map<String, ProgramStatus> = emptyMap(),
@@ -285,8 +290,20 @@ data class BlockInfo(
 
     /** Interpreters can keep the same name and PID while the program they run changes. */
     internal fun sameProgram(next: ProcessInfo?) = process?.copy(cwd = null) == next?.copy(cwd = null)
-    internal fun withProcess(next: ProcessInfo?): BlockInfo = if (sameProgram(next)) copy(process = next)
-        else copy(process = next, observed = null, report = null, unread = unread && observed == null)
+    internal fun withProcess(next: ProcessInfo?, above: List<Int> = emptyList()): BlockInfo = if (sameProgram(next)) copy(process = next, parents = above)
+        else copy(process = next, parents = above, observed = null, report = report.takeUnless { endedBy(next, above) }, unread = unread && observed == null)
+
+    /**
+     * Whether the report ends when [next] comes to the front. The server doesn't say whose a report is, and it tells of a
+     * new program about 100 ms after it starts, which can be after its first report. So a report stays when another
+     * program starts, and goes once control is back with a process above. Without that ancestry, any other process ends it.
+     */
+    private fun endedBy(next: ProcessInfo?, above: List<Int>): Boolean = when {
+        next == null -> true
+        process == null -> false
+        parents.isEmpty() && above.isEmpty() -> next.pid == null || next.pid != process.pid
+        else -> next.pid in parents
+    }
 }
 
 private val homePrefix = Regex("^(/home/|/Users/)[^/]+")

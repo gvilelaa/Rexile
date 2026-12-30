@@ -34,6 +34,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - What you type while the connection is away is sent only if the terminal is still as you left it. Otherwise nothing is sent, and your text waits in the composer. Answers to questions no longer wait for the connection.
 - A terminal with a long history no longer starts over again and again on a slow connection.
 - Finding the Rex socket over SSH no longer crashes or hangs the app when the server refuses the command, prints without end or never answers. The error says what to do.
+- Progress bars stay for as long as the program reports them, instead of vanishing when it starts another program or while the app is still connecting.
 
 ## [0.9.1] - 2026-12-29
 

@@ -9,13 +9,15 @@ import java.net.Socket
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
 
 /**
  * Stands between the app and a server, and keeps terminal streams for a resume. A real server refuses to go on when
  * bytes were in flight, so where a stream breaks there is a matter of luck. Here the test decides how much of a
- * stream arrives and whether it may go on. Everything but the terminal streams passes through.
+ * stream arrives and whether it may go on. It can also hold answers back on the control connection, to put events ahead
+ * of them. Everything else passes through.
  */
 class StreamRelay(private val host: String, private val port: Int) {
     private val listener = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
@@ -39,6 +41,9 @@ class StreamRelay(private val host: String, private val port: Int) {
     @Volatile var ended = false
         private set
 
+    /** Picks the control requests, as JSON, whose answers wait until this no longer picks them. Events go on. */
+    @Volatile var hold: (String) -> Boolean = { false }
+
     private class Kept(val server: Socket, val welcome: ByteArray) {
         val bytes = ByteArrayOutputStream()
         @Volatile var ended: ByteArray? = null
@@ -57,6 +62,7 @@ class StreamRelay(private val host: String, private val port: Int) {
         app.tcpNoDelay = true
         val input = DataInputStream(app.getInputStream().buffered())
         val head = head(input)
+        if (head.startsWith("GET /api/control ")) return control(app, input, head)
         if (!head.startsWith("GET /api/data ") || TERMINAL !in head) return pass(app, input, head)
         if (!up) return
         apps += app
@@ -132,6 +138,40 @@ class StreamRelay(private val host: String, private val port: Int) {
         }
     }
 
+    private fun control(app: Socket, input: DataInputStream, head: String) {
+        val server = Socket(host, port).apply { tcpNoDelay = true }
+        others += app
+        // Without compression the answers can be told apart.
+        server.getOutputStream().write(head.replace(Regex("(?i)sec-websocket-extensions:[^\r]*\r\n"), "").toByteArray(Charsets.ISO_8859_1))
+        val asked = ConcurrentHashMap<String, String>()
+        val out = app.getOutputStream()
+        val id = Regex("\"id\":\"([^\"]+)\"")
+        thread(isDaemon = true) {
+            runCatching {
+                val from = DataInputStream(server.getInputStream().buffered())
+                out.write(head(from).toByteArray(Charsets.ISO_8859_1))
+                while (true) {
+                    val (op, data) = frame(from)
+                    val request = if (op == 1) String(data).takeIf { it.startsWith("{\"type\":\"response\"") }?.let { asked.remove(id.find(it)!!.groupValues[1]) } else null
+                    if (request == null || !hold(request)) synchronized(out) { send(out, op, data) }
+                    else thread(isDaemon = true) {
+                        while (hold(request)) Thread.sleep(5)
+                        runCatching { synchronized(out) { send(out, op, data) } }
+                    }
+                }
+            }
+            runCatching { app.close() }
+        }
+        runCatching {
+            while (true) {
+                val (op, data) = frame(input)
+                if (op == 1) String(data).let { r -> id.find(r)?.let { asked[it.groupValues[1]] = r } }
+                send(server.getOutputStream(), op, data, masked = true)
+            }
+        }
+        runCatching { server.close() }
+    }
+
     private fun pass(app: Socket, input: DataInputStream, head: String) {
         val server = Socket(host, port).apply { tcpNoDelay = true }
         others += app
@@ -190,11 +230,17 @@ class StreamRelay(private val host: String, private val port: Int) {
         apps.clear()
     }
 
+    /** Ends everything but the terminal connections. New ones work. */
+    fun cutControl() = synchronized(others) {
+        others.forEach { runCatching { it.close() } }
+        others.clear()
+    }
+
     fun close() {
         up = false
         listener.close()
         cut()
-        synchronized(others) { others.toList() }.forEach { runCatching { it.close() } }
+        cutControl()
         synchronized(kept) { kept.values.toList() }.forEach { runCatching { it.server.close() } }
     }
 

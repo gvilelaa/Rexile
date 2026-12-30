@@ -206,4 +206,32 @@ class ProtocolTest {
         val idle = dev.rexile.core.ProgramStatus("", dev.rexile.core.ActivityState.Idle, null, null, null, null, null, 1)
         assertEquals(null, info.copy(statuses = mapOf("" to idle)).status)
     }
+
+    @Test fun progressLastsUntilItsProgramEnds() {
+        fun process(name: String, pid: Int?) = dev.rexile.core.ProcessInfo(name, "/usr/bin/$name", name, null, "/tmp", pid = pid)
+        val shell = process("bash", 10)
+        val half = dev.rexile.core.ProgressReport(dev.rexile.core.ActivityState.Working, 50)
+        val prompt = dev.rexile.core.BlockInfo(report = half).withProcess(shell)
+        // The first process that's known of can't have replaced another.
+        assertEquals(half, prompt.report)
+        val script = prompt.withProcess(process("make", 20), listOf(10))
+        assertEquals(half, script.report)
+        val child = script.withProcess(process("cc", 30), listOf(20, 10))
+        assertEquals(half, child.report)
+        // A process group keeps its ID while the program in it changes.
+        assertEquals(half, script.withProcess(process("sleep", 20), listOf(10)).report)
+        // The next program may have reported before the server told of it.
+        assertEquals(half, script.withProcess(process("tar", 40), listOf(10)).report)
+        assertEquals(half, prompt.withProcess(shell.copy(cwd = "/")).report)
+        assertEquals(half, prompt.withProcess(process("zsh", 10)).report)
+
+        assertEquals(null, script.withProcess(shell).report)
+        assertEquals(null, child.withProcess(shell).report)
+        assertEquals(null, script.withProcess(null).report)
+        // A shell inside another one, or under login on a Mac, has processes above it too.
+        assertEquals(null, script.copy(parents = listOf(10, 5)).withProcess(shell, listOf(5)).report)
+        // Without the ancestry there's no telling, so a change ends it.
+        assertEquals(null, prompt.withProcess(process("make", 20)).report)
+        assertEquals(null, prompt.withProcess(process("make", null)).report)
+    }
 }
