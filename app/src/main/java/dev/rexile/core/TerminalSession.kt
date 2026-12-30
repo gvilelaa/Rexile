@@ -14,6 +14,7 @@ import kotlin.concurrent.thread
 private const val TAG = "RexileStream"
 private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
 
+/** [Live] means that a stream is connected and that the screen is its own, not one from an earlier stream. */
 enum class StreamState { Loading, Live, Reconnecting, Ended, Failed }
 
 data class GridSize(val cols: Int, val rows: Int, val cellW: Int, val cellH: Int)
@@ -154,6 +155,8 @@ class TerminalSession(
                     streamState.value = if (terminal.value == null) StreamState.Loading else StreamState.Reconnecting
                     run()
                 } else {
+                    // Whoever looks at it next sees a screen from before, until the stream goes on.
+                    streamState.compareAndSet(StreamState.Live, StreamState.Reconnecting)
                     // After the server's retention window a new snapshot is inevitable. Keep the
                     // last screen for instant display, but stop the decoder waiting for more input.
                     val s = parked ?: return@collectLatest
@@ -226,7 +229,7 @@ class TerminalSession(
                     // It's been too long, or more has happened than the server could keep.
                     if (channel == null) continue
                     openedAt = System.nanoTime()
-                    streamState.value = StreamState.Live
+                    connected(kept.term)
                     if (!follow(kept, channel)) return
                 } else {
                     // Opening a socket takes a few trips, so that begins while the control connection gets ready.
@@ -295,6 +298,7 @@ class TerminalSession(
         t.setTheme(theme())
         configure(t)
         val failed = CompletableDeferred<Unit>()
+        connected(t)
         val pump = thread(name = "term-pump", isDaemon = true) {
             while (true) {
                 val ev = t.pump()
@@ -314,6 +318,25 @@ class TerminalSession(
         return Stream(t, pump, failed, welcome.token, welcome.retainMs)
     }
 
+    /** Whether the current stream has a connection. Guarded by this, because the decoder's thread reads it. */
+    private var connected = false
+
+    /**
+     * A resume can come before the snapshot has got as far as the screen. [publish] makes it live then. A screen that's
+     * there already is live at once: nothing tells whether the server has more to send, and an idle program won't.
+     */
+    @Synchronized
+    private fun connected(t: NativeTerminal) {
+        connected = true
+        if (!closed && terminal.value === t) streamState.value = StreamState.Live
+    }
+
+    @Synchronized
+    private fun dropped(s: Stream) {
+        connected = false
+        s.dropped()
+    }
+
     // A snapshot can become ready as its last view closes. Never put a freed terminal
     // back into the StateFlow. Free the previous screen outside the lifecycle lock.
     private fun publish(t: NativeTerminal): Boolean {
@@ -321,7 +344,8 @@ class TerminalSession(
             if (closed) return false
             val previous = terminal.value
             terminal.value = t
-            streamState.value = StreamState.Live
+            // The decoder can get here after the connection has dropped, or even after the program has ended.
+            if (connected) streamState.value = StreamState.Live
             error.value = null
             previous
         }
@@ -356,13 +380,13 @@ class TerminalSession(
                     guard.cancel()
                 }
             } catch (e: Throwable) {
-                s.dropped()
+                dropped(s)
                 // A broken snapshot can't be resumed. Release the old stream before a new HELLO.
                 if (closed || s.failed.isCompleted) channel.finish() else channel.drop()
                 throw e
             }
             if (s.failed.isCompleted) return true
-            s.dropped()
+            dropped(s)
             val code = channel.closed.await()
             Log.i(TAG, "Stream dropped with $code after ${s.received} bytes")
             when (code) {
@@ -375,7 +399,7 @@ class TerminalSession(
             }
             streamState.value = StreamState.Reconnecting
             channel = resume(s) ?: return true
-            streamState.value = StreamState.Live
+            connected(s.term)
         }
     }
 

@@ -63,6 +63,8 @@ the transfer, including on cancellation. The phone shares or saves the archive w
 
 - A drop while output is flowing often makes the server refuse the RESUME with reason `0x03`, because it doesn't resend
   bytes that were in flight. Get a new ticket and start over. The new snapshot has everything.
+- The server also accepts a RESUME before the snapshot's screen has arrived, if nothing was in flight. The WELCOME
+  doesn't tell how much output is still to come, and with an idle program nothing follows it.
 - A RESUME works while the old connection still looks open to the server, and replaces it. A HELLO doesn't: it's refused
   with reason `0x02` until the server notices that the old one is gone, which can take minutes. So after a silent drop,
   resume first.

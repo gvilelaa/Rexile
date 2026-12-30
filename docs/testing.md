@@ -58,7 +58,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 
 | Test | What it checks |
 | --- | --- |
-| `LiveServerTest` | Streams, input order, layouts, files, forwards, undo, reported and inferred agent status, reconnects during submission, alerts and actions |
+| `LiveServerTest` | Streams, input order, layouts, files, forwards, undo, reported and inferred agent status, reconnects during submission, terminal states while a stream resumes, alerts and actions |
 | `AlertActionsTest` | An alert answers only its own question. Its timeout leaves the next question available, including on Android 10. |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |

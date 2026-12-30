@@ -144,6 +144,11 @@ deliberate preload can keep the terminal active.
    Only dirty flags and the hidden scrollbar can change without a redraw. Selection, search, images,
    shared views and a visible scrollbar use the normal drawing path.
 
+A terminal is `Live` while its stream is connected and the screen comes from that stream. A resume in the middle of
+a snapshot waits for the new screen. One that's already on screen is live as soon as the server accepts the resume,
+even if its history is still loading. Nothing says how much output the server has yet to resend, so for a moment
+the screen can be behind. Keys follow the control connection and don't wait for `Live`.
+
 The view is a classic Android `View` inside Compose, because it needs control over drawing, touch and the keyboard.
 It reuses row recordings, sizes row metadata by height and releases offscreen image references. PNG decoding
 copies Android bitmap rows into Ghostty's storage without an intermediate Java array of all the pixels.
