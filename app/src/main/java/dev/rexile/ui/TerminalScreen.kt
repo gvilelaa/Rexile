@@ -225,6 +225,8 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     }
     // One padding for the keyboard and the gesture bar, so that nothing jumps where one takes over from the other.
     val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
+    // With three buttons the navigation bar of a phone on its side is at a side too.
+    val sides = WindowInsets.displayCutout.union(WindowInsets.navigationBars).only(WindowInsetsSides.Horizontal)
     // A phone on its side has no height to spare, so the dock joins the header.
     val low = roomHeight() < 480.dp
     val density = LocalDensity.current
@@ -240,7 +242,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     val info = st.blocks[at.blockId]
     val bar = if (spare && !keyboardUp) BarSwitch(c.keyBarAsked) { c.keyBarAsked = !c.keyBarAsked; active?.requestFocus() } else null
     val dock: (@Composable () -> Unit)? = if (session == null) null else { { Dock(c, hub, st, session, at.blockId, ink, settings.generatedTitles, low, bar) } }
-    Column(Modifier.fillMaxSize().background(ink.back).statusBarsPadding().windowInsetsPadding(bottom).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
+    Column(Modifier.fillMaxSize().background(ink.back).statusBarsPadding().windowInsetsPadding(bottom).windowInsetsPadding(sides)) {
         // With a keyboard as well, there's room for a few lines of text and the keys.
         if (!low || !keyboardUp) Box(Modifier.onSizeChanged { header[0] = it.height }) {
             TerminalHeader(c, hub, st, at, session, tab, found?.third, ink, embedded, dock.takeIf { low }, bar.takeIf { low })

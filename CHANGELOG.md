@@ -50,6 +50,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Progress bars stay for as long as the program reports them, instead of vanishing when it starts another program or while the app is still connecting.
 - A server that stops answering during an SSH sign-in is no longer reported as a refusal, and Rexile tries again.
 - In the session search, pressing an arrow or Enter right after typing opens the intended tab.
+- The terminal no longer disappears at times after you turn an older phone with the keyboard open, and three-button navigation no longer covers buttons on a phone on its side.
 
 ## [0.9.1] - 2026-12-29
 
