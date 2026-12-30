@@ -17,7 +17,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -316,7 +315,7 @@ private val navigationKeys = listOf(
 private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho, view: TerminalView?, startsLine: Boolean, onType: (String) -> Unit, onSend: (ShortcutItem) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
     val width = maxWidth.coerceAtMost(760.dp)
     val available = with(LocalDensity.current) {
-        (LocalWindowInfo.current.containerSize.height - WindowInsets.imeAnimationTarget.getBottom(this) - WindowInsets.statusBars.getTop(this)).toDp()
+        (room().height - WindowInsets.imeAnimationTarget.getBottom(this) - WindowInsets.statusBars.getTop(this)).toDp()
     }
     val height = (available - 160.dp).coerceIn(54.dp, 236.dp)
     val across = ((width - 11.dp) / 49.dp).toInt().coerceIn(1, 16)

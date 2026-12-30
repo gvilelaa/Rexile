@@ -49,17 +49,26 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.rexile.core.KeySpec
 import dev.rexile.core.Program
 
-/** The window follows split-screen and freeform resizing even when the device configuration is unchanged. */
-@Composable
-internal fun roomHeight(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+/**
+ * The window's size in pixels, from its own layout. It follows split-screen and freeform resizing even when the device
+ * configuration is unchanged. Before Android 13 Compose's own [LocalWindowInfo] can keep the size from before a turn.
+ */
+internal val LocalRoom = compositionLocalOf<IntSize?> { null }
 
 @Composable
-internal fun roomWidth(): Dp = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+internal fun room(): IntSize = LocalRoom.current ?: LocalWindowInfo.current.containerSize
+
+@Composable
+internal fun roomHeight(): Dp = with(LocalDensity.current) { room().height.toDp() }
+
+@Composable
+internal fun roomWidth(): Dp = with(LocalDensity.current) { room().width.toDp() }
 
 internal val LocalMotion = compositionLocalOf { true }
 internal val LocalConstrained = compositionLocalOf { false }

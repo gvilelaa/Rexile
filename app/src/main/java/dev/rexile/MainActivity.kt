@@ -61,6 +61,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -254,7 +255,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
     val flight = remember { Flight() }
     KeyOs(c) { RexileTheme(theme, dark, look.tint) { CompositionLocalProvider(LocalMotion provides motion, LocalConstrained provides constrained, LocalTap provides rememberTap(c), LocalFeel provides rememberFeel(c), LocalFlight provides flight) {
         SystemBars(c)
-        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) { CompositionLocalProvider(LocalRoom provides IntSize(constraints.maxWidth, constraints.maxHeight)) {
             val wide = maxWidth >= 840.dp
             val roomy = maxWidth >= SETTINGS_WIDE
             LaunchedEffect(roomy) { c.settingsTurned(roomy) }
@@ -376,7 +377,7 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
             curtain.Draw()
             // The setup starts with an opening of its own, which stays.
             if (!opened) if (!motion || c.current is Screen.Setup) opened = true else Opening(dark, c.current is Screen.Terminal) { opened = true }
-        }
+        } }
     } } }
 }
 

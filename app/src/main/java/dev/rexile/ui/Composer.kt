@@ -289,7 +289,7 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
     // Folded and open are one layout with other margins, so that the field keeps its focus between them.
     val open = focused || editing || files.isNotEmpty() || progress != null || error != null
     val free = with(LocalDensity.current) {
-        (LocalWindowInfo.current.containerSize.height - maxOf(WindowInsets.imeAnimationTarget.getBottom(this), WindowInsets.navigationBars.getBottom(this)) - WindowInsets.statusBars.getTop(this)).toDp()
+        (room().height - maxOf(WindowInsets.imeAnimationTarget.getBottom(this), WindowInsets.navigationBars.getBottom(this)) - WindowInsets.statusBars.getTop(this)).toDp()
     }
     // A phone on its side with the keyboard up has room for one line, so the buttons stay beside it.
     val short = free < 300.dp

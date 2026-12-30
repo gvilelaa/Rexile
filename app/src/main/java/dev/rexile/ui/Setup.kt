@@ -31,7 +31,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.colorResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.LineBreak
@@ -442,7 +441,7 @@ internal fun StepPage(title: String, lead: String, actions: @Composable ColumnSc
             StepText(lead, Modifier.passing(1).padding(top = 8.dp)) { Text(it, style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading), color = rx.secondary) }
         }
         // By the window, because the keyboard takes so much of a small phone that what's left lies on its side.
-        val room = LocalWindowInfo.current.containerSize
+        val room = room()
         if (maxWidth >= 720.dp || maxWidth >= 530.dp && room.width > room.height && roomHeight() < 560.dp) {
             val margin = if (maxWidth < 720.dp) 16.dp else 28.dp
             Row(Modifier.widthIn(max = 1040.dp).fillMaxSize().padding(horizontal = margin), horizontalArrangement = Arrangement.spacedBy(margin), verticalAlignment = Alignment.CenterVertically) {

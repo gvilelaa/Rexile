@@ -1,7 +1,9 @@
 package dev.rexile
 
+import android.content.ComponentCallbacks
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
@@ -263,8 +265,7 @@ class PaneKeyboardTest {
             main { activity.requestedOrientation = if (was) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
             delay(3_000)
             assumeTrue("Android keeps large screens as they are", upright() != was)
-            // The header and the suggested keys then stay, as on a tall window, and nothing is left for the terminal.
-            assumeTrue("Android 10 sometimes reports the old window height after a turn", view().height > 0)
+            assertTrue("Nothing is left for the terminal", view().height > 0)
             report("turned")
             val turned = size()
             assertCursorInView("turned")
@@ -279,6 +280,44 @@ class PaneKeyboardTest {
             capture("turned")
         } finally {
             main { activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            delay(2_000)
+        }
+    }
+
+    /**
+     * Before Android 13 the app hears of a turn a moment before the activity does. Compose reads the window's size at the
+     * first layout after that and not again, so a layout in between left it with the old height: the header and the
+     * suggested keys stayed, and took all of a low window. The keyboard's own animation can cause that layout.
+     */
+    @Test fun aLayoutInTheMiddleOfATurnLeavesRoomForTheTerminal() = desk {
+        fun window() = main { activity.window.decorView.run { width to height } }
+        fun turn(to: Int) = main { activity.requestedOrientation = to }
+        val between = object : ComponentCallbacks {
+            override fun onConfigurationChanged(c: Configuration) = activity.window.decorView.viewTreeObserver.dispatchOnGlobalLayout()
+            @Deprecated("Deprecated in Java") override fun onLowMemory() {}
+        }
+        keyboard(true)
+        val (width, height) = window()
+        assumeTrue("Needs an upright phone", width < height)
+        try {
+            turn(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+            delay(3_000)
+            assumeTrue("Android keeps large screens as they are", window().first > window().second)
+            if (keyboardHeight() == 0) keyboard(true)
+            val expected = view().height
+            assertTrue("Nothing is left for the terminal", expected > 0)
+            turn(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+            delay(3_000)
+            // After Compose's own callback, which was there first.
+            main { context.applicationContext.registerComponentCallbacks(between) }
+            turn(ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE)
+            delay(3_000)
+            if (keyboardHeight() == 0) keyboard(true)
+            report("turned with a layout in between")
+            assertEquals("Height of the terminal", expected, view().height)
+        } finally {
+            main { context.applicationContext.unregisterComponentCallbacks(between) }
+            turn(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
             delay(2_000)
         }
     }
