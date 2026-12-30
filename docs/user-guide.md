@@ -97,6 +97,11 @@ With **Follow Tabs and Sessions Too** the phone may also leave that tab. Termina
 - **Suggested keys** follow the program on screen and match the server’s system, PowerShell included. Find model and
   effort keys for agents, and shortcuts for git tools, editors, databases and shells. Approval shortcuts stay hidden
   during authentication or when a question is inferred from a title or screen.
+- **Model and effort** for Claude Code and Codex are in the terminal menu and the command palette. Rexile opens the
+  agent's own menu, shows its options in a sheet and presses its keys for you. The choice counts for this session only and
+  leaves the agent's default alone. Afterwards you see what the agent says it changed to. The agent has to be at rest,
+  and Codex needs an empty prompt, because it opens the menu with a command. If anything else changes the menu, Rexile
+  stops and you go on in the terminal. [Tested versions](compatibility.md#model-and-effort-menus)
 - **Your own keys.** Tap **+** at the end of the suggested row. Write a key, several in a row such as `ctrl+x m`, or text
   in quotes.
 - **The composer** floats over the terminal for long prompts and stays open after sending. While writing, use the bar

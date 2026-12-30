@@ -135,6 +135,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var relayNotice by mutableStateOf<String?>(null)
     var details by mutableStateOf<Screen.Terminal?>(null)
     var handoff by mutableStateOf<Screen.Terminal?>(null)
+
+    /** The agent whose menu for its model and effort is open. */
+    var agentMenu by mutableStateOf<Screen.Terminal?>(null)
     var terminal by mutableStateOf<TerminalActions?>(null)
     var confirm by mutableStateOf<Confirm?>(null)
     var ask by mutableStateOf<TextAsk?>(null)
@@ -280,7 +283,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     }
 
     /** Whether something over the terminal is about the pane that it was opened on. */
-    internal val asking get() = palette != null || arranging || rename != null || details != null || handoff != null || confirm != null ||
+    internal val asking get() = palette != null || arranging || rename != null || details != null || handoff != null || agentMenu != null || confirm != null ||
         ask != null || picking != null || newSessionOn != null || keyHint != null
 
     /** Whoever picks another pane than the one in focus wants to stay there. */
@@ -1001,6 +1004,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.pane.details", "Pane Details…", "Pane", "program resume records activity subagents status size process directory", inTerminal) {
                 details = current as? Screen.Terminal
             }
+            add("client.agent.model", "Model and Effort…", "Pane", "agent codex claude reasoning thinking switch opus sonnet gpt", {
+                inTerminal() && place()?.let { AgentMenus.offered(it.hub.state.value.blocks[it.pane.blockId]) } == true
+            }) { agentMenu = current as? Screen.Terminal }
             add("client.pane.keep_size", "Keep Pane Size with Keyboard", "Pane", "resize shrink grid rows stable shift soft", inTerminal, run = at { p ->
                 val on = !graph.settings.value.isSteady(p.hub.host.id, p.pane.blockId)
                 keepSize(p.hub, p.pane.blockId, on)

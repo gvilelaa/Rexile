@@ -13,6 +13,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 
 - Search across panes by host, folder and session. Pinned tabs stay with their host across reconnects.
 - Rexile can infer activity for Codex, Pi, OpenCode and other supported tools when explicit status signals are missing. Check the terminal before acting on an inferred prompt.
+- **Model and Effort** in the terminal menu and the palette changes the model and effort of Claude Code and Codex for the session, from a sheet that works the agent’s own menu.
 
 ### Navigation and themes
 

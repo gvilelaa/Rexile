@@ -300,6 +300,33 @@ began with, and sends nothing if either has changed by its end. Leaving the pane
 With the option on, `HostHub.typeNow` sends these keys, held or not. They never wait for a connection like
 [other typing](#typing-through-an-outage), and don't overtake text that does.
 
+## Working an agent's menu
+
+**Model and Effort** drives the menu that an agent draws for itself. [`AgentMenu`](../app/src/main/java/dev/rexile/core/AgentMenu.kt)
+reads it from the screen, and [`AgentMenus`](../app/src/main/java/dev/rexile/ui/AgentMenus.kt) presses its keys, one at a time.
+
+- **Reading.** The menu has to be the last thing on the screen, with one marked line, unique names and the program's own hint
+  of what its keys do. The hint picks the key: `s` for this session, or Enter only where it says that it leads on or
+  that the option is the default already. With another hint, a rebound key or no room for the hint, there's no menu.
+- **Before each key** it checks the connection, the pane, the program, its reported status and the screen, which has to
+  show the same menu with the same line marked as after the last key. The key goes out with `callNow` on the connection
+  it began with. It never waits, and doesn't go out while other typing waits.
+- **After each key** it reads until the screen shows what that key does, twice in a row. A key is never sent again.
+- **Anything else ends it.** Nothing is undone, so the menu stays in the terminal for someone to finish. Closing the sheet
+  sends Escape for each step, but only to the menu that was read. Anywhere else Escape can stop a turn or clear a prompt.
+- **What's in use** is what the menu marks, and the result is what the program says after a choice. If it says nothing new,
+  so does Rexile.
+
+There's a moment between a check and its key in which the screen can still change. That's why the last key is a letter
+where there's one: at a prompt it would only be typed.
+
+Claude Code opens the menu with Alt+P and keeps what's in its prompt. Codex only has `/model`, so its prompt must be empty.
+An empty one shows a faint hint, and that's how it's told from text. Return follows only once the prompt holds the command
+and nothing else.
+
+To add a program, try its menu first. It needs a marked line that text can show, a hint, a choice for the session and
+a message that confirms it. [Coverage](compatibility.md#model-and-effort-menus) has why others are missing.
+
 ## From bytes to pixels
 
 1. The data connection hands over bytes. Its queue is limited, so a slow phone slows the server down instead of filling

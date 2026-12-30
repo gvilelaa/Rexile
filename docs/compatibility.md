@@ -35,6 +35,22 @@ every feature on intermediate builds. A server's policy, plugins and platform ca
 | Restore | Read the resume information in **Pane details** and reconnect after a server restart. | Rex chooses which record to use. The sheet presents program and trust information and omits commands and environment values. |
 | Appearance | Match Rex on the computer, tap a theme to apply it or hold it in Settings to compare. | Android uses its own font metrics, icon picker, app shortcuts and accessibility services. |
 
+### Model and effort menus
+
+**Model and Effort** was tried with the programs themselves, with an empty home, no network and a stand-in for the model.
+Another version works if its menu reads the same. If not, Rexile says that it can't read it and sends nothing more.
+
+| Program | Version | Coverage |
+| --- | --- | --- |
+| Claude Code | 2.1.358 | Model and effort on one page, with a draft in the prompt. Read at 30 to 150 columns. A question about switching in a long conversation wasn't seen. Rexile would stop there. |
+| Codex | 0.180.0 | Model, then effort, then **More reasoning**, with an empty prompt. Read at 30 to 150 columns. A question about Plan mode wasn't tried. Rexile would stop there. |
+| OpenCode | 2.3.0 | Not offered. Only a color marks the chosen line, and the same list searches as you type. Use the suggested keys. |
+| Pi | 1.12.0 | Not offered. Its list searches as you type, and the effort is elsewhere. Use the suggested keys. |
+| Gemini CLI | Not checked | Not offered. Its documentation doesn't describe the keys or what a choice changes. |
+
+In a low pane, such as on a phone on its side, Claude Code leaves out the hint of what its keys do. Rexile can't read the
+menu then. That happened at 14 rows with 60 columns or fewer. Codex was readable at 14 rows in every width.
+
 ### Android settings
 
 - **General and interface.** Remote Control, the client label, icon, color scheme, theme tint, last-tab

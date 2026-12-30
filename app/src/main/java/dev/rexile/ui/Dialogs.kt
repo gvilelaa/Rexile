@@ -50,6 +50,7 @@ fun Dialogs(c: Controller) {
     c.relayNotice?.let { RelayNotice(c, it) }
     c.details?.let { PaneDetails(c, it) }
     c.handoff?.let { HandoffSheet(c, it) }
+    c.agentMenu?.let { key(it) { AgentMenuSheet(c, it) } }
     c.confirm?.let { q ->
         RexDialog({ c.confirm = null }, q.title, q.text, icon = confirmIcon(q), confirm = q.button, danger = q.danger, onConfirm = { c.confirm = null; q.run() })
     }

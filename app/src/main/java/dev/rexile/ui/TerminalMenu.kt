@@ -53,6 +53,7 @@ private fun acts(c: Controller, hub: HostHub, pane: Pane?, info: BlockInfo?, pal
             listOfNotNull(
                 Act("Command palette…", palette, "Everything Rexile can do") { c.palette = PalettePage.Commands },
                 if (pane?.flavor == BROWSER_FLAVOR || pane?.flavor == VIEWER_FLAVOR) act("Block shortcuts…", Glyphs.Keyboard, "client.block.shortcuts") else null,
+                if (AgentMenus.offered(info)) act("Model and effort…", Glyphs.SlidersHorizontal, "client.agent.model", "For this session of ${info?.program?.name}") else null,
                 act("Hand off…", Glyphs.Handoff, "pane.handoff", "Go on with this on another device"),
                 act("Pane details…", Glyphs.Info, "client.pane.details", "Folder, size, activity and block ID"),
             ),

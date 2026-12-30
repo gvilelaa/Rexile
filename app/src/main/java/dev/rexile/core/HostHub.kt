@@ -1233,6 +1233,9 @@ class HostHub(
      */
     internal fun typeNow(t: Typed): Boolean = synchronized(outbox) { t.blockId !in outbox && live.value?.conn?.type(t) == true }
 
+    /** Whether something that was typed in a block still waits for the connection. */
+    internal fun hasTypedAhead(blockId: String): Boolean = synchronized(outbox) { blockId in outbox }
+
     /** Asks the server what runs in a block and what it shows, and then sends what waits for it or says why not. */
     private suspend fun settle(l: Live, id: String) {
         val conn = l.conn
