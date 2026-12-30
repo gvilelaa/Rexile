@@ -80,6 +80,8 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent, slow and [large](#large-histories) histories, saved layouts and recovery from partial and full network loss |
 | `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |
 | `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
+| `JourneyCostTest` | Frames, waits and memory of [everyday use](#everyday-use-on-a-device) on a real screen. Skipped without `journeys`. |
+| `LargeTextTest` | That an agent's question can be answered by touch with large text and on 320 dp, upright and on its side, with and without the keyboard |
 | `RenderedRowsTest` | Compare the hardware-rendered pixels of a reused terminal view with a fresh drawing after edits and scrolling |
 
 ### Layout checks
@@ -212,6 +214,47 @@ Its separate `launch` mode **clears release app data** before each cold start.
 When running tests manually, check instrumentation
 status codes in raw output (`am instrument -r -w`). A missing server, a server without preview features or
 missing permission can turn a test into an assumption skip (`-4`) even when the summary says `OK`.
+
+### Everyday use on a device
+
+`JourneyCostTest` runs fixed journeys with real touches and logs a `COST` line for each round: the frames, how long the
+first text or an echo took, the memory, the battery and the temperature. It needs a phone that's awake and unlocked, and
+an app without hosts. An emulator draws in software, so its frame times say nothing about a phone.
+
+```sh
+./gradlew -I scripts/near-release.init.gradle :app:assembleDebug :app:assembleDebugAndroidTest
+scripts/test-server.sh 7399 200 &
+adb reverse tcp:7399 tcp:7399
+# Install both APKs, then:
+adb logcat -s COST:I > journeys.log &   # Read along. A phone's log can drop the first lines before the end.
+adb shell am instrument -r -w --no-hidden-api-checks -e rexServer http://127.0.0.1:7399 -e journeys all \
+  -e class dev.rexile.JourneyCostTest#journeys dev.rexile.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+| Argument | What it changes |
+| --- | --- |
+| `journeys` | `all`, or some of `list,open,sessions,overview,history,busy,flood,keyboard,typing,images` |
+| `rounds` | How often each one is measured, 3 by default. Round 0 is the warm-up. |
+| `sessions` | How many sessions the list has, 24 by default |
+| `still=true` | Animations off for this process only. It doesn't touch the device's setting. |
+
+Compare medians of the same journey, device, build and `dexopt` state, never a debug build with another. `late` counts
+frames that took longer than the screen's own period, and `over17` those over 16.7 ms on any screen. A median
+that jumps between two values with the same `fps` only means that Android queued one more frame. Output redraws a terminal
+less often the more a frame costs, and the frames between are the cursor's, so take the rate of output from a run with
+`still=true`. Battery saver (`saver=true`) turns the app's motion off and can slow the processor.
+
+`adb shell dumpsys package dexopt` shows whether the app is compiled. A new install often isn't until the phone has been
+idle on a charger, and starts and frames are slower until then. To measure the later state, start the app, wait 15
+seconds, stop it and run `adb shell cmd package compile -m speed-profile -f dev.rexile.debug`.
+
+For cold starts, leave a host with sessions behind and start the app from the shell. This never clears any data.
+
+```sh
+# The same command as above with -e starts terminal, or list, and:  -e class dev.rexile.JourneyCostTest#preparesForStarts
+adb shell am start -S -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n dev.rexile.debug/dev.rexile.IconFern
+# Then again with -e starts clear
+```
 
 ### One emulator, one class
 

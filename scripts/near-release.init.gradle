@@ -1,0 +1,8 @@
+// Builds the debug variant as Android runs a release: not debuggable, so it's compiled the same way, with the profile of
+// the app. It keeps the package and key of the debug build, so the connected tests can drive it. It isn't shrunk by R8.
+// Usage: ./gradlew -I scripts/near-release.init.gradle :app:assembleDebug :app:assembleDebugAndroidTest
+allprojects {
+    plugins.withId("com.android.application") {
+        androidComponents.finalizeDsl { it.buildTypes.getByName("debug").debuggable = false }
+    }
+}
