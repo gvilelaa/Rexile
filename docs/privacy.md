@@ -19,7 +19,7 @@ Rexile uses Android’s network connection. The built-in node has separate state
 ## What's stored on the phone
 
 - Hosts, settings, pinned tab identifiers, themes and imported fonts in the app’s private storage
-- Trusted SSH host keys
+- Trusted SSH host keys, and the names and public halves of the SSH keys you import
 - Passwords, passphrases and imported private keys, encrypted with a key in Android Keystore
 - The state of the built-in Tailscale node, if you use it
 

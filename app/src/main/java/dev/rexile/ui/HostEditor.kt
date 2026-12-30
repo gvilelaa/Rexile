@@ -55,7 +55,7 @@ internal class AddressLine(text: String) {
 
 /** A host as it's being edited, with everything about it that isn't saved yet. */
 internal class HostDraft(val at: Screen.HostEditor, val old: Host?, store: AppStore) {
-    private val start: Host = old ?: Host(name = at.name, addresses = at.address.lines(), icon = if (at.address.startsWith("ssh://")) HostIcon.Server else HostIcon.Desktop)
+    private val start: Host = old ?: Host(name = at.name, addresses = at.address.lines(), icon = if (at.address.startsWith("ssh://")) HostIcon.Server else HostIcon.Desktop, ssh = SshOptions().signingWith(listOf(DEVICE_KEY)))
     private val password0 = store.secret("ssh-password:${start.id}").orEmpty()
     private val proxy0 = store.secret("proxy-password:${start.id}").orEmpty()
     var host by mutableStateOf(start)
@@ -300,10 +300,11 @@ private fun SshPart(c: Controller, d: HostDraft) {
         d.host = d.host.copy(ssh = after)
     }
     val ssh = d.host.ssh
-    Group("SSH") {
-        ToggleRow("Sign in with this device’s key", ssh.useKey, if (DeviceKey.exists() || c.graph.store.secret("ssh-key") != null) "Ready" else "No key yet") { v -> edit { it.copy(useKey = v) } }
+    Group("Sign in with", "Rexile offers this host only the keys that are on, from the top. Its jump hosts get the same ones.", fluid = true) {
+        ToggleRow("This device’s key", DEVICE_KEY in ssh.identities, if (DeviceKey.exists()) "Ready" else "No key yet") { v -> edit { it.withKey(DEVICE_KEY, v) } }
+        ImportedKeys(c, ssh.identities) { id, v -> edit { it.withKey(id, v) } }
         RowDivider()
-        SettingRow("SSH key and trusted hosts", onClick = { c.push(Screen.Settings("ssh")) })
+        SettingRow("SSH keys and trusted servers", onClick = { c.push(Screen.Settings("ssh")) })
     }
     RexField("Password", d.password, { d.password = it }, Modifier.padding(bottom = 10.dp), "Optional", secret = true, icon = Glyphs.Lock)
     RexField("Jump hosts, one per line", ssh.jumps.joinToString("\n"), { v -> edit { it.copy(jumps = v.lines()) } }, Modifier.padding(bottom = 16.dp), "you@bastion.example.com:22", lines = 2, keyboard = KeyboardType.Uri)

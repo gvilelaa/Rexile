@@ -21,7 +21,31 @@ data class SshOptions(
     val proxy: ProxyKind = ProxyKind.None,
     val proxyAddress: String = "",
     val proxyUser: String = "",
+    /** Whether any key is offered. Versions that don't know [keys] go by this alone, and offer every key they have. */
     val useKey: Boolean = true,
+    /** What to sign in with: [DEVICE_KEY] and the ids of [SshKey]s. Null in a host from before there was a choice. */
+    val keys: List<String>? = null,
+) {
+    /** A host that never chose goes on with the two keys that every host used to offer. */
+    val identities: List<String> get() = keys ?: if (useKey) listOf(DEVICE_KEY, FIRST_KEY) else emptyList()
+
+    fun signingWith(ids: List<String>) = copy(keys = ids, useKey = ids.isNotEmpty())
+    fun withKey(id: String, on: Boolean) = signingWith(if (on) (identities + id).distinct() else identities - id)
+}
+
+/** The key in Android Keystore, which no list has because it can't leave there. */
+const val DEVICE_KEY = "device"
+
+/** The imported key from when there was room for only one. It stays where it always was, so nothing has to be moved. */
+const val FIRST_KEY = "imported"
+
+/** What can be shown about an imported SSH key without opening it. The private half is with the other secrets. */
+@Serializable
+data class SshKey(
+    val id: String = UUID.randomUUID().toString(),
+    val label: String,
+    /** The line for authorized_keys. Empty if this device has never been able to open the key. */
+    val publicKey: String = "",
 )
 
 @Serializable

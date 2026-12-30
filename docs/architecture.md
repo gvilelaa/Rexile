@@ -226,6 +226,21 @@ writer starts on the first change, waits for 150 ms of quiet (at most one second
 read is kept as `.bad`. If that copy fails, leave the original in place. Secrets are encrypted with a key
 in Android Keystore. See [Privacy](privacy.md).
 
+### SSH keys
+
+| What | Where |
+| --- | --- |
+| Private halves and passphrases | `secrets.json`, as `ssh-key:ID` and `ssh-passphrase:ID` |
+| Names and public halves, for showing | `ssh_keys.json` |
+| Which keys a host gets | `ssh.keys` of the host, with `device` for the one in Android Keystore |
+
+A sign-in only needs the host and the secret. The list can be missing or out of date, and `AppStore.readKeys` completes
+it from the secrets whenever a screen shows it. It only adds, so it can stop anywhere and run again.
+
+The key from before there was a library keeps its old place, `ssh-key` and `ssh-passphrase`, under the id `imported`.
+Nothing copies, moves or deletes it until someone removes that key, and an older version still finds it there. A host
+without `ssh.keys` goes on with the device key and that one. Don't give new hosts a null there.
+
 Downloads go straight to a pending MediaStore entry or a private file for sharing. Publish only after the
 stream closes cleanly and size or archive checks pass. Stage external upload sources whose size can be
 unreliable. Use the existing private file for camera and clipboard images.

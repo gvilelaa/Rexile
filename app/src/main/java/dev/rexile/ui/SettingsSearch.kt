@@ -17,7 +17,7 @@ private fun page(id: String, title: String, words: String = "") = Found(title, i
 internal val settingsPages = listOf(
     page("general", "General", "device phone"),
     page("hosts", "Remote Hosts", "servers computers connect add pair scan qr address tunnel proxy jump port forward"),
-    page("ssh", "SSH Key", "public private create copy authorized keys keystore"),
+    page("ssh", "SSH Keys", "public private create copy authorized key keystore identity"),
     page("tailscale", "Tailscale", "vpn tailnet headscale sign in devices"),
     page("notifications", "Notifications", "alerts permissions"),
     page("terminal", "Terminal"),

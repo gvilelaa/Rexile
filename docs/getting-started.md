@@ -74,6 +74,13 @@ Check the user, host and port under the login field. Use the separate field for 
 Changing the login clears the password. Rexile finds the Rex socket on its own. Jump hosts and proxies are in
 the host's settings.
 
+You can import several private keys in **Settings > Remote Hosts > SSH Keys**. Under **Sign in with**, each host's
+settings say which ones it gets, and its jump hosts get the same. A new host starts with this device's own key only.
+Servers allow a limited number of tries, so turn on just the keys that a host needs. Removing a key first says which
+hosts sign in with it.
+
+After an update from a version with a single imported key, your hosts go on using it until you change that.
+
 ### With an address
 
 Choose **Address** and type a URL or the name of the computer. Rexile tries HTTPS first, then Rex's own port, 7297.

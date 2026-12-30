@@ -6,6 +6,7 @@ import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import android.util.Base64
 import dev.rexile.core.RexJson
+import dev.rexile.net.SshLink
 import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
 import kotlinx.coroutines.CoroutineScope
@@ -112,6 +113,7 @@ class AppStore(context: Context) {
     // Only SSH needs these, so most starts don't read them.
     val knownHosts by lazy { strings("known_hosts.json") }
     private val sealed by lazy { strings("secrets.json") }
+    private val keyList by lazy { JsonStore(File(dir, "ssh_keys.json"), emptyList<SshKey>(), scope) { ListSerializer(SshKey.serializer()) } }
     private fun strings(name: String) = JsonStore(File(dir, name), emptyMap<String, String>(), scope) {
         MapSerializer(String.serializer(), String.serializer())
     }
@@ -147,8 +149,88 @@ class AppStore(context: Context) {
         if (value.isNullOrEmpty()) it - name else it + (name to SecretBox.seal(value))
     }
 
+    // ---- SSH keys ----
+
+    /** The imported keys, for showing. [readKeys] completes it. Signing in never depends on it, only on the secrets. */
+    val sshKeys: StateFlow<List<SshKey>> get() = keyList.flow
+
+    private fun secretOf(id: String) = if (id == FIRST_KEY) "ssh-key" else "ssh-key:$id"
+    private fun passphraseOf(id: String) = if (id == FIRST_KEY) "ssh-passphrase" else "ssh-passphrase:$id"
+    private var firstRead = false
+
+    fun hasKey(id: String) = secretOf(id) in sealed.value || keyList.value.any { it.id == id }
+
+    /** The private half of an imported key and its passphrase, or null if it's not here or this device can't open it. */
+    fun privateKey(id: String): Pair<String, String?>? {
+        val pem = secret(secretOf(id)) ?: return null
+        val passphrase = secret(passphraseOf(id))
+        return if (passphrase == null && passphraseOf(id) in sealed.value) null else pem to passphrase
+    }
+
+    /** What [ssh] offers, in the order that its settings show. Servers allow few tries, so the order counts. */
+    fun keysFor(ssh: SshOptions): List<String> {
+        val order = listOf(DEVICE_KEY) + keyList.value.map { it.id }
+        return ssh.identities.distinct().sortedBy { id -> order.indexOf(id).let { if (it < 0) order.size else it } }
+    }
+
+    /**
+     * Lists every private key that's here and isn't listed: the one from before there was a list, and any whose entry
+     * was lost. It only ever adds, so it can stop anywhere and run again. Returns the ids that this device can't open.
+     */
+    @Synchronized
+    fun readKeys(): Set<String> {
+        for (id in sealed.value.keys.mapNotNull { if (it == "ssh-key") FIRST_KEY else it.substringAfter("ssh-key:", "").ifEmpty { null } }) {
+            val known = keyList.value.firstOrNull { it.id == id }
+            // An older version could have put another key in the first one's place.
+            if (known != null && known.publicKey.isNotEmpty() && (id != FIRST_KEY || firstRead)) continue
+            val line = privateKey(id)?.let { (pem, passphrase) -> runCatching { SshLink.inspectKey(pem, passphrase) }.getOrNull() }
+            if (known == null) keyList.update { it + SshKey(id, freeLabel(), line.orEmpty()) }
+            else if (line != null && line != known.publicKey) keyList.update { l -> l.map { if (it.id == id) it.copy(publicKey = line) else it } }
+            if (id == FIRST_KEY && line != null) firstRead = true
+        }
+        return keyList.value.map { it.id }.filterTo(HashSet()) { privateKey(it) == null }
+    }
+
+    private fun freeLabel() = generateSequence(1) { it + 1 }.map { if (it == 1) "Imported key" else "Imported key $it" }.first { l -> keyList.value.none { it.label == l } }
+
+    /** Throws with a readable reason, and then nothing has changed. */
+    @Synchronized
+    fun importKey(label: String, pem: String, passphrase: String): SshKey {
+        readKeys()
+        val line = SshLink.inspectKey(pem, passphrase)
+        val known = keyList.value.firstOrNull { it.publicKey == line }
+        require(known == null || privateKey(known.id) == null) { "You already have this key. It’s called “${known?.label}”." }
+        // One that can't be opened any more gets its private half back, and its hosts go on with it.
+        val key = known ?: SshKey(label = label.trim().ifEmpty { freeLabel() }, publicKey = line)
+        val text = pem.trim() + "\n"
+        val added = try {
+            listOf(secretOf(key.id) to text, passphraseOf(key.id) to passphrase).filter { it.second.isNotEmpty() }.associate { (name, value) ->
+                name to SecretBox.seal(value).also { check(SecretBox.open(it) == value) }
+            }
+        } catch (e: Exception) {
+            throw IllegalStateException("This device couldn’t encrypt the key, so it wasn’t imported.", e)
+        }
+        sealed.update { it - passphraseOf(key.id) + added }
+        if (known == null) keyList.update { it + key }
+        return key
+    }
+
+    fun renameKey(id: String, label: String) = keyList.update { l -> l.map { if (it.id == id) it.copy(label = label.trim().ifEmpty { it.label }) else it } }
+
+    /** Forgets a key, and every host stops offering it. The private half goes first, so whatever is left can't sign in. */
+    @Synchronized
+    fun removeKey(id: String) {
+        sealed.update { it - secretOf(id) - passphraseOf(id) }
+        hosts.update { l -> l.map { h -> if (id in h.ssh.identities) h.copy(ssh = h.ssh.signingWith(h.ssh.identities - id)) else h } }
+        keyList.update { l -> l.filterNot { it.id == id } }
+    }
+
     fun updateSettings(f: (Settings) -> Settings) = settings.update(f)
-    fun putHost(h: Host) = hosts.update { list -> if (list.any { it.id == h.id }) list.map { if (it.id == h.id) h else it } else list + h }
+    fun putHost(h: Host) = hosts.update { list ->
+        if (list.any { it.id == h.id }) list.map { if (it.id == h.id) h else it }
+        // A new host only gets an imported key if someone chooses it.
+        else list + if (h.ssh.keys == null) h.copy(ssh = h.ssh.signingWith(h.ssh.identities - FIRST_KEY)) else h
+    }
     fun removeHost(id: String) {
         val gone = hosts.value.firstOrNull { it.id == id }
         hosts.update { l -> l.filterNot { it.id == id } }
@@ -161,10 +243,14 @@ class AppStore(context: Context) {
     }
 }
 
+/** The hosts that sign in over SSH with a key. */
+fun List<Host>.using(key: String) = filter { h -> key in h.ssh.identities && h.addresses.any { it.trim().startsWith("ssh://") } }
+
 /** Encrypts secrets with a key that never leaves the Android Keystore. */
 object SecretBox {
     private const val ALIAS = "rexile.secrets"
 
+    @Synchronized
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }

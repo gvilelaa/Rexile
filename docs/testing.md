@@ -64,11 +64,11 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `HideKeyboardTest` | Which keys from the bar and the keyboard count as sending, that each arrives once, and that the keyboard folds only then. The device's keyboard has to open. |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
-| `OnboardingTest` | Setup, permission refusal, switching SSH logins, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |
+| `OnboardingTest` | Setup, permission refusal, switching SSH logins, choosing and removing SSH keys, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |
 | `ProgramIconTest` | That every program icon loads |
-| `SshTest` | Keys, jump hosts, host key refusal and finding the Rex socket |
+| `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a server that stops answering and finding the Rex socket |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
-| `StorageTest` | Migrations, interrupted writes, retry, insufficient space and cleanup of failed downloads |
+| `StorageTest` | Migrations, interrupted writes, retry, SSH keys that outlive a failed write, a lost list or a broken Keystore, insufficient space and cleanup of failed downloads |
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent and slow histories, saved layouts and recovery from partial and full network loss |
 | `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |
 | `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
@@ -94,8 +94,11 @@ The screenshots go in the debug app’s cache. Use a test computer with syntheti
 
 ### SSH
 
-`SshTest` is skipped unless you run `scripts/test-ssh.sh REX_SOCKET` and pass the arguments it prints to the
-instrumentation.
+`SshTest` is skipped unless you run `scripts/test-ssh.sh REX_SOCKET [PORT]` and pass the arguments it prints to the
+instrumentation. It also listens on the next port, as a second server with a key of its own.
+
+On a physical device, forward both ports with `adb reverse` and put `127.0.0.1` in the addresses. Both hops of
+`passesThroughAJumpHost` then have the same name, so that one fails there.
 
 ### Tailscale routes
 

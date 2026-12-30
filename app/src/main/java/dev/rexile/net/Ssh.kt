@@ -5,6 +5,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.jcraft.jsch.*
 import dev.rexile.data.AppStore
+import dev.rexile.data.DEVICE_KEY
 import dev.rexile.data.Host
 import dev.rexile.data.ProxyKind
 import kotlinx.coroutines.CompletableDeferred
@@ -19,6 +20,7 @@ import java.io.IOException
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -162,22 +164,24 @@ object DeviceKey {
 
 /** An SSH login to one host, through any jump hosts, used to reach the server's Unix socket. */
 class SshLink(private val host: Host, private val address: Address.Ssh, private val store: AppStore, private val prompts: SshPrompts, private val socks: SocksEndpoint?) {
-    private val sessions = ArrayList<Session>()
+    /** Replaced and never changed, because OkHttp's threads read it while another one closes the login. */
+    @Volatile private var sessions = emptyList<Session>()
     @Volatile private var socketPath: String? = address.socket
 
     private val main: Session get() = sessions.lastOrNull()?.takeIf { it.isConnected } ?: throw IOException("The SSH connection dropped.")
-    val connected get() = sessions.isNotEmpty() && sessions.all { it.isConnected }
+
+    /** What the server gets to see, and whether one of the host's keys couldn't be used here. */
+    private val offered = ArrayList<String>()
+    @Volatile private var shut = false
 
     /** Blocks. Call it off the main thread. */
     fun connect() {
         val jsch = JSch()
         jsch.hostKeyRepository = Trust()
-        if (host.ssh.useKey) {
-            if (DeviceKey.exists()) jsch.addIdentity(DeviceKey.identity, null)
-            store.secret("ssh-key")?.let { key ->
-                jsch.addIdentity("imported", key.encodeToByteArray(), null, store.secret("ssh-passphrase")?.encodeToByteArray())
-            }
-        }
+        val loss = Loss()
+        jsch.setInstanceLogger(loss)
+        offerKeys(jsch)
+        var waited = false
         val hops = host.ssh.jumps.filter { it.isNotBlank() }.map { Address.parseSsh("ssh://" + it.trim().removePrefix("ssh://")) } + address
         try {
             for ((i, hop) in hops.withIndex()) {
@@ -198,11 +202,13 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
                 s.setConfig("compression.c2s", "none")
                 val answers = Answers(hop.host, store.secret("ssh-password:${host.id}"), s)
                 s.userInfo = answers
+                loss.cause = null
                 s.serverAliveInterval = 30_000
                 s.serverAliveCountMax = 3
                 try {
                     s.connect(15_000)
                 } finally {
+                    waited = answers.waited
                     prompts.dismiss(answers.said)
                 }
                 // The hub notices a dead server by itself, so once signed in this keepalive is only a rare second opinion.
@@ -215,11 +221,43 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
             close()
             generateSequence<Throwable>(e) { it.cause }.firstOrNull { it is TailnetBlocked }?.let { throw it }
             val m = e.message.orEmpty()
-            val refused = "Auth fail" in m || "Auth cancel" in m || "HostKey" in m || "changed" in m && "host key" in m.lowercase()
+            val lost = loss.cause
+            if (("Auth fail" in m || "Auth cancel" in m) && lost != null) {
+                // JSch calls this a refusal too, but the server never got to say so. Trying again can work,
+                // unless it takes a person who wasn't there.
+                throw if (waited) SignInRefused("The sign-in didn’t finish in time.", lost)
+                else IOException(if (lost is SocketTimeoutException) "The server took too long to answer." else "The connection closed during the sign-in.", lost)
+            }
+            val refused = "Auth fail" in m || "Auth cancel" in m || TOO_MANY in m || "HostKey" in m || "changed" in m && "host key" in m.lowercase()
             throw if (refused) SignInRefused(explain(e), e) else IOException(explain(e), e)
         } catch (e: Exception) {
             close()
             throw e
+        }
+    }
+
+    /** Only the keys chosen for this host. One that can't be used here is left out, so that it doesn't stop the others. */
+    private fun offerKeys(jsch: JSch) {
+        for (id in store.keysFor(host.ssh)) try {
+            if (id == DEVICE_KEY) {
+                if (!DeviceKey.exists()) continue
+                val key = DeviceKey.identity
+                jsch.addIdentity(object : Identity by key {
+                    // JSch goes on to the next key after null, and gives up on all of them after an exception.
+                    override fun getSignature(data: ByteArray): ByteArray? = runCatching { key.getSignature(data) }.onFailure { shut = true }.getOrNull()
+                }, null)
+            } else {
+                val key = store.privateKey(id)
+                if (key == null) {
+                    if (store.hasKey(id)) shut = true
+                    continue
+                }
+                val (pem, passphrase) = key
+                jsch.addIdentity(id, pem.encodeToByteArray(), null, passphrase?.encodeToByteArray())
+            }
+            offered += id
+        } catch (e: Exception) {
+            shut = true
         }
     }
 
@@ -251,9 +289,15 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         val m = e.message.orEmpty()
         return when {
             "timeout" in m.lowercase() -> "The server took too long to answer."
-            "Auth fail" in m || "Auth cancel" in m -> "The server refused the sign-in. Add this device’s public key to authorized_keys there, or set a password."
+            TOO_MANY in m -> "The server refused the sign-in after too many tries. Choose fewer keys for this host."
+            "Auth fail" in m || "Auth cancel" in m -> "The server refused the sign-in. " + when {
+                shut -> "Rexile couldn’t open one of this host’s keys, so check them in Settings > Remote Hosts > SSH Keys."
+                offered.isEmpty() -> "Choose a key for this host, or set a password."
+                offered == listOf(DEVICE_KEY) -> "Add this device’s public key to authorized_keys there, or set a password."
+                else -> "Check which keys this host uses, or set a password."
+            }
             "HostKey has been changed" in m || "changed" in m && "host key" in m.lowercase() ->
-                "The server’s host key changed. If you expected that, remove the old key in Settings > Remote Hosts > SSH Key."
+                "The server’s host key changed. If you expected that, remove the old key in Settings > Remote Hosts > SSH Keys."
             "UnknownHostKey" in m || "reject HostKey" in m -> "You didn’t trust the server’s host key."
             else -> m.substringAfterLast("Exception: ").ifEmpty { "The SSH connection failed." }
         }
@@ -295,17 +339,36 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
     }
 
     fun close() {
-        sessions.asReversed().forEach { runCatching { it.disconnect() } }
-        sessions.clear()
+        val open = sessions
+        sessions = emptyList()
+        open.asReversed().forEach { runCatching { it.disconnect() } }
+    }
+
+    /**
+     * Notices a connection that's lost during the sign-in. JSch then stops with "Auth fail", as if the server had
+     * refused, and only its log gets the reason. Nothing of the log is kept.
+     */
+    private class Loss : Logger {
+        @Volatile var cause: IOException? = null
+        override fun isEnabled(level: Int) = level >= Logger.WARN
+        override fun log(level: Int, message: String?) {}
+        override fun log(level: Int, message: String?, cause: Throwable?) {
+            if (cause is IOException) this.cause = cause
+        }
     }
 
     /** Answers a server with the saved password, and puts whatever else it says or asks to the person. */
     private inner class Answers(private val name: String, private val password: String?, private val session: Session) : UserInfo, com.jcraft.jsch.UIKeyboardInteractive {
         var said: SshMessage? = null
         private var tried = false
+        var waited = false
+            private set
 
         /** Someone has to read or do something first, which takes longer than a server may. */
-        private fun wait() = runCatching { session.timeout = SshPrompts.ANSWER_MS.toInt() }
+        private fun letPersonAnswer() {
+            waited = true
+            runCatching { session.timeout = SshPrompts.ANSWER_MS.toInt() }
+        }
 
         override fun getPassphrase(): String? = null
         override fun getPassword(): String? = password
@@ -316,7 +379,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         override fun showMessage(message: String?) {
             val text = clean(message)
             if (text.isEmpty()) return
-            wait()
+            letPersonAnswer()
             said = SshMessage(name, listOfNotNull(said?.text, text).joinToString("\n"))
             prompts.message.value = said
         }
@@ -328,7 +391,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
                 tried = true
                 return arrayOf(password)
             }
-            wait()
+            letPersonAnswer()
             val q = SshQuestion(name, listOf(clean(n), clean(i)).filter { it.isNotEmpty() }.joinToString("\n"), prompt.mapIndexed { k, p -> clean(p) to echo[k] })
             return prompts.ask(q)?.toTypedArray()
         }
@@ -360,6 +423,9 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
     }
 
     companion object {
+        /** What OpenSSH says as it hangs up, once more keys or passwords failed than it allows. */
+        private const val TOO_MANY = "Too many authentication failures"
+
         init {
             // Android's own providers lack Ed25519 and X25519 on older versions.
             JSch.setConfig("ssh-ed25519", "com.jcraft.jsch.bc.SignatureEd25519")

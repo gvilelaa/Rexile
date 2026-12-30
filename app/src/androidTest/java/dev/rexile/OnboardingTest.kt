@@ -152,6 +152,98 @@ class OnboardingTest {
         assertTrue(checkNotNull(field) { "No field has the keyboard" }.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args))
     }
 
+    /** The name of a field is on the first thing in it. */
+    private fun field(node: AccessibilityNodeInfo, label: String): AccessibilityNodeInfo? =
+        if (node.isEditable && node.isVisibleToUser && (0 until node.childCount).any { node.getChild(it)?.contentDescription?.toString() == label }) node
+        else (0 until node.childCount).firstNotNullOfOrNull { i -> node.getChild(i)?.let { field(it, label) } }
+
+    /** Types into the field called [label], further down the page if need be. */
+    private fun fill(label: String, text: String) {
+        repeat(8) {
+            SystemClock.sleep(400)
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val root = automation.rootInActiveWindow ?: return@repeat
+            val field = field(root, label)
+            if (field != null) {
+                assertTrue(field.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+                return type(text)
+            }
+            fun page(n: AccessibilityNodeInfo): AccessibilityNodeInfo? = if (AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN in n.actionList) n else
+                (0 until n.childCount).firstNotNullOfOrNull { n.getChild(it)?.let(::page) }
+            page(root)?.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id)
+        }
+        error("No field $label")
+    }
+
+    /** Opens nothing. */
+    private fun throwawayKey() = java.io.ByteArrayOutputStream().also {
+        com.jcraft.jsch.KeyPair.genKeyPair(com.jcraft.jsch.JSch(), com.jcraft.jsch.KeyPair.ECDSA, 256).writePrivateKey(it)
+    }.toString()
+
+    @Test fun eachHostKeepsItsOwnSshKeys() = fresh(Settings(onboardingComplete = true, opening = false, tipsRead = 100)) {
+        store.readKeys()
+        assumeTrue(store.sshKeys.value.isEmpty())
+        try {
+            val home = store.importKey("Home desk", throwawayKey(), "")
+            val (studio, server) = listOf("Studio", "Server").map { name ->
+                dev.rexile.data.Host(name = name, addresses = listOf("ssh://you@${name.lowercase()}.example"), enabled = false, ssh = dev.rexile.data.SshOptions().signingWith(listOf(home.id)))
+            }
+            store.putHost(studio)
+            store.putHost(server)
+            fun keysOf(host: dev.rexile.data.Host) = store.hosts.value.single { it.id == host.id }.ssh.identities
+            open()
+            val window = runBlocking { withTimeout(8_000) { context.graph.activeWindow.first { it != null }!! } }
+            instrumentation.runOnMainSync { window.push(dev.rexile.ui.Screen.HostEditor(server.id)) }
+            find("Addresses")
+            scrollTo("SSH keys and trusted servers")
+            click("SSH keys and trusted servers")
+            find("This device’s key")
+            fill("Private key", throwawayKey())
+            fill("Name", "Work")
+            scrollTo("Import")
+            click("Import")
+            runBlocking { withTimeout(8_000) { store.sshKeys.first { it.size == 2 } } }
+            val work = store.sshKeys.value.last()
+            assertEquals("Work", work.label)
+            scrollTo("Work", AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP)
+            captureWorkspace("ssh-keys")
+            // Back in the host, the key that was imported for it is already chosen. Nothing is saved yet.
+            instrumentation.runOnMainSync { window.back() }
+            find("Work")
+            captureWorkspace("ssh-host")
+            assertEquals(listOf(home.id), keysOf(server))
+            // The page that's on its way out has the same name on it, and no switch.
+            var switch: AccessibilityNodeInfo? = null
+            val until = SystemClock.uptimeMillis() + 4_000
+            while (switch == null && SystemClock.uptimeMillis() < until) {
+                SystemClock.sleep(150)
+                switch = generateSequence(find("Home desk")) { it.parent }.firstOrNull { it.isCheckable }
+            }
+            checkNotNull(switch) { "No switch for the key" }
+            assertTrue("The key is off in $switch", switch.isChecked)
+            assertTrue("The key can’t be switched in $switch", switch.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            click("Save")
+            runBlocking { withTimeout(4_000) { store.hosts.flow.first { l -> l.single { it.id == server.id }.ssh.keys != server.ssh.keys } } }
+            assertEquals(listOf(work.id), keysOf(server))
+            assertEquals(listOf(home.id), keysOf(studio))
+            // Removing it says who loses it, and nobody else does.
+            instrumentation.runOnMainSync { window.push(dev.rexile.ui.Screen.Settings("ssh")) }
+            find("This device’s key")
+            scrollTo("Actions for Work")
+            find("Used by Server")
+            click("Actions for Work")
+            click("Remove…")
+            find("Server signs in with it")
+            captureWorkspace("ssh-remove")
+            click("Remove")
+            runBlocking { withTimeout(4_000) { store.sshKeys.first { it.size == 1 } } }
+            assertEquals(emptyList<String>(), keysOf(server))
+            assertEquals(listOf(home.id), keysOf(studio))
+        } finally {
+            store.sshKeys.value.forEach { store.removeKey(it.id) }
+        }
+    }
+
     @Test fun themeTapAppliesWhileHoldingOnlyCompares() = fresh(
         Settings(onboardingComplete = true, opening = false, tipsRead = 100,
             colorScheme = dev.rexile.data.ColorSchemePref.Light, lightTheme = "Catppuccin Latte"),
@@ -374,6 +466,34 @@ class OnboardingTest {
         click("Connect")
         find("That Rex link is incomplete")
         assertTrue(store.hosts.value.isEmpty())
+    }
+
+    @Test fun aKeyImportedDuringSetupGoesToTheNewHost() = fresh {
+        store.readKeys()
+        assumeTrue(store.sshKeys.value.isEmpty())
+        try {
+            // Someone else's, which stays off.
+            store.importKey("Home desk", throwawayKey(), "")
+            open()
+            click("Skip the tour")
+            click("SSH")
+            type("jane@127.0.0.1:1")
+            instrumentation.runOnMainSync { context.graph.activeWindow.value!!.push(dev.rexile.ui.Screen.Settings("ssh")) }
+            find("This device’s key")
+            fill("Private key", throwawayKey())
+            scrollTo("Import")
+            click("Import")
+            val c = context.graph.activeWindow.value!!
+            runBlocking { withTimeout(8_000) { while (c.setup!!.keys == null) kotlinx.coroutines.delay(50) } }
+            instrumentation.runOnMainSync {
+                c.back()
+                c.setup!!.connect()
+            }
+            val host = runBlocking { withTimeout(4_000) { store.hosts.flow.first { it.isNotEmpty() }.single() } }
+            assertEquals(listOf(dev.rexile.data.DEVICE_KEY, store.sshKeys.value.last().id), host.ssh.identities)
+        } finally {
+            store.sshKeys.value.forEach { store.removeKey(it.id) }
+        }
     }
 
     @Test fun laterLeavesAWayBack() = fresh {

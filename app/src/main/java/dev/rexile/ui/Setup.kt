@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import dev.rexile.R
 import dev.rexile.core.LinkState
+import dev.rexile.data.DEVICE_KEY
 import dev.rexile.data.Host
 import dev.rexile.data.HostIcon
 import dev.rexile.net.Address
@@ -86,6 +87,8 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
             loginText = value
         }
     var password by mutableStateOf("")
+    /** The imported keys to sign in with. Null until someone chooses, which leaves a host that's already here as it is. */
+    var keys by mutableStateOf<List<String>?>(null)
     var address by mutableStateOf("")
     var problem by mutableStateOf<String?>(null)
 
@@ -233,7 +236,11 @@ class Setup(private val c: Controller, first: SetupStep, val tour: Boolean) {
         val host = known ?: Host(name = offered?.takeIf { it.first == at.trimEnd('/') }?.second ?: RexLink.nameOf(at), addresses = listOf(at), icon = if (ssh) HostIcon.Server else HostIcon.Desktop)
         if (ssh && password.isNotEmpty()) store.setSecret("ssh-password:${host.id}", password)
         made = known == null || made && known.id == hostId
-        if (known == null) store.putHost(host)
+        // The switches here say nothing about the keys that an older host already has.
+        val had = if (made) listOf(DEVICE_KEY) else host.ssh.identities
+        val chosen = keys?.takeIf { ssh }?.let { host.copy(ssh = host.ssh.signingWith((had + it).distinct())) } ?: host
+        // A host that's already here connects again by itself when its keys change.
+        if (known == null || chosen != known) store.putHost(chosen)
         else c.graph.hub(known.id)?.takeUnless { it.state.value.link == LinkState.Online }?.restart()
         hostId = host.id
         go(SetupStep.Link)

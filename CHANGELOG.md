@@ -26,6 +26,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Recover drafts, navigate terminal matches and use touch controls on small screens. Wider screens get an adaptive sidebar.
 - Select files across folders and review the quoted paths before inserting them. Transitions respect reduced motion.
 - Turn on **Hide Keyboard After Sending** in **Settings > Keyboard** to make room for the reply when you send a message or run a command. Shift on the key bar now also works with the keyboard’s own Enter.
+- Import several SSH keys and choose which ones each host gets. Removing a key says which hosts sign in with it. Existing logins keep working.
 
 ### Fixes
 
@@ -36,6 +37,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - A terminal with a long history no longer starts over again and again on a slow connection.
 - Finding the Rex socket over SSH no longer crashes or hangs the app when the server refuses the command, prints without end or never answers. The error says what to do.
 - Progress bars stay for as long as the program reports them, instead of vanishing when it starts another program or while the app is still connecting.
+- A server that stops answering during an SSH sign-in is no longer reported as a refusal, and Rexile tries again.
 
 ## [0.9.1] - 2026-12-29
 

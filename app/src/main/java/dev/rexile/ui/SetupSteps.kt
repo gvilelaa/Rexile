@@ -295,6 +295,8 @@ private fun SshWay(c: Controller, s: Setup) {
         }) else SettingRow("Send this phone’s public key", "Add it to ~/.ssh/authorized_keys on the computer.", { IconTile(Glyphs.Lock, 0xFF6C8CF0, 0xFF3B57C4) }, chevron = false, onClick = {
             c.context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, line), null))
         }) { Icon(Glyphs.Share, null, Modifier.padding(start = 8.dp).size(18.dp), tint = rx.tertiary) }
+        val keys = s.keys.orEmpty()
+        ImportedKeys(c, keys) { id, on -> s.keys = if (on) keys + id else keys - id }
         RowDivider()
         SettingRow("Import a key or see trusted servers", onClick = { c.push(Screen.Settings("ssh")) })
     }

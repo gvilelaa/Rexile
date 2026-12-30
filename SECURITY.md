@@ -38,6 +38,7 @@ Tailscale, JSch or another library go to that project, but do say so here if Rex
 | --- | --- |
 | Someone reads the app's files | Secrets are encrypted with AES-256-GCM, with a key that stays in Android Keystore. Backups and device transfers leave the app's data out. |
 | A device SSH key gets copied | The P-256 or P-384 key is created in Android Keystore, in secure hardware where the phone has it, and can't be exported. |
+| A server learns about your other logins | Each host, with its jump hosts, only gets the SSH keys that you chose for it. |
 | A server pretends to be another | SSH host keys are trusted only after you confirm the fingerprint. A key that changes is refused. |
 | Another app uses the embedded Tailscale node | Its SOCKS5 proxy listens on loopback only and asks for credentials. |
 | A link hides where it goes | Rexile asks first when a link's text names another site or when it opens another app. |

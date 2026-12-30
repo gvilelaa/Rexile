@@ -34,7 +34,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.count
+import dev.rexile.data.DEVICE_KEY
+import dev.rexile.data.Host
 import dev.rexile.data.Settings
+import dev.rexile.data.SshKey
+import dev.rexile.data.using
 import dev.rexile.net.*
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
@@ -66,7 +70,7 @@ internal fun HostsPage(c: Controller, go: (String) -> Unit) {
         BigButton("Add host", { c.pairing = true }, Modifier.cascade().padding(top = 14.dp, bottom = 26.dp).fillMaxWidth(), Glyphs.Plus, main = false, quiet = rx.card)
     }
     Group {
-        SettingRow("SSH Key", "Manage keys and trusted servers", { IconTile(Glyphs.KeyRound) }, onClick = { go("ssh") })
+        SettingRow("SSH Keys", "Manage keys and trusted servers", { IconTile(Glyphs.KeyRound) }, onClick = { go("ssh") })
         if (links.any { it == LinkState.Failed }) {
             RowDivider(66.dp)
             SettingRow("Diagnostics", "Review connection errors and reconnect", { IconTile(Glyphs.Activity) }, onClick = { go("diagnostics") })
@@ -157,6 +161,59 @@ private fun KeyFace(blob: ByteArray, title: String, icon: ImageVector = Glyphs.K
     }
 }
 
+/** Which logins go without a key once it's gone. Null if none use it. */
+private fun losing(users: List<Host>): String? {
+    if (users.isEmpty()) return null
+    val shown = users.take(if (users.size > 4) 3 else 4).map { it.name } + listOfNotNull(if (users.size > 4) count(users.size - 3, "other host") else null)
+    val names = if (shown.size == 1) shown[0] else shown.dropLast(1).joinToString() + " and " + shown.last()
+    return if (users.size == 1) "$names signs in with it, and needs another key or a password to connect after this." else "$names sign in with it, and need another key or a password to connect after this."
+}
+
+@Composable
+private fun ImportedKey(c: Controller, k: SshKey, users: List<Host>, shut: Boolean) = Row(Modifier.fillMaxWidth().padding(end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    val store = c.graph.store
+    var open by remember { mutableStateOf(false) }
+    val blob = remember(k.publicKey) { blobOf(k.publicKey) }
+    val use = if (users.isEmpty()) "No host uses it" else if (users.size == 1) "Used by ${users[0].name}" else "Used by ${count(users.size, "host")}"
+    Row(Modifier.weight(1f).padding(start = 16.dp, top = 14.dp, bottom = 14.dp)) {
+        if (shut) Badge(Glyphs.TriangleAlert, rx.danger, rx.dangerSoft, 42.dp) else Badge(Glyphs.KeyRound, rx.success, rx.successSoft, 42.dp)
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(k.label, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(blob?.let(::algorithm), use).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
+            if (shut) Text("This device can’t open it. Import it again.", Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodySmall, color = rx.danger)
+            if (blob != null) SelectionContainer { Text(fingerprint(blob), Modifier.padding(top = 5.dp), style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMono.current, lineHeight = 18.sp), color = rx.secondary) }
+        }
+    }
+    Box {
+        IconTap(Glyphs.More, "Actions for ${k.label}", { open = true }, size = 18.dp)
+        Menu(open, { open = false }) {
+            if (blob != null) item("Copy public key", Glyphs.Copy) { c.copy(k.publicKey) }
+            item("Rename…", Glyphs.Pencil) { c.ask = TextAsk("Rename key", "Name", "Rename", k.label) { store.renameKey(k.id, it) } }
+            item("Remove…", Glyphs.Trash, danger = true) {
+                c.confirm = Confirm("Remove “${k.label}”?", listOfNotNull(losing(users), "Rexile can’t get it back, so make sure you have a copy.").joinToString(" "), "Remove") {
+                    c.attempt { withContext(Dispatchers.IO) { store.removeKey(k.id) } }
+                }
+            }
+        }
+    }
+}
+
+/** A switch for each imported key, under the one for this device's own. */
+@Composable
+internal fun ImportedKeys(c: Controller, chosen: List<String>, onChange: (String, Boolean) -> Unit) {
+    val keys by c.graph.store.sshKeys.collectAsStateWithLifecycle()
+    var shut by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(Unit) { shut = withContext(Dispatchers.IO) { c.graph.store.readKeys() } }
+    keys.forEach { k ->
+        key(k.id) {
+            val blob = remember(k.publicKey) { blobOf(k.publicKey) }
+            RowDivider()
+            // The end of a fingerprint is enough to tell two keys apart.
+            ToggleRow(k.label, k.id in chosen, if (k.id in shut || blob == null) "This device can’t open it" else "${algorithm(blob)} · …${fingerprint(blob).takeLast(8)}") { onChange(k.id, it) }
+        }
+    }
+}
+
 @Composable
 internal fun SshPage(c: Controller) {
     val store = c.graph.store
@@ -168,6 +225,13 @@ internal fun SshPage(c: Controller) {
     var error by remember { mutableStateOf<String?>(null) }
     var curve by remember { mutableStateOf(DeviceKey.Curve.P256) }
     var creating by remember { mutableStateOf(false) }
+    var label by remember { mutableStateOf("") }
+    var importing by remember { mutableStateOf(false) }
+    val from = remember { c.stack.getOrNull(c.stack.lastIndex - 1) }
+    val keys by store.sshKeys.collectAsStateWithLifecycle()
+    val hosts by store.hosts.flow.collectAsStateWithLifecycle()
+    var shut by remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(Unit) { shut = withContext(Dispatchers.IO) { store.readKeys() } }
     Group("This device’s key", "Android Keystore holds the private key. P-384 is available on devices that support it.", fluid = true) {
         if (device) {
             val line = remember(version) { DeviceKey.publicLine() }
@@ -176,7 +240,7 @@ internal fun SshPage(c: Controller) {
             CopyRow("Copy public key", "Add it to ~/.ssh/authorized_keys on the server") { c.copy(line) }
             RowDivider()
             SettingRow("Delete key", chevron = false, danger = true, onClick = {
-                c.confirm = Confirm("Delete this SSH key?", "You’ll need another way to sign in to computers that use this key.", "Delete") {
+                c.confirm = Confirm("Delete this SSH key?", losing(hosts.using(DEVICE_KEY)) ?: "You’ll need another way to sign in to computers that use this key.", "Delete") {
                     DeviceKey.delete()
                     version++
                 }
@@ -198,41 +262,42 @@ internal fun SshPage(c: Controller) {
             }, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp).fillMaxWidth(), busy = creating, height = 48.dp)
         }
     }
-    val imported = remember(version) { store.secret("ssh-key") }
-    if (imported != null) Group("Imported key", "Encrypted on this device.", Modifier.spotted("Import a private key")) {
-        val line = remember(version) { runCatching { SshLink.inspectKey(imported, store.secret("ssh-passphrase")) }.getOrNull() }
-        if (line != null) {
-            blobOf(line)?.let { KeyFace(it, "Imported") }
-            RowDivider()
-            CopyRow("Copy public key") { c.copy(line) }
-            RowDivider()
+    if (keys.isNotEmpty()) Group("Imported keys", "Encrypted on this device. Each host’s settings say which ones it gets.") {
+        keys.forEachIndexed { i, k ->
+            key(k.id) {
+                if (i > 0) RowDivider()
+                ImportedKey(c, k, hosts.using(k.id), k.id in shut)
+            }
         }
-        SettingRow("Remove imported key", chevron = false, danger = true, onClick = {
-            c.confirm = Confirm("Remove the imported key?", "Make sure you have a copy before removing it from this device.", "Remove") {
-                store.setSecret("ssh-key", null)
-                store.setSecret("ssh-passphrase", null)
-                version++
-            }
-        })
-    } else {
-        Column(Modifier.cascade().padding(bottom = 26.dp)) {
-            Text("Import a private key", Modifier.fillMaxWidth().spotted("Import a private key").padding(start = 16.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp), color = rx.secondary)
-            RexField("Private key", pem, { pem = it; error = null }, hint = "-----BEGIN OPENSSH PRIVATE KEY-----", lines = 4, error = error, mono = pem.isNotEmpty())
-            Reveal(pem.isNotBlank()) {
-                RexField("Passphrase", pass, { pass = it; error = null }, Modifier.padding(top = 10.dp), "If the key has one", secret = true)
-                BigButton("Import", {
-                    c.attempt {
-                        val problem = withContext(Dispatchers.Default) { runCatching { SshLink.inspectKey(pem, pass) }.exceptionOrNull() }
-                        if (problem != null) error = problem.message else {
-                            store.setSecret("ssh-key", pem.trim() + "\n")
-                            store.setSecret("ssh-passphrase", pass)
-                            pem = ""
-                            pass = ""
-                            version++
+    }
+    Column(Modifier.cascade().padding(bottom = 26.dp)) {
+        Text("Import a private key", Modifier.fillMaxWidth().spotted("Import a private key").padding(start = 16.dp, bottom = 8.dp).semantics { heading() }, style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp), color = rx.secondary)
+        RexField("Private key", pem, { pem = it; error = null }, hint = "-----BEGIN OPENSSH PRIVATE KEY-----", lines = 4, error = error, mono = pem.isNotEmpty())
+        Reveal(pem.isNotBlank()) {
+            RexField("Name", label, { label = it }, Modifier.padding(top = 10.dp), "Work laptop")
+            RexField("Passphrase", pass, { pass = it; error = null }, Modifier.padding(top = 10.dp), "If the key has one", secret = true)
+            BigButton("Import", {
+                importing = true
+                c.attempt {
+                    try {
+                        val added = withContext(Dispatchers.IO) { store.importKey(label, pem, pass) }
+                        // Whoever came here from a login wants the key for that one.
+                        when (from) {
+                            is Screen.HostEditor -> c.desk.host?.takeIf { it.at == from }?.let { d -> d.host = d.host.copy(ssh = d.host.ssh.withKey(added.id, true)) }
+                            is Screen.Setup -> c.setup?.let { it.keys = (it.keys.orEmpty() + added.id).distinct() }
+                            else -> {}
                         }
+                        pem = ""
+                        pass = ""
+                        label = ""
+                        shut = shut - added.id
+                    } catch (e: IllegalArgumentException) {
+                        error = e.message
+                    } finally {
+                        importing = false
                     }
-                }, Modifier.padding(top = 12.dp).fillMaxWidth(), height = 48.dp)
-            }
+                }
+            }, Modifier.padding(top = 12.dp).fillMaxWidth(), height = 48.dp, busy = importing, enabled = !importing)
         }
     }
     Group("Trusted servers", if (known.isEmpty()) null else "Rexile refuses to connect if one of them shows another key.") {

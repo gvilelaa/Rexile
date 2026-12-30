@@ -49,10 +49,10 @@ class SettingsSearchTest {
     }
 
     @Test fun resultsPointToTheRightControlAndShowItsParents() {
-        val ssh = searchSettings("SSH Key").first()
+        val ssh = searchSettings("SSH Keys").first()
         assertEquals(null, ssh.spot)
         assertEquals("Remote Hosts", ssh.breadcrumb())
-        assertEquals("Remote Hosts › SSH Key", searchSettings("fingerprint").first().breadcrumb())
+        assertEquals("Remote Hosts › SSH Keys", searchSettings("fingerprint").first().breadcrumb())
         val repeat = searchSettings("hardware repeat interval").first()
         assertEquals("Key Repeat Interval", repeat.spot)
         assertEquals("Keyboard", repeat.breadcrumb())

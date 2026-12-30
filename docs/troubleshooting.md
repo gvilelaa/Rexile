@@ -29,8 +29,17 @@ Something else is listening at that address. Check the port. Rex's own is 7297.
 ### SSH says the host key isn't trusted
 
 Compare the fingerprint with the server administrator over a trusted channel. If a reinstall or key
-rotation explains the change, remove the old entry in **Settings > Remote Hosts > SSH Key** and
+rotation explains the change, remove the old entry in **Settings > Remote Hosts > SSH Keys** and
 reconnect. Stop if you cannot verify the new fingerprint.
+
+### SSH refuses the sign-in
+
+Open the host's settings and check **Sign in with**. The host only gets the keys that are on there. Their public halves,
+which **SSH Keys** can copy, belong in `~/.ssh/authorized_keys` on the server and on each jump host. "Too many tries"
+means that the server hung up before it saw the right key, so turn the others off for that host.
+
+If a key says **This device can't open it**, Android no longer has what encrypted it. Import the same key again, and
+check **Sign in with** for the hosts that use it.
 
 ### SSH signs in but can't find the Rex socket
 

@@ -78,7 +78,7 @@ fun SettingsScreen(c: Controller, page: String, find: String? = null) {
             "keybar" -> KeyBarPage(c, s, ::set)
             "groups" -> Leaf(c, page, "Shortcut Groups", "The keys behind ${BarKey.Shortcuts.labelOn(LocalServerOs.current)} on the key bar.") { GroupsPage(c, s, ::set) }
             "hosts" -> Leaf(c, page, "Remote Hosts") { HostsPage(c, ::go) }
-            "ssh" -> Leaf(c, page, "SSH Key") { SshPage(c) }
+            "ssh" -> Leaf(c, page, "SSH Keys") { SshPage(c) }
             "tailscale" -> Leaf(c, page, "Tailscale") { TailscalePage(c, s, ::set) }
             "developer" -> Leaf(c, page, "Developer") { DeveloperPage(c, s, ::set) }
             "diagnostics" -> Leaf(c, page, "Diagnostics") { DiagnosticsPage(c) }

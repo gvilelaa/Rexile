@@ -69,7 +69,7 @@ internal class SettingsDesk {
     var themeQuery by mutableStateOf("")
     var themeDark by mutableStateOf<Boolean?>(null)
 
-    /** A host that's being edited. It lasts through a visit to the SSH key and back. */
+    /** A host that's being edited. It lasts through a visit to the SSH keys and back. */
     var host: HostDraft? = null
 }
 
