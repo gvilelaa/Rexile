@@ -109,7 +109,7 @@ class RenameRequest(val hub: HostHub, val kind: LabelKind, val sessionId: String
 class Controller(val graph: Graph, val context: Context, val scope: CoroutineScope) {
     val stack = mutableStateListOf<Screen>(Screen.Sessions)
     val current: Screen get() = stack.last()
-    internal val drafts = mutableMapOf<Pair<String, String>, ComposerDraft>()
+    internal val drafts = mutableStateMapOf<Pair<String, String>, ComposerDraft>()
     val snackbar = SnackbarHostState()
     var palette by mutableStateOf<PalettePage?>(null)
 
@@ -290,6 +290,21 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     fun toast(s: String) {
         shown?.cancel()
         shown = Toast.makeText(context, s, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    /** What was typed during an outage and couldn't go out isn't lost. It becomes a draft, to look over and send. */
+    fun unsent(hub: HostHub, s: HubSignal.Unsent) {
+        val text = s.text?.takeIf { hub.renderer(s.blockId) == TERMINAL }
+        if (text != null) drafts.getOrPut(hub.host.id to s.blockId) { ComposerDraft() }.addText(text)
+        toast(
+            when (s.why) {
+                Unsent.Asked -> "Nothing was sent. Try again once ${hub.host.name} is back."
+                Unsent.Closed -> "That pane closed. Nothing was sent."
+                Unsent.Changed -> if (text != null) "The terminal changed. What you typed is in the composer." else "The terminal changed. Nothing was sent."
+                Unsent.Late -> if (text != null) "Nothing was sent. What you typed is in the composer." else "${hub.host.name} was away too long. Nothing was sent."
+                Unsent.Unsure -> if (text != null) "Check the line first. The rest of what you typed is in the composer." else "The connection dropped while you typed. Check the line first."
+            },
+        )
     }
 
     /** Runs a server action and reports a failure in words. */

@@ -423,6 +423,8 @@ class Graph(private val app: Application) {
                     is HubSignal.Prompt -> prompts.update { it + PendingPrompt(hub, s) }
                     is HubSignal.PromptEnded -> prompts.update { l -> l.filterNot { it.hub === hub && it.request.callId == s.callId } }
                     is HubSignal.Perform -> perform(hub, s)
+                    // The app may be away by now. Whoever comes back gets to hear it.
+                    is HubSignal.Unsent -> launch { activeWindow.filterNotNull().first().unsent(hub, s) }
                 }
             }
         }

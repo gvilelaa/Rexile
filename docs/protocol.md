@@ -105,6 +105,8 @@ the transfer, including on cancellation. The phone shares or saves the archive w
   `rex.on` has no effect in `client.set_script`.
 - `format` returns the whole history, and fails when it's over 1 MiB. With `max_bytes` it returns an `id` and the
   `total`, and `blob_read` can then read only the end.
+- `format` as text leaves out empty rows at the bottom. As `vt` it has all of them, and `extra_cursor` ends it with
+  the cursor's position. Together they tell one screen from another with the same words. Checked on revision 31 only.
 
 ## Status and progress
 

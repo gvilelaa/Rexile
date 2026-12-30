@@ -53,6 +53,11 @@ class ControlConnection private constructor(
 
     /** Completes with the reason once the socket is gone. */
     val closed = CompletableDeferred<Throwable>()
+
+    /** Typing that the server hasn't answered. After a drop nobody can tell how much of it arrived. */
+    private val unconfirmed = LinkedHashMap<String, Typed>()
+    internal fun unconfirmed(): List<Typed> = synchronized(unconfirmed) { unconfirmed.values.toList() }
+
     val events: ReceiveChannel<RexEvent> = eventChannel
     lateinit var info: Welcome
         private set
@@ -108,6 +113,7 @@ class ControlConnection private constructor(
                 // that a request reached Rex, including a key with no waiting coroutine.
                 val id = m.str("id") ?: return
                 replied(id)
+                synchronized(unconfirmed) { unconfirmed.remove(id) }
                 val d = waiting.remove(id) ?: return
                 val err = m.obj("error")
                 if (err != null) {
@@ -185,7 +191,10 @@ class ControlConnection private constructor(
     /** Keys and resizes still get normal request IDs, but need no retained job per keystroke. */
     fun post(method: String, payload: JsonObject): Boolean = enqueue(method, payload, null)
 
-    private fun enqueue(method: String, payload: JsonObject?, result: CompletableDeferred<JsonObject>?): Boolean {
+    /** The same for what someone typed. False when it has to wait for another connection. */
+    internal fun type(t: Typed): Boolean = enqueue(t.method, t.payload, null, t)
+
+    private fun enqueue(method: String, payload: JsonObject?, result: CompletableDeferred<JsonObject>?, typed: Typed? = null): Boolean {
         val id = nextId.incrementAndGet().toString()
         val text = buildJsonObject {
             put("type", "request")
@@ -197,13 +206,16 @@ class ControlConnection private constructor(
         val max = if (::info.isInitialized) info.maxMessageBytes else 65536
         if (text.length > max || (text.length * 3L > max && text.encodeToByteArray().size > max)) {
             result?.completeExceptionally(RexException("too_large", "That’s too large to send in one message.", 413))
-            return false
+            // Another connection wouldn't take it either.
+            return typed != null
         }
         if (result != null) {
             waiting[id] = result
             result.invokeOnCompletion { if (result.isCancelled) waiting.remove(id, result) }
         }
+        if (typed != null) synchronized(unconfirmed) { unconfirmed[id] = typed }
         if (!closedFlag.get() && sendTimed(id, text)) return true
+        if (typed != null) synchronized(unconfirmed) { unconfirmed.remove(id) }
         if (result != null) {
             waiting.remove(id)
             result.completeExceptionally(IOException("Not connected."))

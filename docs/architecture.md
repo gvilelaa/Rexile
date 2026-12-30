@@ -130,6 +130,30 @@ During cold restore, the first bootstrap includes the saved session to fetch its
 before its view exists. Opening the stream still requires a live consumer. Only a mounted view or a
 deliberate preload can keep the terminal active.
 
+## Typing through an outage
+
+Keys and pastes wait in `HostHub` for up to 12 seconds, in one [`TypeAhead`](../app/src/main/java/dev/rexile/core/TypeAhead.kt)
+queue per block. The next control connection reads the block's process, status and screen before anything goes out.
+Then all of it goes out in order, or none of it does, because the end of a line can mean something else without its start.
+
+| Typed while the connection is away | What happens |
+| --- | --- |
+| Text, Enter, other keys and pastes, with the same process and the same screen | Sent once, in order |
+| The same for an agent that reports its status and isn't asking anything | Sent, even if its screen has moved on |
+| Anything, when the program, the screen or the question has changed | Not sent. The text becomes a draft in the composer. |
+| Anything over 12 seconds old or past 500 keys and pastes in one block | The whole queue becomes a draft |
+| Anything after keys that the server never confirmed | Text is sent. Enter, a paste or any other key stays behind, with all that follows it. |
+| An answer to a reported question, a menu or a `[y/N]` prompt, or a password | Never waits, and says so at once |
+| Taps and scrolling sent to the program | Dropped |
+| Anything, when the pane has closed | Dropped with a message |
+
+The queue belongs to the block, so closing and reopening its view changes nothing. Answer buttons, Stop, the composer
+and alerts never use it. They work on the connection that they were tapped on or not at all.
+
+A plain program doesn't say when it asks something else. If the same words come back in the same place, from
+the same process, nothing tells the two apart. Keys typed before the app notices a dead connection are lost. They
+aren't sent again, because some may have arrived.
+
 ## From bytes to pixels
 
 1. The data connection hands over bytes. Its queue is limited, so a slow phone slows the server down instead of filling
@@ -147,7 +171,8 @@ deliberate preload can keep the terminal active.
 A terminal is `Live` while its stream is connected and the screen comes from that stream. A resume in the middle of
 a snapshot waits for the new screen. One that's already on screen is live as soon as the server accepts the resume,
 even if its history is still loading. Nothing says how much output the server has yet to resend, so for a moment
-the screen can be behind. Keys follow the control connection and don't wait for `Live`.
+the screen can be behind. Keys follow the control connection and don't wait for `Live`. See
+[Typing through an outage](#typing-through-an-outage).
 
 The view is a classic Android `View` inside Compose, because it needs control over drawing, touch and the keyboard.
 It reuses row recordings, sizes row metadata by height and releases offscreen image references. PNG decoding

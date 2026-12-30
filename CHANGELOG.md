@@ -31,6 +31,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Rexile checks the destination again before sending a delayed answer or attachment after a connection change.
 - Closing an SSH connection while it is still opening no longer leaves a channel open on the server.
 - A terminal that reconnects while it is still loading no longer shows its old screen as live, and one whose program has ended no longer looks active.
+- What you type while the connection is away is sent only if the terminal is still as you left it. Otherwise nothing is sent, and your text waits in the composer. Answers to questions no longer wait for the connection.
 
 ## [0.9.1] - 2026-12-29
 

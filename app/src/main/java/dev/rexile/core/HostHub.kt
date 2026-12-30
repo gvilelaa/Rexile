@@ -115,6 +115,9 @@ sealed interface HubSignal {
     data class Status(val sessionId: String, val blockId: String, val status: ProgramStatus) : HubSignal
     data class Clipboard(val blockId: String, val sessionId: String, val text: String?, val id: Long?) : HubSignal
     data class Notification(val sessionId: String, val blockId: String, val title: String, val body: String) : HubSignal
+
+    /** What someone typed during an outage stayed here. [text] is what can be kept of it, and never a password. */
+    data class Unsent(val sessionId: String, val blockId: String, val text: String?, val why: dev.rexile.core.Unsent) : HubSignal
 }
 
 /**
@@ -362,7 +365,8 @@ class HostHub(
         val l = live.value
         live.value = null
         way.value = null
-        synchronized(outbox) { outbox.clear() }
+        val left = synchronized(outbox) { outbox.toMap().also { outbox.clear() } }
+        left.forEach { (id, q) -> tell(id, q.hold(Unsent.Late)) }
         l?.conn?.close(clean)
         job.cancel()
         scope.launch(Dispatchers.IO) {
@@ -471,7 +475,9 @@ class HostHub(
             return e
         } finally {
             // Only this connection's. A quick restart may already have set up the next one.
-            live.compareAndSet(mine, null)
+            synchronized(outbox) {
+                if (live.compareAndSet(mine, null)) for (t in conn.unconfirmed()) outbox.getOrPut(t.blockId) { TypeAhead(mutable.value.blocks[t.blockId]) }.lost(t)
+            }
             conn.close(clean = false)
             // A stream can resume by itself over the web, but not through an SSH login that's gone.
             if (route.address is Address.Ssh) way.compareAndSet(route, null)
@@ -588,13 +594,12 @@ class HostHub(
                 // An unavailable terminal should never prevent the host from connecting.
             }
         }
-        // Keys typed during the outage go first, in order.
+        // What was typed during the outage goes out once it's clear that it still fits.
         synchronized(outbox) {
-            val now = android.os.SystemClock.elapsedRealtimeNanos()
-            outbox.forEach { (at, method, payload) -> if (now - at < TYPE_AHEAD_NS) conn.post(method, payload) }
-            outbox.clear()
+            refused.clear()
             live.value = l
-        }
+            outbox.keys.toList()
+        }.forEach { launch { settle(l, it) } }
         fun online() = mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
         // With every session known from before there's something to show already, and the rest catches up.
         val known = sessions.all { it in views || it in mine }
@@ -1163,20 +1168,81 @@ class HostHub(
         return conn.post(method, buildJsonObject(build))
     }
 
-    private data class Typed(val at: Long, val method: String, val payload: JsonObject)
-    private val outbox = ArrayDeque<Typed>()
+    /** What waits for the connection, by block. A block that's in here gets nothing past it, so the order holds. */
+    private val outbox = HashMap<String, TypeAhead>()
 
-    /** Sends what someone typed. During a short outage it waits for the connection, as it would in an SSH session. */
-    fun type(method: String, build: JsonObjectBuilder.() -> Unit) {
-        val payload = buildJsonObject(build)
-        synchronized(outbox) {
-            val conn = live.value?.conn
-            when {
-                conn != null -> conn.post(method, payload)
-                (state.value.link == LinkState.Reconnecting || state.value.link == LinkState.Online) && outbox.size < 500 ->
-                    outbox += Typed(android.os.SystemClock.elapsedRealtimeNanos(), method, payload)
+    /** Blocks whose question got an answer during this outage. Saying once that it wasn't sent is enough. */
+    private val refused = HashSet<String>()
+
+    /**
+     * Sends what someone typed. During a short outage it waits for the connection, as it would in an SSH session, and
+     * [settle] checks that the terminal is still what [screen] showed. An answer never waits: the next question could get it.
+     */
+    internal fun type(t: Typed, screen: () -> Shown?) {
+        val tell = synchronized(outbox) {
+            val queue = outbox[t.blockId]
+            if (queue == null) {
+                if (live.value?.conn?.type(t) == true) return
+                if (state.value.link != LinkState.Reconnecting && state.value.link != LinkState.Online) return
             }
+            val info = state.value.blocks[t.blockId]
+            val seen = screen()
+            if (!TypeAhead.asks(info, seen)) {
+                (queue ?: TypeAhead(info).also { outbox[t.blockId] = it }).add(t, seen, android.os.SystemClock.elapsedRealtimeNanos())
+                return
+            }
+            queue?.spoil()
+            refused.add(t.blockId)
         }
+        if (tell) signalFlow.tryEmit(HubSignal.Unsent(t.sessionId, t.blockId, null, Unsent.Asked))
+    }
+
+    /** Asks the server what runs in a block and what it shows, and then sends what waits for it or says why not. */
+    private suspend fun settle(l: Live, id: String) {
+        val conn = l.conn
+        val (sid, size) = synchronized(outbox) {
+            val queue = outbox[id] ?: return
+            if (queue.isEmpty) {
+                outbox -= id
+                return
+            }
+            queue.sessionId to queue.size
+        }
+        var why = Unsent.Late
+        val found = try {
+            coroutineScope {
+                val creator = renderer(id)
+                val process = async { conn.call("$creator.process", blockArgs(sid, id), 5_000) }
+                val status = async { conn.call("$creator.program_status", blockArgs(sid, id), 5_000) }
+                val vt = size?.let { readEnd(conn, creator, sid, id, 64_000, "vt", cursor = true) }
+                val p = process.await()
+                BlockInfo(
+                    process = (p.obj("foreground") ?: p.obj("child"))?.let(::parseProcess), exited = p.obj("last_exit") != null && p.obj("child") == null,
+                    statuses = status.await().arr("records").objects().map(::parseProgramStatus).associateBy { it.id },
+                ) to vt?.let { Shown.parse(it, size.first, size.second) }
+            }
+        } catch (e: CancellationException) {
+            if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            null
+        } catch (e: Exception) {
+            if (e is RexException && e.code != "method_not_found" && e.code.endsWith("not_found")) why = Unsent.Closed
+            null
+        }
+        val done = synchronized(outbox) {
+            // Dropped again, so the next connection decides.
+            if (live.value !== l || conn.closed.isCompleted) return
+            val queue = outbox.remove(id) ?: return
+            // An event can be ahead of the answers.
+            if (found != null && mutable.value.blocks[id]?.status?.state == ActivityState.Blocked) queue.hold(Unsent.Changed)
+            else if (found == null) queue.hold(why)
+            else queue.release(found.first, found.second, android.os.SystemClock.elapsedRealtimeNanos()).also { r -> r.send.forEach(conn::type) }
+        }
+        tell(id, done)
+    }
+
+    private fun tell(id: String, r: TypeAhead.Release) {
+        val first = r.held.firstOrNull() ?: return
+        signalFlow.tryEmit(HubSignal.Unsent(first.sessionId, id, if (r.why == Unsent.Closed) null else Typed.text(r.held), r.why ?: return))
     }
 
     /** Returns a reply only from the connection that was selected before an operation began. */
@@ -1461,23 +1527,26 @@ class HostHub(
         runCatching { readEnd(conn, TERMINAL, sid, id, 6_000, "text", active = true) }.getOrNull()
     }
 
-    private suspend fun readEnd(conn: ControlConnection, creator: String, sid: String, block: String, bytes: Int, format: String, active: Boolean = false): String? {
+    private suspend fun readEnd(conn: ControlConnection, creator: String, sid: String, block: String, bytes: Int, format: String, active: Boolean = false, cursor: Boolean = false): String? {
         suspend fun read(method: String, args: JsonObjectBuilder.() -> Unit): JsonObject =
-            conn.call("$creator.$method", blockArgs(sid, block, buildJsonObject(args)), if (active) 4_000 else 30_000)
+            conn.call("$creator.$method", blockArgs(sid, block, buildJsonObject(args)), if (active || cursor) 4_000 else 30_000)
         val r = read("format") {
             put("format", format)
-            put("max_bytes", bytes)
+            // Its start is no use to someone who wants the cursor.
+            put("max_bytes", if (cursor) minOf(bytes, 8_000) else bytes)
             if (format == "text") put("trim", true)
+            if (cursor) put("extra_cursor", true)
             if (active && conn.info.apiRevision >= 69) putJsonObject("area") {
                 putJsonObject("from") { put("tag", "active"); put("x", 0); put("y", 0) }
             }
         }
         val id = r.long("id") ?: return r.str("content")
         val total = r.long("total") ?: return null
-        val tail = read("blob_read") { put("id", id); put("offset", (total - bytes).coerceAtLeast(0)); put("max_bytes", bytes * 2) }
+        val from = (total - bytes).coerceAtLeast(0)
+        val tail = read("blob_read") { put("id", id); put("offset", from); put("max_bytes", bytes * 2) }
         if (format == "text" && !tail.bool("eof")) return null
         // The first line is cut anywhere, even inside a sequence.
-        return tail.str("data")?.substringAfter('\n')
+        return tail.str("data")?.let { if (from > 0) it.substringAfter('\n') else it }
     }
 
     data class PeerClient(val id: String, val name: String, val kind: String?, val platform: String?, val app: String?)
@@ -1498,9 +1567,6 @@ class HostHub(
     }
 
     companion object {
-        /** How long typing waits out an outage, sleep included. Later than that, what it was meant for may be gone. */
-        private const val TYPE_AHEAD_NS = 12_000_000_000L
-
         private fun shortLabel(label: String) = plainText(label).take(40).let { if (it.encodeToByteArray().size > 64) it.take(16) else it }
 
         fun blockArgs(sessionId: String, blockId: String, args: JsonObject? = null): JsonObject = buildJsonObject {

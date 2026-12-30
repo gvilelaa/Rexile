@@ -44,6 +44,7 @@ import androidx.collection.MutableLongObjectMap
 import androidx.core.widget.EdgeEffectCompat
 import dev.rexile.core.GridSize
 import dev.rexile.core.KeyInput
+import dev.rexile.core.Shown
 import dev.rexile.core.TerminalSession
 import dev.rexile.data.*
 import kotlin.math.abs
@@ -208,6 +209,12 @@ class TerminalView(context: Context) : View(context) {
                 frame.restoring || !frame.atBottom || frame.cols <= 0 || frame.rows <= 0 || frame.cols * frame.rows > 30_000
             ) return null
             return Links.screenText(frame, painterFor)
+        }
+
+        override fun shown(): Shown? {
+            if (hidden) return Shown.hidden
+            val drawn = painterFor?.takeIf { it === term } ?: return null
+            return if (preview != null || reflow != null || !frame.atBottom || frame.cols <= 0 || frame.rows <= 0) null else Shown.of(frame, drawn)
         }
 
         override fun onOutput() {

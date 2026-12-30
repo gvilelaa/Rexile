@@ -82,6 +82,9 @@ class TerminalSession(
 
         /** The last live screen, never scrollback or a password prompt. Called on the main thread. */
         fun currentScreen(): String? = null
+
+        /** What someone sees who types right now, or null when that isn't the end of the output. Called on the main thread. */
+        fun shown(): Shown? = null
     }
 
     private val watchers = CopyOnWriteArraySet<Watcher>()
@@ -549,12 +552,19 @@ class TerminalSession(
 
     /** [prefix] holds the keys before this one, when it ends a sequence that a Lua function is bound to. */
     fun key(e: KeyInput, prefix: List<String> = emptyList()) {
-        hub.type("client.key") {
-            put("session_id", sessionId)
-            put("block_id", blockId)
-            put("key", e.toJson())
-            if (prefix.isNotEmpty()) putJsonArray("prefix") { prefix.forEach { add(it) } }
-        }
+        hub.type(Typed.key(sessionId, blockId, e, prefix), ::shown)
+    }
+
+    private fun shown(): Shown? {
+        for (w in watchers) w.shown()?.let { return it }
+        if (watchers.isNotEmpty()) return null
+        // Between two views there's no frame to go by. The next view has to draw all of it again.
+        val term = terminal.value ?: return null
+        val frame = NativeTerminal.Frame()
+        term.invalidate()
+        val read = term.update(frame)
+        term.invalidate()
+        return if (read) Shown.of(frame, term) else null
     }
 
     /** Text from an input method, sent as typing, so the order with other keys holds. */
@@ -578,18 +588,12 @@ class TerminalSession(
     }
 
     fun paste(text: String) {
-        hub.type("block.event") {
-            put("session_id", sessionId)
-            put("block_id", blockId)
-            putJsonObject("event") {
-                put("type", "paste")
-                putJsonObject("payload") { put("text", text) }
-            }
-        }
+        hub.type(Typed.paste(sessionId, blockId, text), ::shown)
     }
 
+    /** Clicks and scrolling, which belong to a place on the screen as it is. Without a connection they're gone. */
     fun write(data: ByteArray) {
-        hub.type("${hub.renderer(blockId)}.write") {
+        hub.post("${hub.renderer(blockId)}.write") {
             put("session_id", sessionId)
             put("block_id", blockId)
             putJsonObject("args") { put("data", data.toString(Charsets.ISO_8859_1)) }
