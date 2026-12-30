@@ -25,6 +25,20 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
     val bytesDown = AtomicLong()
     private val forwardedUp = AtomicLong()
 
+    /** Holds everything back without losing it, as a gap in coverage does. It all arrives once this ends. */
+    @Volatile var held = false
+
+    /** Bytes per second that all connections share on the way up, or 0 for no limit. */
+    @Volatile var uplink = 0
+    /** How long a full uplink keeps data waiting before the sender has to slow down. */
+    @Volatile var uplinkQueueMs = 1_000L
+    private var uplinkFree = 0L
+
+    @Synchronized private fun passUplink(n: Int): Long {
+        uplinkFree = maxOf(uplinkFree, System.nanoTime()) + n * 1_000_000_000L / uplink
+        return uplinkFree
+    }
+
     /** Methods called, and other WebSocket messages by kind, with how many of each. */
     val sent = ConcurrentHashMap<String, AtomicInteger>()
 
@@ -70,7 +84,10 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                     if (n < 0) break
                     count.addAndGet(n.toLong())
                     frames?.add(buf, n)
-                    if (!link.blocked(from)) queue.put(System.nanoTime() + delayMs * 1_000_000 to buf.copyOf(n))
+                    val sent = if (frames != null && uplink > 0 && !link.blocked(from)) passUplink(n) else System.nanoTime()
+                    if (!link.blocked(from)) queue.put(sent + delayMs * 1_000_000 to buf.copyOf(n))
+                    val full = (sent - System.nanoTime()) / 1_000_000 - uplinkQueueMs
+                    if (full > 0) Thread.sleep(full)
                 }
             }
             queue.put(System.nanoTime() + delayMs * 1_000_000 to ByteArray(0))
@@ -82,6 +99,7 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                     val (due, data) = queue.take()
                     val wait = due - System.nanoTime()
                     if (wait > 0) Thread.sleep(wait / 1_000_000, (wait % 1_000_000).toInt())
+                    while (held && !link.blocked(from)) Thread.sleep(5)
                     if (data.isEmpty()) break
                     if (link.blocked(from)) continue
                     out.write(data)

@@ -68,6 +68,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
 | `StorageTest` | Migrations, interrupted writes, retry, insufficient space and cleanup of failed downloads |
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent histories, saved layouts and recovery from partial and full network loss |
+| `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |
 | `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
 | `RenderedRowsTest` | Compare the hardware-rendered pixels of a reused terminal view with a fresh drawing after edits and scrolling |
 
@@ -117,6 +118,22 @@ Use an empty debug install with notification permission, and add this to the com
 ```
 
 The test posts an alert with the app closed, then disconnects and checks that a completion is reported on reconnect.
+
+### Unanswered keys
+
+`DeadConnectionTest` can compare how the app waits for the reply to a key with asking again after two seconds. It
+repeats one typing script over dead, paused, slow and busy connections. All cases take about ten minutes.
+
+```sh
+adb shell am instrument -r -w -e rexServer http://10.0.2.2:7399 -e typingPolicies true \
+  -e class dev.rexile.DeadConnectionTest#comparesPoliciesForAnUnansweredKey \
+  dev.rexile.debug.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s COST:I
+```
+
+Pass `-e typingCase dead,pause-5000` to choose cases by name and `-e typingRounds 3` to change the five repetitions.
+Read both sides: how soon a dead connection shows, and how many healthy ones are dropped (`drops`) with what was typed
+into them (`lost`). A connection that the app gives up on takes its unanswered keys with it.
 
 ### Compare builds
 
