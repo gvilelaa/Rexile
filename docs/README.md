@@ -23,6 +23,6 @@ and select the corresponding version tag in GitHub’s branch menu.
 1. [Build a debug APK](building.md) and [run the checks](testing.md).
 2. Follow a change through the [Android client](architecture.md), [interface components](design.md)
    and [Rex protocol](protocol.md).
-3. [Measure performance](performance.md) or [reproduce a compatibility test](parity.md#reproduce-the-checks).
+3. [Reproduce a compatibility test](parity.md#reproduce-the-checks).
 4. [Submit a change](../CONTRIBUTING.md). For distribution, review [third-party licenses](third-party.md)
    and the [release checklist](releasing.md#cut-a-release).

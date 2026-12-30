@@ -42,8 +42,6 @@ Rexile uses less CPU while you read earlier lines in a busy terminal. It also ge
 - **Storage.** Files and folders stream straight to Downloads and appear once the transfer checks pass. Photos taken in the composer no longer need a second temporary copy.
 - **Smaller download.** The APK is about 1.2 MB smaller with the same built-in Tailscale connection options.
 
-See the [performance measurements](https://github.com/gvilelaa/Rexile/blob/v0.9.1/docs/performance.md) for the before-and-after results on Android 10 and Android 16.
-
 ### 🔧 Fixes
 
 - Rexile detects a lost control connection even while terminal output or updates from other clients keep arriving.

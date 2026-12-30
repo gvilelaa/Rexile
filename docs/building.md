@@ -79,7 +79,7 @@ this folder, because nobody can update the app without them.
 | `test-server.sh` | Runs a throwaway Rex server for the connected tests |
 | `test-ssh.sh` | Runs a throwaway SSH server for `SshTest` |
 | `baseline-profile.sh` | Records which code the app runs, for Android to compile on install. Run it after big changes. |
-| `measure.sh` | Compares debug workloads or release cold starts on one disposable emulator. See [Performance](performance.md). |
+| `measure.sh` | Compares debug workloads or release cold starts on one disposable emulator. See [Test comparisons](testing.md#compare-builds). |
 | `themes.py` | Updates the themes, from a folder of Ghostty themes |
 | `render-program-icons.mjs` | Renders the program tiles again |
 | `release.sh` | Tests, builds, signs and publishes a release |

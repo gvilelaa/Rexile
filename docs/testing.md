@@ -118,10 +118,22 @@ Use an empty debug install with notification permission, and add this to the com
 
 The test posts an alert with the app closed, then disconnects and checks that a completion is reported on reconnect.
 
-### Costs
+### Compare builds
 
-The cost tests log their measurements under `COST`. Compare runs on the same device, build type and
-server fixture. [Performance](performance.md) describes how to repeat the comparisons. Check instrumentation
+Use a disposable x86_64 emulator. Set `ANDROID_SERIAL` to its serial and `BASE_APK` to the previous
+x86_64 debug APK. Start `scripts/test-server.sh` in a separate terminal for network and host tests.
+
+```sh
+./gradlew :app:assembleDebug :app:assembleDebugAndroidTest
+scripts/measure.sh "$BASE_APK" render 5
+scripts/measure.sh "$BASE_APK" network 3
+scripts/measure.sh "$BASE_APK" host 3
+```
+
+The [comparison script](../scripts/measure.sh) alternates build order and reads the `COST` logs.
+Its separate `launch` mode **clears release app data** before each cold start.
+
+When running tests manually, check instrumentation
 status codes in raw output (`am instrument -r -w`). A missing server, a server without preview features or
 missing permission can turn a test into an assumption skip (`-4`) even when the summary says `OK`.
 

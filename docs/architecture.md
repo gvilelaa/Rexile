@@ -161,7 +161,7 @@ keeps its own reference so switching layouts in one window cannot evict the othe
 
 Off screen, streams pause at once and only the control connection stays. With Keep Connected, a foreground service keeps
 it alive, and an alarm checks on it about every 15 minutes while the phone sleeps. Without it, the app disconnects after
-20 seconds. [Performance](performance.md) has the measurements.
+20 seconds.
 
 ## What's saved
 

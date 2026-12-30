@@ -93,11 +93,6 @@ Many methods concern server administration, discovery or other clients.
 
 ## Verification record
 
-The [performance and resilience checks](performance.md) cover both server revisions, the stress
-workloads and the limits of the emulator measurements.
-
-### Earlier compatibility runs
-
 At the time of these runs the Android suite contained 68 JVM tests and 73 device tests. The runs overlap.
 They exercise the features on different server revisions and permission states.
 

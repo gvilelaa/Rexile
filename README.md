@@ -294,7 +294,7 @@ Each host has a control connection for session state and agent events. Separate 
 terminal output, transfers and forwarded traffic. This lets the app pause terminal rendering in the
 background while continuing to receive agent events when **Keep Connected** is enabled.
 
-[Architecture](docs/architecture.md) · [Protocol notes](docs/protocol.md) · [Performance benchmarks](docs/performance.md)
+[Architecture](docs/architecture.md) · [Protocol notes](docs/protocol.md)
 
 ### Testing and contributing
 
