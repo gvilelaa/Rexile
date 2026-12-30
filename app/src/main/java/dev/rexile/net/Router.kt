@@ -40,11 +40,11 @@ class Router(
     }
 
     /** The ways to each address that the person entered, in order. */
-    fun choices(host: Host): List<List<Address>> = host.addresses.filter { it.isNotBlank() }.map(Address::candidates)
+    fun choices(host: Host): List<List<Address>> = host.addresses.filter { it.isNotBlank() }.map { Address.candidates(it, anySocket = true) }
 
     /** Someone asks for another try, so a refusal to start this host's server no longer counts. */
     fun tryAgain(host: Host) = host.addresses.forEach { a ->
-        if (a.trim().startsWith("ssh://")) runCatching { Address.parseSsh(a.trim()) }.onSuccess { prompts.starts.tryAgain(SshLink.serverOf(it, host)) }
+        if (a.trim().startsWith("ssh://")) runCatching { Address.parseSsh(a.trim(), anySocket = true) }.onSuccess { prompts.starts.tryAgain(SshLink.serverOf(it, host)) }
     }
 
     /** Why nothing answered at [address]: [e] itself, or Android if it keeps this app off the network that the way there starts on. */

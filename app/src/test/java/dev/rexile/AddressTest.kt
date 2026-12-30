@@ -33,6 +33,18 @@ class AddressTest {
     @Test fun readsSshAddresses() {
         assertEquals(Address.Ssh("ana", "box.local", 2222, "/run/rex/server.sock"), Address.candidates("ssh://ana@box.local:2222/run/rex/server.sock").single())
         assertEquals(Address.Ssh(null, "box", 22, null), Address.candidates("ssh://box").single())
+        assertEquals("/home/ana/.rex/server-2.sock", Address.parseSsh("ssh://ana@box/home/ana/.rex/server-2.sock").socket)
+    }
+
+    @Test fun refusesSocketPathsThatAShellCouldReadAsCode() {
+        for (path in listOf("/';id;'", "/%27;id;%27", "/a%5Cb", "/a;id", "/a%24(id)", "/%60id%60", "/a%20b", "/a%0Ab", "/a!b")) {
+            assertThrows(path, IllegalArgumentException::class.java) { Address.parseSsh("ssh://ana@box$path") }
+            // A host saved before still connects by its other addresses, and its server keys can still be forgotten.
+            assertEquals("box", Address.parseSsh("ssh://ana@box$path", anySocket = true).host)
+            assertEquals(1, Address.candidates("ssh://ana@box$path", anySocket = true).size)
+        }
+        assertNull(RexLink.parse("rex://pair?url=ssh%3A%2F%2Falice%40studio%2F%27%3Bid%3B%27"))
+        assertNull(RexLink.parse("ssh://alice@studio/';id;'"))
     }
 
     @Test fun refusesNonsense() {

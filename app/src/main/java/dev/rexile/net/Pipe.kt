@@ -4,6 +4,7 @@ import okio.Buffer
 import okio.buffer
 import java.io.FilterInputStream
 import java.io.OutputStream
+import java.util.concurrent.TimeUnit
 
 /** Bounded handoff from JSch's channel thread to the socket reader. */
 internal class Pipe(size: Int = 128 * 1024) {
@@ -16,6 +17,9 @@ internal class Pipe(size: Int = 128 * 1024) {
 
     /** From this [System.nanoTime] on, a read that would have to wait fails with an [java.io.InterruptedIOException]. */
     fun readUntil(nanoTime: Long) { pipe.source.timeout().deadlineNanoTime(nanoTime) }
+
+    /** A read that waits longer than [ms] fails with an [java.io.InterruptedIOException]. Zero waits for ever. */
+    fun readTimeout(ms: Int) { pipe.source.timeout().timeout(ms.toLong(), TimeUnit.MILLISECONDS) }
 
     val output = object : OutputStream() {
         private val buffer = Buffer()

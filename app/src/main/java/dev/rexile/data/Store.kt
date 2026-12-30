@@ -140,7 +140,7 @@ class AppStore(context: Context) {
 
     /** The names under which a host's SSH servers are trusted, jump hosts included. */
     private fun sshNames(h: Host): List<String> = (h.addresses.filter { it.trim().startsWith("ssh://") } + h.ssh.jumps.filter { it.isNotBlank() }.map { "ssh://" + it.trim().removePrefix("ssh://") })
-        .mapNotNull { runCatching { dev.rexile.net.Address.parseSsh(it.trim()) }.getOrNull() }.map { if (it.port == 22) it.host else "[${it.host}]:${it.port}" }
+        .mapNotNull { runCatching { dev.rexile.net.Address.parseSsh(it.trim(), anySocket = true) }.getOrNull() }.map { if (it.port == 22) it.host else "[${it.host}]:${it.port}" }
 
     val fontDir by lazy { File(context.filesDir, "fonts").apply { mkdirs() } }
 

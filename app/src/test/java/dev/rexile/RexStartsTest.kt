@@ -25,6 +25,7 @@ import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
@@ -129,7 +130,10 @@ class RexStartsTest {
         val home = home()
         fun at(path: String) = look(home, path).typed
         assertEquals(PathState.Nothing, at("$home/no/such/server.sock"))
-        val odd = File(home, "it's here").apply { mkdir() }
+        // Quotes and spaces would reach the login shell, which can be fish, so such paths are refused before it runs.
+        File(home, "it's here").mkdir()
+        assertThrows(IOException::class.java) { at("$home/it's here/server.sock") }
+        val odd = File(home, "its-here").apply { mkdir() }
         assertEquals(PathState.Nothing, at("$odd/server.sock"))
         File(odd, "file").writeText("")
         assertEquals(PathState.Other, at("$odd/file"))

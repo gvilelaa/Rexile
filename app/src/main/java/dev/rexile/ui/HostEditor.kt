@@ -323,7 +323,7 @@ private fun SshPart(c: Controller, d: HostDraft) {
 }
 
 @Composable
-private fun Forwards(d: HostDraft, refused: Int) = Group("Port forwarding", "Opens a port on this phone that leads to one on the server. Links to localhost do this on their own.", fluid = true) {
+private fun Forwards(d: HostDraft, refused: Int) = Group("Port forwarding", "Any app on this phone can use a saved port to reach the server while the forward is enabled. Links to localhost ask before opening a temporary port.", fluid = true) {
     d.host.forwards.forEachIndexed { i, f ->
         key(f.id) {
             if (i > 0) RowDivider()

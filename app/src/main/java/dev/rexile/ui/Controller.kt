@@ -635,8 +635,8 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         when (val kind = LinkPolicy.sort(link, shown)) {
             is LinkPolicy.Kind.Rex -> handle(kind.link)
             is LinkPolicy.Kind.File -> if (sessionId != null && blockId != null) downloadFile(hub, sessionId, blockId, kind.path) else say("To download that file, open its link from the terminal it’s in.")
-            LinkPolicy.Kind.Web -> attempt { browse(Uri.parse(graph.localize(hub, link))) }
-            LinkPolicy.Kind.Disguised -> confirm = Confirm("This link goes somewhere else", "Its text says\n$shown\n\nIt opens\n$link", "Open anyway") { attempt { browse(Uri.parse(graph.localize(hub, link))) } }
+            LinkPolicy.Kind.Web -> openWeb(hub, link)
+            LinkPolicy.Kind.Disguised -> confirm = Confirm("This link goes somewhere else", "Its text says\n$shown\n\nIt opens\n$link", "Open anyway") { openWeb(hub, link) }
             LinkPolicy.Kind.Mail -> launch(Intent(Intent.ACTION_SENDTO, Uri.parse(link)))
             LinkPolicy.Kind.App -> confirm = Confirm("Open another app?", "A terminal on ${hub.host.name} links to\n$link", "Open", danger = false) {
                 launch(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE))
@@ -692,11 +692,46 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         return try { ask.answer.await() } finally { photoAsk = null }
     }
 
-    /** Opens a port of the server's on this phone, and offers to look at it. */
-    fun forward(hub: HostHub, port: Int) = attempt {
-        val local = graph.forward(hub, port)
-        val r = snackbar.showSnackbar("localhost:$local leads to $port on ${hub.host.name}", "Open", duration = SnackbarDuration.Long)
-        if (r == SnackbarResult.ActionPerformed) browse(Uri.parse("http://localhost:$local"))
+    private fun openWeb(hub: HostHub, link: String) {
+        val target = LinkPolicy.local(link)
+        if (target == null) {
+            visit(link)
+            return
+        }
+        val local = graph.forwarded(hub, target.port)
+        if (local != null) visit(target.url(local))
+        else askForward(hub, target.port, keep = false) { browse(Uri.parse(target.url(it))) }
+    }
+
+    /** No listener exists until the person agrees, including for remote client.url.open actions. */
+    private fun askForward(hub: HostHub, port: Int, keep: Boolean, opened: suspend (String) -> Unit) {
+        if (port !in 1..65535) {
+            say("Choose a port from 1 to 65535.")
+            return
+        }
+        val host = hub.host
+        val duration = if (keep) "It stays open until you close it or Rexile stops." else "It closes after ${ForwardAccess.MINUTES} minutes, even if in use."
+        confirm = Confirm(
+            "Forward port $port?",
+            "Any app on this phone can reach port $port on ${host.name} through this connection. $duration\n\nTo stop it sooner, choose Close Port Forward.",
+            if (keep) "Keep forwarded" else "Forward and open",
+        ) {
+            attempt {
+                val grant = ForwardAccess(host, port, android.os.SystemClock.elapsedRealtime(), keep)
+                val local = graph.forward(hub, grant)
+                try {
+                    opened(local)
+                } catch (e: Exception) {
+                    if (!keep) graph.revoke(grant)
+                    throw e
+                }
+            }
+        }
+    }
+
+    fun forward(hub: HostHub, port: Int) = askForward(hub, port, keep = true) { local ->
+        val r = snackbar.showSnackbar("$local leads to $port on ${hub.host.name}", "Open", duration = SnackbarDuration.Long)
+        if (r == SnackbarResult.ActionPerformed && graph.forwarded(hub, port) == local) browse(Uri.parse("http://$local"))
     }
 
     /** Runs a command in a tab of its own, in the session on screen or the host's first. */

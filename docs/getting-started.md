@@ -72,7 +72,8 @@ in the Android Tailscale app. Android’s VPN slot stays available for another V
 
 Check the user, host and port under the login field. Use the separate field for passwords.
 Changing the login clears the password. Rexile finds the Rex socket on its own. Jump hosts and proxies are in
-the host's settings.
+the host's settings. The saved password goes only to the host itself, never to its jump hosts, which sign in with keys
+or ask you.
 
 You can import several private keys in **Settings > Remote Hosts > SSH Keys**. Under **Sign in with**, each host's
 settings say which ones it gets, and its jump hosts get the same. A new host starts with this device's own key only.

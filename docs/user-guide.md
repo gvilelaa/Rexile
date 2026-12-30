@@ -59,7 +59,16 @@ inline images and animations (Kitty graphics).
 - **Pinch** changes the text size, or opens the tab overview if you choose that in **Settings > Terminal**.
 - **Links** are checked. Rexile asks before it opens one whose text names another site, or one that opens another app.
   `file://` links download from the server.
-- **Links to `localhost`** open on the phone, through a port forward.
+- **Links to `localhost`** ask before opening a TCP forward on the phone. Any app on the phone can
+  use the port while it is open. A link opens it for 30 minutes, including time spent using it.
+  Opening the link again during that time reuses the port without extending the deadline.
+  For longer sessions, choose **Keep it forwarded** in **Listening Ports**. Use **Close Port Forward**
+  to stop it early. Disabling the host or changing its address or SSH settings also closes these forwards.
+  Each new forward gets a fresh loopback address and port. Use **Open here** or **Copy address**
+  in **Close Port Forward** to use that address. Reopening a closed forward can require signing in again.
+  Sites that require a literal `localhost` host name, a matching HTTPS certificate or fixed callback
+  URLs may need a port saved in the host settings. Saved ports follow their own switches and share
+  the browser’s `localhost` storage with other services on that origin.
 - **With a mouse or trackpad**, drag to select, double-click a word, triple-click a line, hold Alt for a rectangle and
   Shift to extend, and right-click for a menu. Programs that use the mouse get it.
 - **Keep size with the keyboard open**, in **Pane details**, leaves a terminal its rows when the keyboard comes up, and

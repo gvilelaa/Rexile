@@ -54,6 +54,12 @@ Tailscale, JSch or another library go to that project, but do say so here if Rex
 - **Plain HTTP on an open network.** `http://` is allowed because Rex uses it inside tailnets, which encrypt the traffic
   themselves. Anywhere else, use HTTPS, SSH or Tailscale.
 - **A server you don't trust.** Whoever runs the server sees what you type and send there.
+- **Other apps on the phone.** Loopback TCP ports are shared. Any app with network access can
+  use an open forward. Only forward services you trust local apps to reach. Link forwards expire
+  after 30 minutes. Close longer-lived forwards from **Close Port Forward** when you finish.
+  Link forwards use a random loopback IP and port to reduce browser origin reuse. These addresses
+  are not credentials. Saved forwards still share the localhost hostname, including its cookies.
+  Avoid reusing a saved address across sites with different levels of trust.
 - **An unlocked phone.** Rexile has no lock of its own.
 
 ## Check that an APK is genuine

@@ -65,12 +65,16 @@ private val START = script(
 )
 
 /** Looks at a typed path without touching what's there. A folder that can't be entered hides whether anything is. */
-private fun lookAt(path: String) = "t=${quoted(path)}; d=\"\$t\"; " + script(
-    "until [ -e \"§d\" ] || [ \"§d\" = / ] || [ \"§d\" = . ]; do d=§(dirname \"§d\"); done;",
-    "if [ -S \"§t\" ]; then if [ -w \"§t\" ]; then w=Socket; else w=Denied; fi;",
-    "elif [ -e \"§t\" ]; then w=Other; elif [ -x \"§d\" ]; then w=Nothing; else w=Denied; fi;",
-    "echo \"rexile-path: §w\"; ",
-)
+private fun lookAt(path: String): String {
+    // Quotes or backslashes in the path would survive [ask]'s quoting for sh but not for fish.
+    if (!Address.isSocketPath(path)) throw IOException(Address.SOCKET_PATH_RULE)
+    return "t=${quoted(path)}; d=\"\$t\"; " + script(
+        "until [ -e \"§d\" ] || [ \"§d\" = / ] || [ \"§d\" = . ]; do d=§(dirname \"§d\"); done;",
+        "if [ -S \"§t\" ]; then if [ -w \"§t\" ]; then w=Socket; else w=Denied; fi;",
+        "elif [ -e \"§t\" ]; then w=Other; elif [ -x \"§d\" ]; then w=Nothing; else w=Denied; fi;",
+        "echo \"rexile-path: §w\"; ",
+    )
+}
 
 private fun quoted(s: String) = "'" + s.replace("'", "'\\''") + "'"
 

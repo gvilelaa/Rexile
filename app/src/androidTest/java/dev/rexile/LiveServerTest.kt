@@ -777,6 +777,33 @@ class LiveServerTest {
         }
     }
 
+    @Test fun expiryStopsAnAlreadyOpenForwardWithoutWaitingForTheTimer() = runBlocking {
+        val t = open()
+        val allowed = java.util.concurrent.atomic.AtomicBoolean(true)
+        val address = java.net.InetAddress.getByName("127.82.1.4")
+        val fwd = PortForwarder(hub, "127.0.0.1", 18119, 0, scope, address) { allowed.get() }
+        try {
+            t.type("python3 -c 'import socket; s=socket.create_server((\"127.0.0.1\",18119)); print(\"expiry-ready\"); c,_=s.accept(); c.sendall(b\"!\"); c.sendall(c.recv(1))'\n")
+            waitFor(t, "\nexpiry-ready")
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                java.net.Socket(address, fwd.localPort).use { client ->
+                    client.soTimeout = 5000
+                    assertEquals(33, client.getInputStream().read())
+                    allowed.set(false)
+                    try {
+                        client.getOutputStream().write(65)
+                        assertEquals(-1, client.getInputStream().read())
+                    } catch (_: java.net.SocketException) {
+                        // A TCP reset also closes the expired stream.
+                    }
+                }
+            }
+        } finally {
+            fwd.close()
+            t.close()
+        }
+    }
+
     @Test fun forwardsPorts() = runBlocking {
         val t = open()
         t.type("python3 -m http.server 18099 --bind 127.0.0.1\n")

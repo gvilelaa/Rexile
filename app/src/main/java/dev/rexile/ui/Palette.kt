@@ -639,9 +639,9 @@ private fun pageOf(c: Controller, page: PalettePage, scope: PaletteScope, spot: 
     }
     PalettePage.BlockActions -> blockShown(c, spot)
     PalettePage.Ports -> portsShown(c, spot, close)
-    PalettePage.Forwards -> remember {
+    PalettePage.Forwards -> remember(c.graph.activeForwards.collectAsStateWithLifecycle().value) {
         val all = c.graph.forwards()
-        val each = all.map { f -> PaletteLine.One(PaletteEntry("forward:${f.key}", "${f.remote}", "on ${f.host}", "${f.local} close", note = "localhost:${f.local} on this phone", icon = PaletteSign(Glyphs.Unplug), extras = listOf(PaletteExtra("Open here", Glyphs.External) { close(); c.visit("http://localhost:${f.local}") }, PaletteExtra("Copy address", Glyphs.Copy) { c.copy("http://localhost:${f.local}") }, PaletteExtra("Close forward", Glyphs.Close, danger = true) { close(); c.graph.closeForward(f.key) })) { c.graph.closeForward(f.key) }) }
+        val each = all.map { f -> PaletteLine.One(PaletteEntry("forward:${f.key}", "${f.remote}", "on ${f.host}", "${f.local} close", note = "${f.local} on this phone", icon = PaletteSign(Glyphs.Unplug), extras = listOf(PaletteExtra("Open here", Glyphs.External) { close(); c.visit("http://${f.local}") }, PaletteExtra("Copy address", Glyphs.Copy) { c.copy("http://${f.local}") }, PaletteExtra("Close forward", Glyphs.Close, danger = true) { close(); c.graph.closeForward(f.key) })) { c.graph.closeForward(f.key) }) }
         val last = if (all.size > 1) listOf(PaletteLine.One(PaletteEntry("forward:all", "Close all of them", icon = PaletteSign(Glyphs.Close), danger = true) { all.forEach { c.graph.closeForward(it.key) } })) else emptyList()
         PaletteShown(listOf(PaletteSection("Tap one to close it", each), PaletteSection(null, last)))
     }

@@ -9,6 +9,7 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.SystemClock
 import dev.rexile.core.*
 import dev.rexile.data.AppStore
 import dev.rexile.data.BoldBrightPref
@@ -390,6 +391,7 @@ class Graph(private val app: Application) {
 
     fun enterForeground() {
         if (++visibleActivities != 1) return
+        expireForwards()
         watchNetwork()
         open.values.forEach { if (it.holders > 0) it.stream(true) }
         foreground.value = true
@@ -640,12 +642,16 @@ class Graph(private val app: Application) {
     // ---- Port forwarding ----
 
     private val forwards = HashMap<String, PortForwarder>()
+    private val access = mutableMapOf<String, ForwardAccess>()
+    private var expiry: Job? = null
     val activeForwards = MutableStateFlow<Map<String, Int>>(emptyMap())
 
     private fun syncForwards() {
         val want = hubList.value.flatMap { h -> h.host.forwards.filter { it.enabled && h.host.enabled }.map { Triple("${h.host.id}/${it.id}/${it.localPort}/${it.remoteHost}/${it.remotePort}", h, it) } }
-        // Ports opened by hand or by a link go when their host does.
-        forwards.keys.filter { k -> if (k.startsWith("auto/")) hubList.value.none { k.startsWith("auto/${it.host.id}/") } else want.none { it.first == k } }.forEach { forwards.remove(it)?.close() }
+        for ((key, grant) in access.toMap()) {
+            if (hubList.value.none { grant.matches(it.host) }) closeForward(key)
+        }
+        forwards.keys.filter { it !in access && want.none { w -> w.first == it } }.forEach { forwards.remove(it)?.close() }
         for ((key, hub, f) in want) if (key !in forwards) {
             runCatching { PortForwarder(hub, f.remoteHost, f.remotePort, f.localPort, scope) }.getOrNull()?.let { forwards[key] = it }
         }
@@ -653,20 +659,58 @@ class Graph(private val app: Application) {
     }
 
     /** An open port on this phone, and where on a server it leads. */
-    data class Forward(val key: String, val host: String, val remote: Int, val local: Int)
+    data class Forward(val key: String, val host: String, val remote: Int, val local: String)
 
-    fun forwards(): List<Forward> = forwards.map { (key, f) -> Forward(key, f.hostName, f.remotePort, f.localPort) }.sortedWith(compareBy({ it.host }, { it.remote }))
+    fun forwards(): List<Forward> = forwards.map { (key, f) -> Forward(key, f.hostName, f.remotePort, f.authority) }.sortedWith(compareBy({ it.host }, { it.remote }))
 
-    /** Opens a port until the app ends. Returns the one on this phone. */
-    fun forward(hub: HostHub, port: Int): Int {
-        val f = forwards.getOrPut("auto/${hub.host.id}/$port") { PortForwarder(hub, "127.0.0.1", port, if (port > 1024) port else 0, scope) }
+    private fun expireForwards() {
+        val now = SystemClock.elapsedRealtime()
+        access.filterValues { it.expired(now) }.keys.forEach { closeForward(it) }
+    }
+
+    private fun scheduleExpiry() {
+        expiry?.cancel()
+        val next = access.values.mapNotNull { it.until }.minOrNull() ?: return
+        expiry = scope.launch {
+            delay((next - SystemClock.elapsedRealtime()).coerceAtLeast(1))
+            expiry = null
+            expireForwards()
+            scheduleExpiry()
+        }
+    }
+
+    /** Reusing a link must never create a listener or silently renew permission. */
+    fun forwarded(hub: HostHub, port: Int): String? {
+        expireForwards()
+        val key = "auto/${hub.host.id}/$port"
+        return forwards[key]?.authority?.takeIf { access[key]?.matches(hub.host) == true }
+    }
+
+    internal fun forward(hub: HostHub, grant: ForwardAccess): String {
+        check(this.hub(hub.host.id) === hub && grant.matches(hub.host)) { "The host changed. Open the port again." }
+        expireForwards()
+        val port = grant.port
+        val key = "auto/${hub.host.id}/$port"
+        val f = forwards.getOrPut(key) {
+            PortForwarder(hub, "127.0.0.1", port, 0, scope, grant.loopback) {
+                !grant.expired(SystemClock.elapsedRealtime())
+            }.also { access[key] = grant }
+        }
+        if (grant.until == null) access.getValue(key).keep()
+        scheduleExpiry()
         activeForwards.value = forwards.mapValues { it.value.localPort }
-        return f.localPort
+        return f.authority
+    }
+
+    /** A failed browser launch must not leave a newly created port open. */
+    internal fun revoke(grant: ForwardAccess) {
+        access.entries.firstOrNull { it.value === grant }?.key?.let(::closeForward)
     }
 
     /** Closes a port. One that's saved with its host is turned off there, so that it stays closed. */
     fun closeForward(key: String) {
         if (key.startsWith("auto/")) {
+            access.remove(key)
             forwards.remove(key)?.close()
             activeForwards.value = forwards.mapValues { it.value.localPort }
             return
@@ -674,15 +718,6 @@ class Graph(private val app: Application) {
         val (hostId, id) = key.split('/')
         val host = store.hosts.value.firstOrNull { it.id == hostId } ?: return
         store.putHost(host.copy(forwards = host.forwards.map { if (it.id == id) it.copy(enabled = false) else it }))
-    }
-
-    /** Rewrites a link to the server's localhost so that it opens on this phone. */
-    fun localize(hub: HostHub, link: String): String {
-        val u = runCatching { java.net.URI(link) }.getOrNull() ?: return link
-        val host = u.host?.trim('[', ']') ?: return link
-        if (u.scheme !in setOf("http", "https") || host !in setOf("localhost", "127.0.0.1", "0.0.0.0", "::1")) return link
-        val port = if (u.port > 0) u.port else if (u.scheme == "https") 443 else 80
-        return "${u.scheme}://localhost:${forward(hub, port)}${u.rawPath.orEmpty()}${u.rawQuery?.let { "?$it" }.orEmpty()}${u.rawFragment?.let { "#$it" }.orEmpty()}"
     }
 
     fun needsTailscale(address: String): Boolean =

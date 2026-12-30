@@ -16,6 +16,12 @@ sealed interface Address {
 
         private fun hostPart(h: String) = if (':' in h) "[$h]" else h
 
+        private val SOCKET_PATH = Regex("/[A-Za-z0-9._/@+-]*")
+        const val SOCKET_PATH_RULE = "Use only letters, digits and . _ / @ + - in the socket’s path."
+
+        /** A socket path that every login shell reads the same way inside single quotes, fish and tcsh included. */
+        fun isSocketPath(path: String) = SOCKET_PATH.matches(path)
+
         private fun checkedUri(text: String): URI {
             // URI syntax exceptions contain the input, which can include a pasted password.
             val uri = try { URI(text) } catch (_: java.net.URISyntaxException) {
@@ -28,11 +34,14 @@ sealed interface Address {
             return uri
         }
 
-        /** A bare host name tries HTTPS on 443, HTTPS on 7297, then HTTP on 7297, as the rex CLI does. */
-        fun candidates(text: String): List<Address> {
+        /**
+         * A bare host name tries HTTPS on 443, HTTPS on 7297, then HTTP on 7297, as the rex CLI does. [anySocket] lets
+         * through socket paths that [isSocketPath] refuses, for addresses saved before it did. No shell gets to see them.
+         */
+        fun candidates(text: String, anySocket: Boolean = false): List<Address> {
             val t = text.trim().trimEnd('/')
             require(t.isNotEmpty() && !t.endsWith(":")) { "Enter an address." }
-            if (t.startsWith("ssh://")) return listOf(parseSsh(t))
+            if (t.startsWith("ssh://")) return listOf(parseSsh(t, anySocket))
             if ("://" in t) {
                 val u = checkedUri(t)
                 val host = u.host?.trim('[', ']') ?: throw IllegalArgumentException("That address has no host name.")
@@ -49,14 +58,16 @@ sealed interface Address {
             return listOf(Web(true, host, 443), Web(true, host, REX_PORT), Web(false, host, REX_PORT))
         }
 
-        fun parseSsh(t: String): Ssh {
+        fun parseSsh(t: String, anySocket: Boolean = false): Ssh {
             val u = checkedUri(t)
             val host = u.host?.trim('[', ']') ?: throw IllegalArgumentException("That SSH address has no host name.")
+            val socket = u.path?.takeIf { it.length > 1 }
+            require(anySocket || socket == null || isSocketPath(socket)) { SOCKET_PATH_RULE }
             return Ssh(
                 user = u.userInfo,
                 host = host,
                 port = if (u.port > 0) u.port else 22,
-                socket = u.path?.takeIf { it.length > 1 },
+                socket = socket,
             )
         }
 

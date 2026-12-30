@@ -163,6 +163,27 @@ class AccessibilityTest {
 
     // ---- The terminal ----
 
+    @Test fun localhostNeedsConsentBeforeListening() = runBlocking {
+        ui {
+            c.openLink(hub, "https://localhost:8443/docs")
+            assertTrue(c.confirm?.text.orEmpty().contains("Any app"))
+            assertTrue(graph.forwards().isEmpty())
+            c.confirm = null
+            c.forward(hub, 8443)
+            assertTrue(graph.forwards().isEmpty())
+            val question = requireNotNull(c.confirm)
+            c.confirm = null
+            question.run()
+        }
+        withTimeout(5_000) { graph.activeForwards.first { it.isNotEmpty() } }
+        ui {
+            val f = graph.forwards().single()
+            assertEquals(8443, f.remote)
+            graph.closeForward(f.key)
+            assertTrue(graph.forwards().isEmpty())
+        }
+    }
+
     @Test fun eachLineIsAnItem() = runBlocking {
         type("clear; printf 'first line\\n\\n│ second   line │\\n╰────────╯\\nsee https://example.com/a now\\n\\033]8;;https://example.com/b\\033\\\\named\\033]8;;\\033\\\\\\n'\n")
         awaitLine("second line")

@@ -44,8 +44,12 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 
 ### Fixes
 
+- Connecting through a jump host no longer opens a local port that other apps on the phone could use to reach the next host.
+- The password saved for an SSH host is no longer offered to its jump hosts. A jump host that wants a password asks for it.
+- Rexile asks before forwarding a port from a localhost link and closes it after 30 minutes. Choose **Keep it forwarded** for longer sessions. Each new link forward gets a fresh loopback address and port.
 - Rexile checks the destination again before sending a delayed answer or attachment after a connection change.
 - Closing an SSH connection while it is still opening no longer leaves a channel open on the server.
+- An SSH address whose socket path has quotes, backslashes, spaces or other shell characters is refused, so a crafted link can’t run commands on a server whose login shell is fish.
 - A terminal that reconnects while it is still loading no longer shows its old screen as live, and one whose program has ended no longer looks active.
 - What you type while the connection is away is sent only if the terminal is still as you left it. Otherwise nothing is sent, and your text waits in the composer. Answers to questions no longer wait for the connection.
 - A terminal with a long history no longer starts over again and again on a slow connection.

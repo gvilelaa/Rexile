@@ -46,10 +46,12 @@ class SocketDiscoveryTest {
         lateinit var out: OutputStream
         lateinit var err: OutputStream
         lateinit var running: Future<*>
+        var sent = ""
         val released = CountDownLatch(1)
 
         override fun setOutputStream(out: OutputStream) { this.out = out }
         override fun setErrStream(out: OutputStream) { err = out }
+        override fun setCommand(command: String) { sent = command }
         override fun connect(timeout: Int) {
             refusal?.let { throw it }
             running = threads.submit(Callable { run() })
@@ -79,6 +81,20 @@ class SocketDiscoveryTest {
             assertEquals(path, discover(c))
             assertTrue(c.isReleased)
         }
+    }
+
+    @Test fun typedPathsCantLeaveTheirQuotesInFish() {
+        for (typed in listOf("/';id;'", "/a\\b", "/a;id", "/\$(id)", "/`id`", "/a b", "/a\nb", "/a!b", "relative")) {
+            var opened = false
+            val e = failure { lookForRex(typed = typed) { opened = true; Command() } }
+            assertEquals(typed, IOException::class.java, e.javaClass)
+            assertFalse(typed, opened)
+        }
+        val c = Command { say("rexile-path: Nothing\n$answer"); out.close() }
+        assertEquals(path, (lookForRex(typed = path) { c }!!.state as RexState.Running).socket)
+        assertTrue(c.sent, c.sent.startsWith("sh -lc 't='\\''$path'\\''; "))
+        // Fish reads \\ and \' inside single quotes, so the script that sh gets has no backslash at all.
+        assertFalse(c.sent, '\\' in c.sent.removePrefix("sh -lc ").replace("'\\''", ""))
     }
 
     @Test fun theAnswerIsEnoughWhenSomethingKeepsTheOutputOpen() {

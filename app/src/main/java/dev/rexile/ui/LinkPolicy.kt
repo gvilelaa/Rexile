@@ -38,6 +38,21 @@ object LinkPolicy {
         }
     }
 
+    /** Change only the authority. The browser and service still speak directly over TCP. */
+    data class Local(val port: Int, private val scheme: String, private val suffix: String) {
+        fun url(authority: String) = "$scheme://$authority$suffix"
+    }
+
+    fun local(link: String): Local? {
+        val u = runCatching { URI(link) }.getOrNull() ?: return null
+        val scheme = u.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        if (u.host?.trim('[', ']')?.lowercase() !in setOf("localhost", "127.0.0.1", "0.0.0.0", "::1")) return null
+        val port = if (u.port != -1) u.port else if (scheme == "https") 443 else 80
+        val suffix = u.rawPath.orEmpty() + u.rawQuery?.let { "?$it" }.orEmpty() + u.rawFragment?.let { "#$it" }.orEmpty()
+        return Local(port, scheme, suffix)
+    }
+
     /** The path in file://host/path or file:///path. The host is the server's own name, which this phone can't check. */
     fun path(link: String): String? {
         val rest = link.substring("file:".length)

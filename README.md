@@ -165,7 +165,8 @@ or use a mouse and trackpad for text selection and terminal applications.
 ### Localhost port forwarding
 
 If a development server prints `http://localhost:3000`, tap the link in the terminal to open it
-in your phone’s browser. Rexile forwards the connection to the computer running the service.
+in your phone’s browser. Rexile asks before forwarding the port for 30 minutes. Any app on the
+phone can use that port while it is open.
 Use **Listening Ports** to find a server that didn’t print a link. The local end of a TCP forward
 binds to the phone’s loopback interface.
 

@@ -44,7 +44,7 @@ internal suspend inline fun waitForSendSpace(full: () -> Boolean) {
     }
 }
 
-private suspend fun DataChannel.sendAll(input: InputStream, target: TerminalRecipient? = null, onSent: (Long) -> Unit) {
+private suspend fun DataChannel.sendAll(input: InputStream, target: TerminalRecipient? = null, beforeSend: () -> Unit = {}, onSent: (Long) -> Unit) {
     val buf = ByteArray(CHUNK)
     var sent = 0L
     while (true) {
@@ -53,11 +53,13 @@ private suspend fun DataChannel.sendAll(input: InputStream, target: TerminalReci
         if (n < 0) break
         if (n == 0) continue
         waitForSendSpace { queued > MAX_QUEUED && !closed.isCompleted }
+        beforeSend()
         if (!send(buf.toByteString(0, n))) throw IOException("The connection dropped during the transfer.")
         sent += n
         onSent(sent)
     }
     // An empty message ends the input. The stream then closes with 1000 once all of it is in place.
+    beforeSend()
     target?.beforeFinish()
     send(ByteString.EMPTY)
 }
@@ -274,9 +276,25 @@ internal class TarTrailer {
  * server sees them, like ssh -L. It works over any route, because it runs
  * through the Rex server itself.
  */
-class PortForwarder(private val hub: HostHub, val remoteHost: String, val remotePort: Int, preferredLocal: Int, private val scope: CoroutineScope) {
-    private val server: ServerSocket = runCatching { ServerSocket(preferredLocal, 16, InetAddress.getByName("127.0.0.1")) }
-        .getOrElse { ServerSocket(0, 16, InetAddress.getByName("127.0.0.1")) }
+class PortForwarder(
+    private val hub: HostHub,
+    val remoteHost: String,
+    val remotePort: Int,
+    preferredLocal: Int,
+    private val scope: CoroutineScope,
+    loopback: InetAddress = InetAddress.getByName("127.0.0.1"),
+    private val allowed: () -> Boolean = { true },
+) {
+    private val server: ServerSocket = run {
+        require(loopback.isLoopbackAddress)
+        try {
+            ServerSocket(preferredLocal, 16, loopback)
+        } catch (e: IOException) {
+            if (preferredLocal == 0) throw e
+            ServerSocket(0, 16, loopback)
+        }
+    }
+    val authority: String = "${if (loopback.hostAddress == "127.0.0.1") "localhost" else loopback.hostAddress}:${server.localPort}"
     val localPort: Int get() = server.localPort
     val hostName: String get() = hub.host.name
     @Volatile private var tunnel: Pair<String, String>? = null
@@ -287,6 +305,11 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
         try {
             while (isActive) {
                 val s = server.accept()
+                // Android may defer the cleanup timer while the phone sleeps.
+                if (!allowed()) {
+                    s.closeQuietly()
+                    continue
+                }
                 clients += s
                 launch {
                     try {
@@ -317,7 +340,7 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
                 putJsonObject("options") {
                     put("host", remoteHost)
                     put("port", remotePort)
-                    put("client_address", "127.0.0.1:$localPort")
+                    put("client_address", "${server.inetAddress.hostAddress}:$localPort")
                 }
                 put("label", "Forward $remotePort")
             }.str("block_id").orEmpty()
@@ -331,13 +354,20 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
         }
     }
 
+    // A read or a queue wait can span deep sleep. Check again at each handoff.
+    private fun checkAccess() {
+        if (!allowed()) throw IOException("Port forwarding expired.")
+    }
+
     private suspend fun open(): DataChannel {
         repeat(2) { attempt ->
             try {
+                checkAccess()
                 val (session, block) = tunnelBlock(fresh = attempt > 0)
                 hub.ensureAttached(session)
                 val ticket = hub.ticket(session, block, "conn:${UUID.randomUUID()}", BYTES_PROTOCOL)
                 val r = hub.route()
+                checkAccess()
                 return DataChannel.open(r, BYTES_PROTOCOL, Handshake.hello(ticket)).first
             } catch (e: RexException) {
                 if (attempt > 0) throw e
@@ -353,7 +383,7 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
             coroutineScope {
                 val sender = launch {
                     try {
-                        channel.sendAll(s.getInputStream()) {}
+                        channel.sendAll(s.getInputStream(), beforeSend = ::checkAccess) {}
                     } catch (_: IOException) {
                         if (isActive) channel.drop()
                     }
@@ -363,6 +393,7 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
                     for (b in channel.incoming) {
                         // Empty ends just this direction. A client can still reply until the
                         // WebSocket closes or the forward is stopped.
+                        checkAccess()
                         if (b.size == 0) s.shutdownOutput() else b.write(out)
                     }
                 } finally {
@@ -373,7 +404,7 @@ class PortForwarder(private val hub: HostHub, val remoteHost: String, val remote
                 }
             }
         } finally {
-            channel.finish()
+            if (allowed()) channel.finish() else channel.drop()
         }
     }
 

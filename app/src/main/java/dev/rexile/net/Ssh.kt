@@ -18,6 +18,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import java.math.BigInteger
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -196,18 +198,19 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
                 val s = if (i == 0) {
                     jsch.getSession(user, hop.host, hop.port).also { applyProxy(it, hop.host) }
                 } else {
-                    // Reach the next hop through the previous one, but check it under its own name.
-                    val local = sessions.last().setPortForwardingL("127.0.0.1", 0, hop.host, hop.port)
-                    jsch.getSession(user, "127.0.0.1", local).apply { hostKeyAlias = if (hop.port == 22) hop.host else "[${hop.host}]:${hop.port}" }
+                    // Reach the next hop over a channel of the previous login. A local port forward would let any app on the phone in.
+                    jsch.getSession(user, hop.host, hop.port).apply { setProxy(Through(sessions.last())) }
                 }
-                store.secret("ssh-password:${host.id}")?.let(s::setPassword)
+                // The saved password is the final server's. A jump host may be run by someone else, so it never gets it.
+                val password = if (i == hops.lastIndex) store.secret("ssh-password:${host.id}") else null
+                password?.let(s::setPassword)
                 s.setConfig("StrictHostKeyChecking", "yes")
                 s.setConfig("PreferredAuthentications", "publickey,password,keyboard-interactive")
                 s.setConfig("enable_server_sig_algs", "yes")
                 // Rex never compresses terminal output, which shrinks to a fraction. On the way out only typing goes by.
                 s.setConfig("compression.s2c", "zlib@openssh.com,zlib,none")
                 s.setConfig("compression.c2s", "none")
-                val answers = Answers(hop.host, store.secret("ssh-password:${host.id}"), s)
+                val answers = Answers(hop.host, password, s, askPassword = i != hops.lastIndex)
                 s.userInfo = answers
                 loss.cause = null
                 s.serverAliveInterval = 30_000
@@ -397,6 +400,50 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
 
     private class NotOpened(path: String, cause: Throwable) : IOException(notOpened(path), cause)
 
+    /** Carries a login to the next hop inside a direct-tcpip channel of [via], so that nothing listens on the phone for it. */
+    private class Through(private val via: Session) : Proxy {
+        private val pipe = Pipe()
+        @Volatile private var channel: Channel? = null
+        private var output: OutputStream? = null
+
+        // JSch only sets the read timeout through this, which keeps its keepalives and sign-in timeout working.
+        private val socket = object : Socket() {
+            private var timeout = 0
+            override fun setSoTimeout(t: Int) {
+                timeout = t
+                pipe.readTimeout(t)
+            }
+            override fun getSoTimeout() = timeout
+            override fun setTcpNoDelay(on: Boolean) {}
+            override fun close() = this@Through.close()
+        }
+
+        override fun connect(factory: SocketFactory?, host: String, port: Int, timeout: Int) {
+            val ch = via.openChannel("direct-tcpip") as? ChannelDirectTCPIP ?: throw IOException(DROPPED)
+            channel = ch
+            ch.setHost(host)
+            ch.setPort(port)
+            ch.setOutputStream(pipe.output)
+            output = ch.outputStream
+            val refused = try {
+                ch.connect(if (timeout > 0) timeout else 15_000)
+                null
+            } catch (e: JSchException) {
+                e
+            }
+            // JSch swallows a network error here and returns as if the channel had opened.
+            if (refused != null || !ch.isConnected) throw IOException("The jump host couldn’t reach $host:$port.", refused)
+        }
+
+        override fun getInputStream(): InputStream = pipe.input
+        override fun getOutputStream(): OutputStream = output ?: throw IOException(DROPPED)
+        override fun getSocket(): Socket = socket
+        override fun close() {
+            pipe.input.close()
+            channel?.disconnect()
+        }
+    }
+
     fun close() {
         val open = sessions
         sessions = emptyList()
@@ -417,9 +464,10 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
     }
 
     /** Answers a server with the saved password, and puts whatever else it says or asks to the person. */
-    private inner class Answers(private val name: String, private val password: String?, private val session: Session) : UserInfo, com.jcraft.jsch.UIKeyboardInteractive {
+    private inner class Answers(private val name: String, private val password: String?, private val session: Session, private val askPassword: Boolean = false) : UserInfo, com.jcraft.jsch.UIKeyboardInteractive {
         var said: SshMessage? = null
         private var tried = false
+        private var typed: String? = null
         var waited = false
             private set
 
@@ -430,8 +478,17 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         }
 
         override fun getPassphrase(): String? = null
-        override fun getPassword(): String? = password
-        override fun promptPassword(message: String?) = password != null
+        override fun getPassword(): String? = password ?: typed
+
+        /** A jump host never gets the saved password, so one that wants a password asks the person for its own. */
+        override fun promptPassword(message: String?): Boolean {
+            if (password != null) return true
+            if (!askPassword) return false
+            letPersonAnswer()
+            typed = prompts.ask(SshQuestion(name, clean(message), listOf("Password" to false)))?.firstOrNull()
+            return typed != null
+        }
+
         override fun promptPassphrase(message: String?) = false
         override fun promptYesNo(message: String?) = false
 
