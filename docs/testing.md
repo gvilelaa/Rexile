@@ -67,6 +67,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `KeepScreenOnTest` | When a window asks Android to keep the screen on: what counts as work, other tabs, sessions and windows, the limit, a lost connection, Battery Saver and a sleeping screen. `sleepScreen=true` also waits for the screen to turn off, on an emulator only. |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
+| `PhotoCopyTest` | Smaller copies of photos: orientation, metadata, broken files, cancelling, what the server receives and the choice itself. `capturePhotos=true` takes screenshots. `measurePhotos=true` logs size, time and memory for `measure-*.jpg` in the app's cache. |
 | `OnboardingTest` | Setup, permission refusal, switching SSH logins, choosing and removing SSH keys, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |
 | `PaneKeyboardTest` | The resizes that opening the keyboard sends, and the rows left in view, for panes that shrink and panes that keep their size. The split needs a window at least 600 dp wide. |
 | `ProgramIconTest` | That every program icon loads |

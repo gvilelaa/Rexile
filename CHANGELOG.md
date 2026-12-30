@@ -33,6 +33,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - When an SSH login works but Rex isn’t running, Rexile offers to start it, once or always for that host. It no longer starts a temporary server without asking, and it says when Rex is missing, out of bounds or not at the path in the address.
 - **Connection History** in Diagnostics lists each host’s network changes, time in the background, drops and how each terminal came back. You can copy it without names or addresses, or clear it.
 - Check for updates in **Settings > About**, with previews if you want them. Rexile asks GitHub only when you tap, and you download and install the update yourself.
+- Send large photos as smaller copies, without their location. The original is still the default, and pasting or dropping a large photo into a terminal now asks which one to send.
 
 ### Fixes
 

@@ -92,6 +92,10 @@ it. Leave the terminal or put Rexile in the background to give the computer cont
   the down arrow to keep the draft in that pane. A dot on the composer button marks unfinished work.
   Attach photos or files, take a picture, or reuse messages from the same pane. Hold the send button to leave out Return.
   If the connection drops during a send, check the terminal before retrying. A message can arrive before its receipt.
+- **Large photos** can go as smaller copies. The composer shows both sizes to choose from. If you
+  paste, drop or insert one straight into a terminal, Rexile asks first. **Original** is always the first choice and arrives byte for byte.
+  **Smaller** is about 2048 pixels on the long side and leaves out the location and the camera details. It's offered
+  for JPEG photos when it saves at least half and 1 MB. Screenshots and other pictures go as they are.
 - **Paste a picture** and it's uploaded, with its path typed for you. On a split screen, drag a file from another app
   onto a shell.
 - **Autocorrect** can fix recently typed text on the same line. For that, Rexile keeps up to 512 UTF-16 units in memory.

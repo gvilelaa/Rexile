@@ -427,7 +427,7 @@ private fun Transfer(c: Controller) {
         Floating(Modifier.padding(bottom = 6.dp).fillMaxWidth(), MaterialTheme.shapes.large, elevation = 14.dp) {
             Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Badge(if (label.startsWith("Upload") || label.startsWith("Send")) Glyphs.ArrowUp else Glyphs.ArrowDown, size = 34.dp)
+                    Badge(if (label.startsWith("Download")) Glyphs.ArrowDown else Glyphs.ArrowUp, size = 34.dp)
                     Text(label, Modifier.weight(1f).padding(horizontal = 12.dp), style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.MiddleEllipsis)
                     if (share > 0f) Text("${(share * 100).toInt()}%", style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMono.current), color = rx.secondary)
                     IconTap(Glyphs.Close, "Cancel transfer", c::cancelTransfer, size = 17.dp)

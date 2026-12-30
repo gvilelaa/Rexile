@@ -60,8 +60,9 @@ The copy numbers hosts and terminals. It has no names, addresses, server message
 
 Rexile keeps temporary copies in its private cache for the camera, pasted pictures, uploads from document
 providers and files opened or shared with other apps. It removes temporary upload copies after a transfer,
-including on failure. On startup it checks for leftover transfer files older than a day. Android can reclaim
-cache space earlier. A file saved directly to Downloads stays pending until the transfer checks pass.
+including on failure. A smaller copy of a photo has no location, camera details or embedded preview. An original goes
+with whatever Android hands over, which can include the location. On startup it checks for leftover transfer
+files older than a day. Android can reclaim cache space earlier. A file saved directly to Downloads stays pending until the transfer checks pass.
 If the transfer fails, Rexile asks Android to remove the pending entry.
 
 ## Permissions

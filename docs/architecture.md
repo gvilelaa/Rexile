@@ -325,3 +325,9 @@ without `ssh.keys` goes on with the device key and that one. Don't give new host
 Downloads go straight to a pending MediaStore entry or a private file for sharing. Publish only after the
 stream closes cleanly and size or archive checks pass. Stage external upload sources whose size can be
 unreliable. Use the existing private file for camera and clipboard images.
+
+[Photos.kt](../app/src/main/java/dev/rexile/ui/Photos.kt) makes smaller copies of large photos. `jpegHeader` reads the
+size from the first bytes, `smallerCopy` decides whether a copy is worth offering, and `writeJpeg` turns anything that
+Android can decode into an upright sRGB JPEG without metadata. It decodes one picture at a time, whole or at 1/2, 1/4 or
+1/8, and never more than 16 million pixels. A copy that can't be made stops the message. The original may hold a location,
+so it only goes out when someone chooses it.

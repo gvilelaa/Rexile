@@ -22,10 +22,12 @@ import dev.rexile.data.CloseLastTab
 import dev.rexile.net.RexLink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.put
@@ -134,6 +136,10 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var terminal by mutableStateOf<TerminalActions?>(null)
     var confirm by mutableStateOf<Confirm?>(null)
     var ask by mutableStateOf<TextAsk?>(null)
+
+    /** Photos that wait for someone to choose their size. */
+    internal var photoAsk by mutableStateOf<PhotoAsk?>(null)
+        private set
 
     /** Which picker to open for the terminal on screen. */
     var picking by mutableStateOf<Pick?>(null)
@@ -617,10 +623,31 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         }
         try {
             val label = if (uris.size == 1) "Sending ${displayName(context, uris[0])}" else "Sending ${uris.size} files"
-            transferring(label) { progress -> uploadAll(context, hub, sessionId, blockId, uris, progress) }
+            val photos = withContext(Dispatchers.IO) { uris.mapNotNull { largePhoto(context, it) } }
+            var problem: String? = null
+            do {
+                val smaller = photos.isNotEmpty() && (askPhotoSize(photos, uris.size, problem) ?: break)
+                problem = null
+                try {
+                    transferring(label) { progress -> uploadAll(context, hub, sessionId, blockId, uris, smaller, { transfer = "Making photos smaller" to it }, progress) }
+                } catch (e: SmallerCopyException) {
+                    problem = e.message
+                }
+            } while (problem != null)
         } finally {
             done()
         }
+    }
+
+    /** Whether to send smaller copies, or null to send nothing. */
+    private suspend fun askPhotoSize(photos: List<LargePhoto>, files: Int, problem: String?): Boolean? {
+        if (transferJob != null || photoAsk != null) {
+            say("Wait for the current transfer to finish.")
+            return null
+        }
+        val ask = PhotoAsk(photos, files, problem)
+        photoAsk = ask
+        return try { ask.answer.await() } finally { photoAsk = null }
     }
 
     /** Opens a port of the server's on this phone, and offers to look at it. */

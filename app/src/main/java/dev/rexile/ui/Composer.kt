@@ -76,6 +76,11 @@ internal class ComposerDraft {
     val text get() = field.text.toString()
     val files = mutableStateListOf<Uri>()
     var progress by mutableStateOf<Float?>(null)
+
+    /** Whether large photos go as smaller copies. Each message starts with the originals again. */
+    var smaller by mutableStateOf(false)
+    /** Whether [progress] is about making those copies, before anything is sent. */
+    var shrinking by mutableStateOf(false)
     data class Failure(val message: String, val canRetry: Boolean)
     var error by mutableStateOf<Failure?>(null)
 
@@ -123,17 +128,30 @@ private fun Uri.stagedImage(context: Context) =
     scheme == "content" && authority == "${context.packageName}.files" && pathSegments.firstOrNull() == "camera"
 
 /** Sends files to a terminal's host. The server types their paths once all of them are there. */
-internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, progress: (Float) -> Unit) =
-    uploadAll(context, hub, sessionId, blockId, uris, target = null, progress = progress)
+internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, smaller: Boolean = false, shrinking: (Float) -> Unit = {}, progress: (Float) -> Unit) =
+    uploadAll(context, hub, sessionId, blockId, uris, target = null, smaller, shrinking, progress)
 
-private suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, target: TerminalRecipient?, progress: (Float) -> Unit) {
+/** With [smaller], large photos go as copies. [shrinking] hears how far those are, and then [progress] starts over for the upload. */
+private suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, target: TerminalRecipient?, smaller: Boolean, shrinking: (Float) -> Unit, progress: (Float) -> Unit) {
     // The server wants each size exact, and providers may report none or a wrong one. A copy on disk
     // gives the size without holding a whole video in memory.
     val copies = mutableListOf<File>()
     try {
         val items = withContext(Dispatchers.IO) {
+            val large = if (smaller) uris.mapNotNull { uri ->
+                try { inspectPhoto(context, uri) } catch (e: Exception) { throw copyFailed(displayName(context, uri), e) }?.let { uri to it }
+            }.toMap() else emptyMap()
+            var made = 0
             uris.map { uri ->
                 val name = uploadName(displayName(context, uri), context.contentResolver.getType(uri))
+                large[uri]?.let { photo ->
+                    shrinking(made.toFloat() / large.size)
+                    val copy = File.createTempFile("upload-", null, context.cacheDir).also { copies += it }
+                    writeJpeg(context, uri, photo.copy, name, copy) { shrinking((made + 0.7f) / large.size) }
+                    if (copy.length() >= photo.bytes) throw SmallerCopyException("$name is as small as it gets. Choose Original to send it.")
+                    made++
+                    return@map UploadItem(jpegName(name), copy.length()) { copy.inputStream() }
+                }
                 fun open() = context.contentResolver.openInputStream(uri) ?: throw IOException("Couldn’t read $name.")
                 // A photo or clipboard image we already staged has an exact, stable size. Don't
                 // require space for two copies. Continue to snapshot other providers before sending.
@@ -146,6 +164,7 @@ private suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String,
                 UploadItem(name, copy.length()) { copy.inputStream() }
             }
         }
+        progress(0f)
         hub.upload(sessionId, blockId, items, progress, target)
     } finally {
         withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { copies.forEach { it.delete() } }
@@ -197,6 +216,8 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
         if (!focus.requestFocus()) onEditing(false)
     }
     BackHandler { if (tall) tall = false else closing() }
+    val attached = files.toList()
+    val large by produceState(emptyList<LargePhoto>(), attached) { value = withContext(Dispatchers.IO) { attached.mapNotNull { largePhoto(context, it) } } }
     val settings by c.graph.settings.collectAsStateWithLifecycle()
     var suggested by remember { mutableStateOf<Uri?>(null) }
     // One that was turned down stays down.
@@ -211,6 +232,7 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
     fun send(enter: Boolean) {
         val words = draft.text
         val sending = files.toList()
+        val smaller = draft.smaller
         val pane = blockId
         if (draft.progress != null || words.isBlank() && sending.isEmpty()) return
         val target = TerminalRecipient(hub, sessionId, pane)
@@ -224,7 +246,7 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
             try {
                 target.checkedLink()
                 if (sending.isNotEmpty()) {
-                    uploadAll(context, hub, sessionId, pane, sending, target) { draft.progress = it }
+                    uploadAll(context, hub, sessionId, pane, sending, target, smaller, { draft.shrinking = true; draft.progress = it }) { draft.shrinking = false; draft.progress = it }
                 }
                 // A long upload may have given the program time to change how it reads the message.
                 val hides = words.isNotBlank() && remembers && secret(hub, sessionId, pane)
@@ -244,6 +266,7 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
                 }
                 draft.finishSend(words)
                 files.removeAll(sending)
+                draft.smaller = false
                 if (c.current == Screen.Terminal(hub.host.id, sessionId, pane) && draft.text.isEmpty() && files.isEmpty()) onSent()
             } catch (e: Exception) {
                 if (e is CancellationException && e !is TimeoutCancellationException) throw e
@@ -257,6 +280,7 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
                 feel(Feel.Reject)
             } finally {
                 draft.progress = null
+                draft.shrinking = false
                 draft.sending = null
             }
         }
@@ -324,11 +348,12 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
             }
             error?.let { Failed(it, { send(draft.enter) }) { draft.error = null } }
             if (files.isNotEmpty() && !short) LazyRow(contentPadding = PaddingValues(horizontal = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(files.toList(), key = { it.toString() }) { f -> AttachmentTile(f, progress != null, Modifier.animateItem()) { feel(Feel.Off); files.remove(f) } }
+                items(files.toList(), key = { it.toString() }) { f -> AttachmentTile(f, progress != null, Modifier.animateItem()) { feel(Feel.Off); files.remove(f); if (files.isEmpty()) draft.smaller = false } }
             }
             else if (spread && progress == null && error == null && !tall && Suggestions.allowed(info?.status) && (text.isEmpty() || text.startsWith("/") && ' ' !in text && '\n' !in text)) {
                 Again(commands.filter { it.startsWith(text) && it != text }, if (text.isEmpty() && !privateInput) draft.sent else emptyList()) { feel(Feel.Key); field.setTextAndPlaceCursorAtEnd(it) }
             }
+            if (large.isNotEmpty() && files.isNotEmpty() && progress == null && !short) PhotoSize(large, files.size, draft.smaller, Modifier.padding(horizontal = 10.dp).padding(top = 8.dp), brief = free < 400.dp) { draft.smaller = it }
             Box(Modifier.fillMaxWidth()) {
                 BasicTextField(
                     field,
@@ -364,7 +389,7 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
                     RoundButton(Glyphs.Plus, "Add to message", { attaching = true }, size = 48.dp, container = rx.control, badge = short && files.isNotEmpty(), iconModifier = Modifier.graphicsLayer { rotationZ = turn.value })
                     if (spread) {
                         if (lines > 3 || tall) IconTap(if (tall) Glyphs.Unzoom else Glyphs.Zoom, if (tall) "Make the composer smaller" else "Make the composer taller", { feel(Feel.Tick); tall = !tall }, Modifier.popIn().padding(start = 2.dp), size = 17.dp)
-                        Said(text, lines, progress.takeIf { files.isNotEmpty() }, files.size, ready, Modifier.weight(1f).padding(horizontal = 10.dp))
+                        Said(text, lines, progress.takeIf { files.isNotEmpty() }, draft.shrinking, files.size, ready, Modifier.weight(1f).padding(horizontal = 10.dp))
                     } else Spacer(Modifier.weight(1f))
                     SendButton(ready, progress.takeIf { files.isNotEmpty() }, sent, { draft.sending?.cancel() }) { enter -> feel(if (enter) Feel.Key else Feel.Lift); sends += if (enter) 1 else 3; sent++; send(enter) }
                 }
@@ -405,8 +430,9 @@ private fun AgainChip(text: String, label: String, icon: ImageVector?, mono: Boo
 
 /** The line between the buttons: how much there is of a long message, how far its files are, or what holding the button does. */
 @Composable
-private fun Said(text: String, lines: Int, progress: Float?, files: Int, ready: Boolean, modifier: Modifier) {
+private fun Said(text: String, lines: Int, progress: Float?, shrinking: Boolean, files: Int, ready: Boolean, modifier: Modifier) {
     val words = when {
+        progress != null && shrinking -> "Making photos smaller, ${(progress * 100).toInt()}%"
         progress != null -> "Sending ${if (files == 1) "1 file" else "$files files"}, ${(progress * 100).toInt()}%"
         lines > 5 || text.length > 280 -> "${count(lines, "line")}, ${"%,d".format(text.length)} characters"
         ready && sends < 4 -> "Hold to leave out Return"

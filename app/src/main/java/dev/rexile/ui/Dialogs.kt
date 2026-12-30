@@ -54,6 +54,7 @@ fun Dialogs(c: Controller) {
         RexDialog({ c.confirm = null }, q.title, q.text, icon = confirmIcon(q), confirm = q.button, danger = q.danger, onConfirm = { c.confirm = null; q.run() })
     }
     c.ask?.let { q -> TextDialog(q.title, q.value, q.hint, q.button, { c.ask = null }, number = q.number, onDone = q.onDone) }
+    c.photoAsk?.let { PhotoDialog(it) }
     Picker(c)
     val active by c.graph.activeWindow.collectAsStateWithLifecycle()
     if (active !== c) return
@@ -67,6 +68,14 @@ fun Dialogs(c: Controller) {
 
     val stopped by c.graph.sshPrompts.starts.questions.collectAsStateWithLifecycle()
     stopped.firstOrNull()?.let { StartRex(it) }
+}
+
+@Composable
+private fun PhotoDialog(ask: PhotoAsk) {
+    var smaller by remember(ask) { mutableStateOf(false) }
+    RexDialog(
+        { ask.answer.complete(null) }, if (ask.files == 1) "Send this photo?" else "Send ${ask.files} files?", ask.problem, Glyphs.Image, "Send", onConfirm = { ask.answer.complete(smaller) },
+    ) { PhotoSize(ask.photos, ask.files, smaller) { smaller = it } }
 }
 
 /** The questions come from all over the app, and what the button says is what they're about. */
