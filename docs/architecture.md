@@ -159,7 +159,7 @@ and the server is only started if that's where it would listen.
 | SSH socket search | One command per login, or one at a time while a server starts, with at most 64 KiB of output read and 20 seconds in all. Its errors are discarded. The channels that carry data have none of these limits. |
 | Terminal history | Restored page by page behind the first screen, and compressed as it arrives. The server's own limit of about 64 MiB of pages applies here too. Each screen keeps its newest 48 MiB of images, and older ones are skipped without storing them. |
 | Session list | Keep one previous snapshot per displayed host. Rebuild a tab when it or any of its panes changes. Forget rows when their tabs leave the list. |
-| Cached resources | Eight terminal font families, 4 MiB of notification artwork and up to six warm terminals (two on low-RAM devices). Active panes stay open. Android trim callbacks release idle terminals and cached artwork. |
+| Cached resources | Eight terminal font families, 4 MiB of notification artwork and up to six warm terminals (two on low-RAM devices). Active panes stay open. Android trim callbacks release idle terminals and cached artwork. Closing terminals that received 1 MiB or more between them also asks malloc for its free memory, which jemalloc keeps. |
 
 Keep all bytes, key events and requests that change server state in order. Combine disposable updates
 such as redraws, transfer progress and animated titles. A fresh connection reads authoritative state.

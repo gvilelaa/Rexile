@@ -1015,10 +1015,19 @@ JNI(void, nWriteLocal)(JNIEnv* env, jobject, jlong h, jbyteArray data) {
 }
 
 JNI(void, nFree)(JNIEnv*, jobject, jlong h) {
-  const bool large = T(h)->received > (4u << 20);
+  // What the terminals closed since the last purge had received. Several modest ones leave as much behind as a large one.
+  static std::atomic<uint64_t> closed{0};
+  static std::mutex purging;
+  const uint64_t received = T(h)->received;
   delete T(h);
-  // Android 10 keeps what was freed for the next allocation, which can be all the images of a closed pane.
-  if (large) mallopt(M_PURGE, 0);
+  // Android 10 and some later phones keep what was freed for the next allocation, which can be all the images of a closed
+  // pane. Previews and other copies receive nothing, so the UI thread never waits here.
+  if (received && closed.fetch_add(received) + received >= (1u << 20)) {
+    // jemalloc ignores a purge during another, and would keep what this thread has just freed.
+    std::lock_guard<std::mutex> l(purging);
+    closed = 0;
+    mallopt(M_PURGE, 0);
+  }
 }
 
 JNI(void, nSetNonce)(JNIEnv* env, jobject, jlong h, jstring nonce) {

@@ -84,6 +84,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `StorageTest` | Migrations, interrupted writes, retry, SSH keys that outlive a failed write, a lost list or a broken Keystore, insufficient space and cleanup of failed downloads |
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent, slow and [large](#large-histories) histories, saved layouts and recovery from partial and full network loss |
 | `BackgroundTrafficTest` | What each host costs in bytes off screen, on opening, after drops and on coming back. [Skipped](#background-traffic) without `traffic`. |
+| `TerminalMemoryTest` | That terminals, decoders, buffers and images all go when panes close, during a restore, a turn or with a second window too. See [memory after closing](#memory-after-closing). Needs a debug build. |
 | `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |
 | `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
 | `JourneyCostTest` | Frames, waits and memory of [everyday use](#everyday-use-on-a-device) on a real screen, and the way [from a key to its echo](#from-a-key-to-its-echo). Skipped without `journeys` or `typing`. |
@@ -261,6 +262,44 @@ The `android` lines are from `TrafficStats`, for the whole app. They count IP an
 that goes through the relay twice, because Android includes loopback. Compare them only with `trafficDirect=true`. Neither
 sees the TCP keep-alives that a Rex server sends every 15 seconds, since the emulator and `adb reverse` end TCP on the
 computer. `ss -tino 'sport = :7401'` there shows them.
+### Memory after closing
+
+Three things keep memory in use after a pane closes, and only one of them is a leak. `TerminalMemoryTest` tells them apart.
+It opens and closes batches of small and large panes, with and without images, some before their history is there, and
+then the windows of the app itself with turns, resizes and a second window. The windows need an app without hosts.
+
+```sh
+adb shell am instrument -r -w -e rexServer http://10.0.2.2:7399 -e memoryRounds 5 \
+  -e class dev.rexile.TerminalMemoryTest dev.rexile.debug.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s COST:I
+```
+
+| What the `COST` lines show | What it is |
+| `owners` up to six (two on low-RAM devices) in `kept`, and the same after any number of panes | The terminals that the app keeps ready. They have no time limit. Their decoder threads (`pumps`) stop a minute after the pane is left, when the server would no longer resume. |
+| `owners`, `terminals`, `decoders`, `blocks` or `mapped` above zero in `closed` | A leak. If it grows with each round, that's how much each one costs. The test fails. |
+| All of those at zero, and `free` and `[malloc=…]` high | Memory that malloc holds although nobody uses it. A purge gives it back. |
+| `allocated` grows while the library’s own numbers stay at zero | Not a terminal’s. Android’s runtime fills caches for the first few hundred panes, so look for a plateau before looking for a leak. |
+
+The counts are exact. In debug builds the linker sends the library’s calls to malloc, `mmap` and Ghostty through
+[`counts.cpp`](../app/src/main/cpp/counts.cpp), so a release has none of it. `large` counts blocks of 1 MiB and more:
+images, and a buffer or two of each stream until it stops. PSS alone proves nothing: compare it only when the counts are back at zero.
+
+`-e memoryMalloc true` also runs `whatMallocKeeps`, which compares closing with and without a purge and with malloc’s two decay
+times. It asserts nothing, because the answer depends on the phone: Android 11 and later come with Scudo (`scudo=true`), but some
+phones, such as the Galaxy S20 FE on Android 13, still have jemalloc like Android 10.
+
+To see who holds memory that isn’t the library’s, record a heap profile while the batches run. This works with a debug build on a
+retail phone, from Android 11 on. Open the file in [Perfetto](https://ui.perfetto.dev).
+
+```sh
+adb shell perfetto --txt -c - -o /data/misc/perfetto-traces/heap <<'END'
+buffers { size_kb: 65536 }
+data_sources { config { name: "android.heapprofd" heapprofd_config {
+  sampling_interval_bytes: 1024 process_cmdline: "dev.rexile.debug" shmem_size_bytes: 16777216 block_client: true } } }
+duration_ms: 150000
+END
+adb exec-out cat /data/misc/perfetto-traces/heap > heap.pftrace
+```
 
 ### Compare builds
 

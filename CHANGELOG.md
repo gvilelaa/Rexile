@@ -49,6 +49,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - What you type while the connection is away is sent only if the terminal is still as you left it. Otherwise nothing is sent, and your text waits in the composer. Answers to questions no longer wait for the connection.
 - A terminal with a long history no longer starts over again and again on a slow connection.
 - Terminals with many images no longer freeze for a minute or more while their history loads, and closing one gives its memory back on Android 10.
+- Closing several terminals at once gives their memory back on Android 10 and on some newer phones.
 - Finding the Rex socket over SSH no longer crashes or hangs the app when the server refuses the command, prints without end or never answers. The error says what to do.
 - Progress bars stay for as long as the program reports them, instead of vanishing when it starts another program or while the app is still connecting.
 - A server that stops answering during an SSH sign-in is no longer reported as a refusal, and Rexile tries again.
