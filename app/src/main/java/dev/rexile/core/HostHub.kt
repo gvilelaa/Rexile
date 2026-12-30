@@ -1508,7 +1508,11 @@ class HostHub(
     fun resizeLayer(sessionId: String, layerId: String, b: Rect4) = post("session.resize_layer") {
         put("session_id", sessionId)
         put("layer_id", layerId)
-        putJsonArray("bounds") { listOf(b.x, b.y, b.w, b.h).forEach { add(it) } }
+        // The server refuses what sticks out by a hair, as the sum of two rounded numbers can.
+        fun even(v: Float) = kotlin.math.round(v.coerceIn(0f, 1f) * 1e5) / 1e5
+        val x = even(b.x)
+        val y = even(b.y)
+        putJsonArray("bounds") { listOf(x, y, minOf(even(b.w), 1 - x), minOf(even(b.h), 1 - y)).forEach { add(it) } }
     }
 
     suspend fun minimize(sessionId: String, layerId: String, on: Boolean) = call("session.set_layer_state") {

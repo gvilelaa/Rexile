@@ -11,6 +11,14 @@ const val TUNNEL_DIAL = "com.superlogical.tunnel.dial"
 
 /** A fraction of the window: x, y, width, height. */
 data class Rect4(val x: Float, val y: Float, val w: Float, val h: Float) {
+    /** Where this part of [from] goes when all of that becomes [to]. */
+    fun along(from: Rect4, to: Rect4): Rect4 {
+        if (from == to || from.w <= 0f || from.h <= 0f) return this
+        val kx = to.w / from.w
+        val ky = to.h / from.h
+        return Rect4(to.x + (x - from.x) * kx, to.y + (y - from.y) * ky, w * kx, h * ky)
+    }
+
     companion object {
         val Full = Rect4(0f, 0f, 1f, 1f)
         fun of(a: JsonArray): Rect4 =
@@ -32,6 +40,8 @@ data class Pane(
     val hostId: String? = null,
     val isTerminal: Boolean = creator == TERMINAL,
     val unavailable: String? = null,
+    /** Its whole floating layer, which can have splits of its own. That's what moves and gets another size. */
+    val bounds: Rect4 = rect,
 ) {
     val displayName: String? get() = when (flavor) {
         BROWSER_FLAVOR -> "Files"
@@ -79,7 +89,6 @@ private fun parseTab(w: JsonObject): Tab {
         layer.obj("layout")?.let { collectRects(it, rects) }
         layer.arr("blocks").objects().map { b ->
             val id = b.str("block_id").orEmpty()
-            val r = rects[id] ?: Rect4.Full
             Pane(
                 blockId = id,
                 label = b.str("label").orEmpty(),
@@ -90,7 +99,9 @@ private fun parseTab(w: JsonObject): Tab {
                 isTerminal = if ("ui" in b) b.arr("ui").any { it == kotlinx.serialization.json.JsonPrimitive("terminal") }
                     else b.str("creator_name") == TERMINAL,
                 unavailable = b.obj("availability")?.let { a -> plainText(a.str("message") ?: a.str("reason") ?: "Block unavailable") },
-                rect = Rect4(bounds.x + r.x * bounds.w, bounds.y + r.y * bounds.h, r.w * bounds.w, r.h * bounds.h),
+                // A fraction of the window already, also in a floating layer.
+                rect = rects[id] ?: bounds,
+                bounds = bounds,
                 layerId = layer.str("layer_id").orEmpty(),
                 floating = floating,
                 minimized = layer.str("state") == "minimized",

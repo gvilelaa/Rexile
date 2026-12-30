@@ -78,7 +78,7 @@ class ProtocolTest {
                 """{"session_id":"session:a","label":"work","revision":7,"active_window_id":"window:1","future":true,"windows":[{"window_id":"window:1","label":"x","focused_block_id":"block:2",
                 "layers":[{"layer_id":"layer:1","kind":"tiled","bounds":[0,0,1,1],"layout":{"rect":[0,0,1,1],"split_id":"s","split":{"direction":"horizontal","before":{"rect":[0,0,0.5,1],"block_id":"block:1"},"after":{"rect":[0.5,0,0.5,1],"block_id":"block:2"}}},
                 "blocks":[{"block_id":"block:1","label":"a","creator_name":"com.superlogical.terminal"},{"block_id":"block:2","label":"b","creator_name":"com.superlogical.terminal","owner":"client:9"}]},
-                {"layer_id":"layer:2","kind":"floating","bounds":[0.2,0.2,0.5,0.5],"state":"minimized","layout":{"rect":[0,0,1,1],"block_id":"block:3"},"blocks":[{"block_id":"block:3","creator_name":"com.superlogical.terminal"}]}]}]}""",
+                {"layer_id":"layer:2","kind":"floating","bounds":[0.2,0.2,0.5,0.5],"state":"minimized","layout":{"rect":[0.2,0.2,0.5,0.5],"block_id":"block:3"},"blocks":[{"block_id":"block:3","creator_name":"com.superlogical.terminal"}]}]}]}""",
             ),
         )
         val tab = v.tabs.single()
@@ -88,6 +88,30 @@ class ProtocolTest {
         assertEquals("block:2", tab.primary?.blockId)
         assertTrue(tab.panes[2].floating && tab.panes[2].minimized)
         assertEquals(0.2f, tab.panes[2].rect.x)
+    }
+
+    /** The rects are fractions of the window, as Rex 1.0.1 sends them, and not of the layer. */
+    @Test fun readsFloatingPanesWhereTheyAre() {
+        fun block(id: String) = """{"block_id":"$id","creator_name":"com.superlogical.terminal"}"""
+        val v = parseSessionView(
+            json(
+                """{"session_id":"s","windows":[{"window_id":"w","layers":[
+                {"layer_id":"one","kind":"floating","bounds":[0.15,0.15,0.7,0.7],"layout":{"rect":[0.15,0.15,0.7,0.7],"block_id":"a"},"blocks":[${block("a")}]},
+                {"layer_id":"three","kind":"floating","bounds":[0.2,0.1,0.6,0.5],"layout":{"rect":[0.2,0.1,0.6,0.5],"split":{"split_id":"x","direction":"horizontal","ratio":0.25,
+                "before":{"rect":[0.2,0.1,0.15,0.5],"block_id":"b"},"after":{"rect":[0.35,0.1,0.45,0.5],"split":{"split_id":"y","direction":"vertical","ratio":0.5,
+                "before":{"rect":[0.35,0.1,0.45,0.25],"block_id":"c"},"after":{"rect":[0.35,0.35,0.45,0.25],"block_id":"d"}}}}},"blocks":[${block("b")},${block("c")},${block("d")}]}]}]}""",
+            ),
+        )
+        val (a, b, c, d) = v.tabs.single().panes
+        assertEquals(Rect4(0.15f, 0.15f, 0.7f, 0.7f), a.rect)
+        assertEquals(a.rect, a.bounds)
+        assertEquals(listOf(Rect4(0.2f, 0.1f, 0.15f, 0.5f), Rect4(0.35f, 0.1f, 0.45f, 0.25f), Rect4(0.35f, 0.35f, 0.45f, 0.25f)), listOf(b, c, d).map { it.rect })
+        for (p in listOf(b, c, d)) assertEquals(Rect4(0.2f, 0.1f, 0.6f, 0.5f), p.bounds)
+        // Half as wide and further down, all of it moves along.
+        val to = Rect4(0.5f, 0.4f, 0.3f, 0.5f)
+        val at = d.rect.along(d.bounds, to)
+        for ((want, got) in listOf(0.575f to at.x, 0.65f to at.y, 0.225f to at.w, 0.25f to at.h)) assertEquals(want, got, 1e-5f)
+        assertEquals(d.rect, d.rect.along(d.bounds, d.bounds))
     }
 
     @Test fun blockedBeatsWorking() {

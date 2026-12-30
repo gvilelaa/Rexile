@@ -212,12 +212,13 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
         tab.panes.filter { it.isTerminal && !it.minimized }.sortedBy { it.floating }.forEach { p ->
             key(p.blockId) {
                 val on = p.blockId == focused
-                val r = moved[p.layerId] ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
+                val r = moved[p.layerId]?.let { p.rect.along(p.bounds, it) } ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
                 val shape = RoundedCornerShape(if (p.floating) 16.dp else 11.dp)
                 val shown = st
                 val info = shown.blocks[p.blockId]
                 val program = Programs.find(info)
-                val rect by rememberUpdatedState(r)
+                // The whole window moves, with every pane that's in it.
+                val rect by rememberUpdatedState(moved[p.layerId] ?: p.bounds)
                 val back = Color(LocalTermTheme.current.background)
                 val line by animateColorAsState(if (on && !sliding) edge else rx.strokeSubtle, if (settings.activeEdgeMotion == EdgeMotion.Fade) moving(Motion.tint()) else snap(), label = "edge")
                 val paneWidth = w * r.w
@@ -312,7 +313,7 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
             }
         }
         if (sliding) tab.panes.firstOrNull { it.blockId == focused && !it.minimized }?.let { p ->
-            val r = moved[p.layerId] ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
+            val r = moved[p.layerId]?.let { p.rect.along(p.bounds, it) } ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
             val spec = if (live.ratios.isNotEmpty() || p.layerId in moved) snap<Float>() else moving(spring(0.9f, Spring.StiffnessMedium))
             val x by animateFloatAsState(r.x, spec, label = "edge x")
             val y by animateFloatAsState(r.y, spec, label = "edge y")
