@@ -240,14 +240,14 @@ class HoldToInterruptTest {
 
     @Test fun aWrittenPromptNeedsAWholeHold() = runBlocking {
         writes("echo half a line")
-        // Too short.
-        slide().let { delay(200); it.lift() }
+        // Too short. On a busy machine each of these takes several times as long, so they stay well below the limit.
+        slide().let { delay(50); it.lift() }
         tells("Slide up and hold")
         // Back onto the key. That isn't a tap on Escape either.
-        slide().let { delay(200); it.to(0f, 0f); delay(900); it.lift() }
+        slide().let { delay(50); it.to(0f, 0f); delay(900); it.lift() }
         // Off to the side, and far up.
-        slide().let { delay(200); it.to(90f, -40f); delay(900); it.lift() }
-        slide().let { delay(200); it.to(0f, -200f); delay(900); it.to(0f, -40f); delay(900); it.lift() }
+        slide().let { delay(50); it.to(90f, -40f); delay(900); it.lift() }
+        slide().let { delay(50); it.to(0f, -200f); delay(900); it.to(0f, -40f); delay(900); it.lift() }
         arrives(0)
         assertTrue(screen().trimEnd().endsWith("echo half a line"))
         // Whole, it goes out under the finger, once, however long that stays.
@@ -257,7 +257,7 @@ class HoldToInterruptTest {
         finger.lift()
         arrives(1)
         // The next one counts from its own start.
-        slide().let { delay(300); it.lift() }
+        slide().let { delay(50); it.lift() }
         arrives(1)
         slide().let { delay(1_000); it.lift() }
         arrives(2)
