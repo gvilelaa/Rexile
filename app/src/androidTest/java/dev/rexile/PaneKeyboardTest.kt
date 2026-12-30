@@ -20,6 +20,7 @@ import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
 import dev.rexile.term.CellMetrics
+import dev.rexile.term.Links
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TerminalView
 import dev.rexile.ui.Controller
@@ -45,7 +46,7 @@ class PaneKeyboardTest {
     private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
 
     /** The rows of the grid that are in view, the cursor's row, how many there are, and where they're drawn. */
-    private data class Seen(val rows: IntRange, val cursor: Int, val all: Int, val top: Float, val cell: Float) {
+    private data class Seen(val rows: IntRange, val cursor: Int, val all: Int, val top: Float, val cell: Float, val text: String) {
         fun middle(row: Int) = top + (row + 0.5f) * cell
     }
 
@@ -91,7 +92,7 @@ class PaneKeyboardTest {
                 val top = field<Float>("gridTop") + field<Float>("shift") * field<Float>("scale")
                 val first = kotlin.math.ceil((-top / cell).toDouble() - 0.01).toInt().coerceAtLeast(0)
                 val last = kotlin.math.floor((v.height - top) / cell + 0.01).toInt().coerceAtMost(f.rows) - 1
-                Seen(first..last, f.cursorY, f.rows, top, cell)
+                Seen(first..last, f.cursorY, f.rows, top, cell, Links.screenText(f, field<NativeTerminal?>("painterFor")))
             }
         }
 
@@ -338,7 +339,7 @@ class PaneKeyboardTest {
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) MotionEvent.obtain(at, at + 40, action, 200f, seen.middle(row), 0).let { v.dispatchTouchEvent(it); it.recycle() }
         }
         delay(1_000)
-        val text = main { v.createAccessibilityNodeInfo().text.toString() }
+        val text = seen().text
         val hit = Regex("\\^\\[\\[<0;\\d+;(\\d+)M").find(text)?.groupValues?.get(1)?.toInt()
         Log.i("KEYS", "tapped row ${row + 1}, the program heard $hit")
         assertEquals("The program's row", row + 1, hit)
