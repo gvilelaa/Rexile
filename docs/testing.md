@@ -94,6 +94,20 @@ The screenshots go in the debug app’s cache. Use a test computer with syntheti
 `SshTest` is skipped unless you run `scripts/test-ssh.sh REX_SOCKET` and pass the arguments it prints to the
 instrumentation.
 
+### Tailscale routes
+
+Use a physical phone and a test tailnet for these manual checks. The local `BridgeTest` fixture
+only exercises the embedded bridge lifecycle.
+
+1. Connect the Android Tailscale app and leave **Use Built-in Tailscale** off. Pair with the
+   test server and open a shell. For a web address, check that Diagnostics shows **Direct**.
+2. Disconnect the Android VPN. Enable the built-in node and sign in. Give that device access
+   to the same server, reconnect to its full `.ts.net` address and check for **Built-in Tailscale**.
+3. Repeat with an SSH login on each route. Diagnostics shows **SSH** for both.
+   Confirm the source device on the tailnet when testing access rules.
+
+See [setup instructions](getting-started.md#with-tailscale) for the two sign-in paths.
+
 ### Background alerts
 
 Use an empty debug install with notification permission, and add this to the command:

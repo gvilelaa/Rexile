@@ -25,29 +25,43 @@ replay the steps from **Settings > Setup Guide**.
 
 | If you have… | Choose |
 | --- | --- |
-| A tailnet | [Scan the code](#with-tailscale) |
+| Tailscale already connected on Android | [Use the Tailscale app](#use-the-tailscale-app) |
+| A tailnet and no Android VPN slot to spare | [Use built-in Tailscale](#use-built-in-tailscale) |
 | An SSH login on the computer running Rex | [SSH](#with-ssh) |
 | A Rex URL or a reverse proxy | [Address](#with-an-address) |
 
 ### With Tailscale
 
-Use this route if the computer is on a tailnet. Rexile can join it as a separate device.
+Both options use the same Rex pairing code. On the computer running Rex, run the following.
 
-1. On the server:
+```sh
+rex server tailscale on
+rex server tailscale pair
+```
 
-   ```sh
-   rex server tailscale on
-   rex server tailscale pair
-   ```
+Choose how the phone reaches the tailnet below. For either option, **Scan the code** reads a QR code,
+**From a picture** reads a screenshot and **Paste a link instead** accepts the pairing link.
+You can also enter the server’s tailnet URL under **Address** or use **SSH** with a tailnet hostname
+such as `you@studio.example.ts.net`.
 
-2. In Rexile, tap **Scan the code**. A code from Rex connects right away. One with any other web address asks first.
-   Without a camera at hand, **From a picture** reads a screenshot of the code, and **Paste a link instead** takes the
-   link itself.
-3. If the phone isn't on your tailnet yet, Rexile offers to sign in to its built-in Tailscale. It needs neither the
-   Tailscale app nor Android's VPN.
+#### Use the Tailscale app
 
-The built-in Tailscale joins as a device of its own. If your tailnet has custom access rules, they have to let it reach
-the server.
+1. Open Tailscale on Android and connect to the tailnet that can reach your computer.
+2. In Rexile, leave **Settings > Tailscale > Use Built-in Tailscale** off.
+3. Scan the code. If Rexile offers a separate sign-in, tap **I use the Tailscale app**.
+
+The connection uses your phone’s existing Tailscale identity. Keep the Android Tailscale connection
+active for as long as you need access, including for [background alerts](user-guide.md#alerts).
+
+#### Use built-in Tailscale
+
+1. Scan the code in Rexile and sign in to Tailscale when prompted. If you already finished setup,
+   enable **Settings > Tailscale > Use Built-in Tailscale**.
+2. Complete sign-in in your browser and return to Rexile. If your tailnet requires approval,
+   ask an administrator to approve the new device.
+
+Only Rexile uses this node. It has its own identity and access rules, even when you use the same account
+in the Android Tailscale app. Android’s VPN slot stays available for another VPN.
 
 ### With SSH
 

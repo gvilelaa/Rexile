@@ -10,6 +10,7 @@ and select the corresponding version tag in GitHub’s branch menu.
 | I want to… | Start here |
 | --- | --- |
 | Try the demo or connect a computer | [Install and pair](getting-started.md) |
+| Choose how to reach a tailnet | [Android Tailscale app](getting-started.md#use-the-tailscale-app) · [Built-in Tailscale](getting-started.md#use-built-in-tailscale) |
 | Find a session, answer an agent or send a file | [User guide](user-guide.md) |
 | Jump straight to a command or setting | [Palette shortcuts](user-guide.md#key-bindings-the-palette-and-remote-control) |
 | Get alerts while the app is in the background | [Notification settings](user-guide.md#alerts) |

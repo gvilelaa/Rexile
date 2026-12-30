@@ -46,6 +46,9 @@ Tailscale, JSch or another library go to that project, but do say so here if Rex
 
 ### What it can't protect
 
+- **Tailnet identity.** The Android Tailscale app and Rexile’s built-in node can have different access
+  permissions. [Choose the intended route](docs/getting-started.md#with-tailscale) and check which
+  device has access to the server.
 - **Plain HTTP on an open network.** `http://` is allowed because Rex uses it inside tailnets, which encrypt the traffic
   themselves. Anywhere else, use HTTPS, SSH or Tailscale.
 - **A server you don't trust.** Whoever runs the server sees what you type and send there.

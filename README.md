@@ -22,8 +22,9 @@
 </div>
 
 Rexile is an open-source Android client for **Rex**, the terminal workspace by Superlogical.
-Connect over SSH, built-in Tailscale or HTTPS to use the shells, editors and coding agents already
-running on your computer. Ghostty’s `libghostty-vt` powers the terminal on your device.
+Connect over SSH, HTTPS or Tailscale to use the shells, editors and coding agents already running
+on your computer. Use the Tailscale app for Android or sign in directly inside Rexile.
+Ghostty’s `libghostty-vt` powers the terminal on your device.
 
 Start a refactor with **Claude Code** or **OpenAI Codex** at your desk. When the agent asks to run
 a command, review it on your phone. Open the same pane to inspect the diff, send a follow-up
@@ -65,9 +66,15 @@ rex server tailscale on
 rex server tailscale pair
 ```
 
-Tap **Scan the code** in Rexile. If prompted, sign in to your tailnet. The built-in Tailscale node
-joins as a separate device, so you can connect without installing the Tailscale app or using Android’s
-VPN slot. If your tailnet restricts new devices, allow the Rexile node to reach the server.
+The same code works with either connection. Tap **Scan the code** in Rexile.
+
+| How you reach the tailnet | What to do on Android |
+| --- | --- |
+| **Tailscale app** | Connect the phone to your tailnet in Tailscale first. Leave **Use Built-in Tailscale** off in Rexile. If prompted, tap **I use the Tailscale app**. |
+| **Built-in Tailscale** | Sign in from Rexile. It joins as a separate device and leaves Android’s VPN slot free. Allow this device to reach the server if your tailnet restricts access. |
+
+Already have the server’s tailnet URL? Enter it under **Address**. Both routes also support
+[SSH over Tailscale](docs/getting-started.md#with-tailscale).
 
 ### Connect over SSH
 
@@ -277,9 +284,9 @@ flowchart LR
     UI --> View["Android terminal view"]
     View --> VT["libghostty-vt via JNI"]
     Core --> Route{"Connection"}
-    Route -->|Direct| Server["Rex server"]
+    Route -->|"Android network or Tailscale app"| Server["Rex server"]
     Route -->|SSH| Server
-    Route -->|Tailscale| Bridge["Go · tsnet"]
+    Route -->|"Built-in Tailscale"| Bridge["Go · tsnet"]
     Bridge --> Server
 ```
 

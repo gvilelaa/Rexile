@@ -167,9 +167,15 @@ To get alerts when Rexile isn't open:
 
 | Way in | Good for |
 | --- | --- |
-| Built-in Tailscale | Any network, with no VPN and no Tailscale app. Also works with your own control server. |
+| Tailscale app for Android | Reuse the phone’s active VPN and existing tailnet identity. Leave **Use Built-in Tailscale** off. |
+| Built-in Tailscale | Connect only Rexile as a separate device, leaving Android’s VPN slot free. Supports a custom control server. |
 | SSH | Servers you already reach by SSH. Supports jump hosts, SOCKS5 and HTTP proxies, imported keys, a P-256 or P-384 key in Android Keystore, and servers that ask for a code or send a link to approve the login. |
 | HTTPS or HTTP | A local network, a VPN you already use or a reverse proxy. |
+
+To switch routes, open **Settings > Tailscale**. Turn **Use Built-in Tailscale** off to use the Android
+app’s VPN, or turn it on and sign in to use Rexile’s own node. Reconnect the host in Diagnostics.
+The same [pairing code, tailnet URL or SSH login](getting-started.md#with-tailscale) works with either
+route if the corresponding device has access.
 
 A host can have several addresses, tried in order. Settings suggests hosts that a connected server knows and this phone
 doesn't.

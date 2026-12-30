@@ -11,6 +11,9 @@ messages and files you send. Activity detection runs on the phone.
 | Tailscale's servers, or your own control server | Only with the built-in Tailscale on. Its log upload is off unless you turn it on. |
 | A web page | When you open a link |
 
+If you use the Android Tailscale app, it manages the VPN connection, sign-in and device identity.
+Rexile uses Android’s network connection. The built-in node has separate state and log settings.
+
 [Tailscale's privacy policy](https://tailscale.com/privacy-policy) covers its service.
 
 ## What's stored on the phone

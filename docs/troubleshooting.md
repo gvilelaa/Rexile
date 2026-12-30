@@ -7,16 +7,20 @@ After changing the connection settings, tap **Reconnect** to retry immediately.
 
 ## Connecting
 
-### The tailnet blocks this phone
+### Tailscale works on my phone but Rexile cannot connect
 
-The built-in Tailscale is a device of its own, apart from the Tailscale app. If your tailnet has custom access rules, let
-that device reach the server. The error names the device, its address and the port, and **Access rules** opens the page to
-change them.
+Check **Settings > Tailscale > Use Built-in Tailscale**. The two routes use different devices on
+the tailnet, so approving one does not grant the other access.
 
-### The phone signed in to Tailscale but can't join
+- **Using the Android Tailscale app** — Leave the switch off. Connect the app to the correct tailnet
+  and make sure its VPN includes Rexile. Tap **I use the Tailscale app** if setup offers sign-in.
+  Diagnostics can show **Direct** for a web address because Android handles the VPN.
+- **Using built-in Tailscale** — Turn the switch on. Check the account, device name and address in
+  Rexile’s Tailscale settings. If approval is required, approve that node in the
+  [admin console](https://login.tailscale.com/admin/machines).
 
-If your tailnet requires device approval, approve Rexile’s node in the
-[admin console](https://login.tailscale.com/admin/machines).
+Check the tailnet rules for the device you chose, the server and the destination port.
+Then tap **Reconnect** in Diagnostics. See [both setup paths](getting-started.md#with-tailscale).
 
 ### "This address answered with HTTP …, so it isn't a Rex server"
 

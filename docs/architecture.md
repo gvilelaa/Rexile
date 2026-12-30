@@ -100,16 +100,18 @@ sequenceDiagram
 
 ## Routes
 
-`Router` turns an address into a `Route`: a URL and an OkHttp client that knows how to get there. The code above it never
-learns which kind it has.
+[`Router`](../app/src/main/java/dev/rexile/net/Router.kt) builds an OkHttp client for each route.
+The transport label describes what Rexile opens. Android can route the underlying connection through a VPN.
 
-- **Direct** uses the phone's own network.
-- **Built-in Tailscale** goes through a SOCKS5 proxy that `tsbridge` opens on loopback, with credentials. It never touches
-  Android's VPN or routes.
-- **SSH** opens a channel to the Rex socket and presents it to OkHttp as a socket. It can go through the built-in
-  Tailscale too.
+- **Direct** uses Android networking and DNS. This includes the Tailscale app’s VPN when it routes
+  the destination for Rexile. A tailnet URL can therefore appear as **Direct** in Diagnostics.
+- **Built-in Tailscale** uses an authenticated loopback SOCKS5 proxy provided by `tsbridge`.
+  Rexile requests it for recognized tailnet addresses, including fully qualified `.ts.net` names
+  and Tailscale IPs. If the proxy is unavailable, the router uses Android networking.
+- **SSH** opens a channel to the remote Rex socket. The SSH transport can use either the phone’s
+  VPN or the built-in proxy. Diagnostics labels the route **SSH** in both cases.
 
-Names are resolved on the far side, because a tailnet or SSH name means nothing on the phone.
+See [Tailscale setup](getting-started.md#with-tailscale) for the two device identities.
 
 ## Keeping work bounded
 
