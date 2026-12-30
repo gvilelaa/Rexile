@@ -2,7 +2,7 @@
 
 Start with `/llms.txt` and `/api/help` on the target server. These notes describe behavior observed
 with Rex 1.0.1 (API 31) and 1.1.0-preview.4 (API 69). Check the negotiated revision in
-**Settings > Developer > Diagnostics** and compare it with the [compatibility matrix](parity.md).
+**Settings > Developer > Diagnostics** and compare it with the [compatibility matrix](compatibility.md).
 
 [File transfers](#rexdatabytesv1) · [Tunnels](#tunnels) · [Terminal streams](#terminal-streams) ·
 [Agent status](#status-and-progress) · [Prompts](#prompts)

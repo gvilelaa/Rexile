@@ -232,7 +232,7 @@ Remote Control is off by default. See [bindings and remote control](docs/user-gu
 ## Compatibility
 
 Rexile negotiates the API revision each time it connects. These are the two Rex server versions
-covered by the [compatibility tests](docs/parity.md#verification-record).
+covered by the [compatibility tests](docs/compatibility.md#verification-record).
 
 | Capability | Rex 1.0.1 · API 31 | Rex 1.1.0-preview.4 · API 69 |
 | --- | --- | --- |
@@ -242,7 +242,7 @@ covered by the [compatibility tests](docs/parity.md#verification-record).
 | Send a prompt with Return | Separate paste and submit | One ordered operation |
 
 Relay pairing codes, audio passthrough, custom cursor shader files and graphical blocks without
-a terminal interface are still unsupported. See the [full compatibility matrix](docs/parity.md)
+a terminal interface are still unsupported. See the [full compatibility matrix](docs/compatibility.md)
 for platform differences and test limitations.
 
 ## Privacy and security

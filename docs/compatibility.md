@@ -51,10 +51,9 @@ every feature on intermediate builds. A server's policy, plugins and platform ca
 
 ### What the action check covers
 
-The live test
-`LiveServerTest.offersEveryActionWithItsArguments` checks all 128 identifiers against the app registry,
+`LiveServerTest.offersEveryActionWithItsArguments` checks 128 expected identifiers against the app registry,
 submits the action schemas to `client.keymap` and checks a returned schema through `client.inspect`.
-The test checks action registration. Individual workflows require separate UI tests.
+Individual workflows require separate UI tests.
 The [keyboard guide](https://www.superlogical.com/rex/docs/customize/keyboard-shortcuts) and
 [custom UI guide](https://www.superlogical.com/rex/docs/customize/custom-ui) cover the server side.
 

@@ -41,7 +41,7 @@ They cover addresses, the protocol, layouts, key bindings, suggestions, themes a
 ## Connected tests
 
 Use an isolated emulator. Gradle targets all attached devices by default. Set `ANDROID_SERIAL`
-to the emulator serial from `adb devices` or [target one class with adb](parity.md#reproduce-the-checks).
+to the emulator serial from `adb devices` or [target one class with adb](compatibility.md#reproduce-the-checks).
 
 Start the fixture in a separate terminal. It allows anonymous connections from the local machine,
 so use synthetic data and stop the process with Ctrl+C when finished.
@@ -139,7 +139,7 @@ missing permission can turn a test into an assumption skip (`-4`) even when the 
 
 ### One emulator, one class
 
-[Reproduce the checks](parity.md#reproduce-the-checks) shows how to use `am instrument` to pick a device, a server and a
+[Reproduce the checks](compatibility.md#reproduce-the-checks) shows how to use `am instrument` to pick a device, a server and a
 class.
 
 ## Screenshots

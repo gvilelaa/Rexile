@@ -2,7 +2,7 @@
 
 Use a **64-bit ARM phone or tablet running Android 10 or later**.
 For live sessions, [install Rex on your computer](https://www.superlogical.com/rex/docs/installation).
-See [tested server versions](parity.md#which-server-do-i-need) if you need file viewers or block shortcuts.
+See [tested server versions](compatibility.md#which-server-do-i-need) if you need file viewers or block shortcuts.
 
 ## 1. Install Rexile
 
