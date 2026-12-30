@@ -154,9 +154,12 @@ class StorageTest {
             assertTrue(root.delete() && root.mkdir())
             file.awaitSaved { it == "\"first\"" }
             assertEquals("first", JsonStore(file, "", scope) { String.serializer() }.value)
-            assertTrue(file.renameTo(File(root, "test.json.bak")))
-            assertEquals("first", JsonStore(file, "", scope) { String.serializer() }.value)
-            assertTrue(file.isFile)
+            // What Android 10 leaves of an interrupted write, under a name that no writer uses. The first save above
+            // can still be closing test.json, and that ends by deleting its .bak.
+            val interrupted = File(root, "interrupted.json")
+            file.copyTo(File(root, "interrupted.json.bak"))
+            assertEquals("first", JsonStore(interrupted, "", scope) { String.serializer() }.value)
+            assertTrue(interrupted.isFile)
             repeat(500) { i -> store.update { "changed $i" } }
             file.awaitSaved { it == "\"changed 499\"" }
             file.writeText("{broken")

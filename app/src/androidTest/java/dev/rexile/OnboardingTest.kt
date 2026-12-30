@@ -56,6 +56,17 @@ class OnboardingTest {
         error("Missing $text in $labels")
     }
 
+    private fun waitUntilGone(text: String) {
+        val until = SystemClock.uptimeMillis() + 6_000
+        while (SystemClock.uptimeMillis() < until) {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val root = automation.rootInActiveWindow
+            if (root?.packageName == context.packageName && match(root, text, exact = true) == null) return
+            SystemClock.sleep(100)
+        }
+        error("$text is still there")
+    }
+
     /** Scroll only the page or carousel that can reveal [text]. */
     private fun scrollTo(text: String, direction: AccessibilityNodeInfo.AccessibilityAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN): Unit = repeat(6) {
         SystemClock.sleep(400)
@@ -76,6 +87,25 @@ class OnboardingTest {
             node = checkNotNull(node.parent)
         }
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    /**
+     * Waits for the header of a terminal in half a screen. Android opens the keyboard with a new window. In the bottom half
+     * it leaves no room for the header until it's closed. In the top half it covers nothing, so the header stays and the
+     * key bar doesn't know that the keyboard is up.
+     */
+    private fun findHeader() {
+        labels.clear()
+        val until = SystemClock.uptimeMillis() + 6_000
+        while (SystemClock.uptimeMillis() < until) {
+            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            val root = automation.rootInActiveWindow?.takeIf { it.packageName == context.packageName }
+            if (root != null && match(root, "More actions", exact = true) != null) return
+            val hide = root?.let { match(it, "Hide keyboard", exact = true) }
+            generateSequence(hide) { it.parent }.firstOrNull { it.isClickable }?.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            SystemClock.sleep(100)
+        }
+        error("Missing the header in $labels")
     }
 
     private fun launch() = instrumentation.startActivitySync(
@@ -471,6 +501,8 @@ class OnboardingTest {
                     find("bin")
                     captureWorkspace("files")
                     type("/usr/bi")
+                    // The unfiltered list has a bin too, and its actions close when the filter arrives.
+                    waitUntilGone("Open this folder in a new tab")
                     find("bin")
                     click("Actions for bin")
                     click("Copy path")
@@ -481,9 +513,7 @@ class OnboardingTest {
                     }
                     val second = graph.activeWindow.first { it != null && it !== first }!!
                     try {
-                        // The keyboard stays up from the file search, and half a screen then has no room for the header.
-                        click("Hide keyboard")
-                        find("More actions")
+                        findHeader()
                         captureWorkspace("window")
                         instrumentation.runOnMainSync {
                             assertEquals(dev.rexile.ui.Screen.Sessions, first.current)
@@ -597,7 +627,7 @@ class OnboardingTest {
         open()
         click("Skip the tour")
         click("Address")
-        type("http://10.0.2.2:1")
+        type("http://127.0.0.1:1") // Refused at once, by the device itself.
         capture(opened!!, "address")
         click("Connect")
         find("Change the address")
@@ -649,14 +679,20 @@ class OnboardingTest {
             click("Continue")
             click("Wherever I am")
             click("Continue")
-            SystemClock.sleep(900)
-            val asking = automation.rootInActiveWindow?.packageName?.toString().orEmpty()
-            assumeTrue("Android no longer asks", asking.endsWith("permissioncontroller"))
-            // Use Android's actual refusal action. A global Back can dismiss a lingering keyboard instead.
-            val deny = automation.rootInActiveWindow?.findAccessibilityNodeInfosByViewId("$asking:id/permission_deny_button")
-                ?.firstOrNull { it.isVisibleToUser && it.isEnabled }
-            if (deny != null) assertTrue(deny.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            else assertTrue(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
+            // Use Android's actual refusal action. A global Back can dismiss a lingering keyboard instead. The package in
+            // the button's name isn't always the one that shows it.
+            fun refusal(node: AccessibilityNodeInfo): AccessibilityNodeInfo? =
+                if (":id/permission_deny" in node.viewIdResourceName.orEmpty() && node.isClickable && node.isVisibleToUser && node.isEnabled) node
+                else (0 until node.childCount).firstNotNullOfOrNull { i -> node.getChild(i)?.let(::refusal) }
+            var deny: AccessibilityNodeInfo? = null
+            val until = SystemClock.uptimeMillis() + 5_000
+            while (deny == null && SystemClock.uptimeMillis() < until) {
+                SystemClock.sleep(100)
+                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                deny = automation.rootInActiveWindow?.takeIf { it.packageName?.endsWith("permissioncontroller") == true }?.let(::refusal)
+            }
+            assumeTrue("Android no longer asks", automation.rootInActiveWindow?.packageName?.endsWith("permissioncontroller") == true)
+            assertTrue(checkNotNull(deny) { "No button refuses" }.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             find("Open Android’s settings")
             click("Continue")
             find("Make it yours")
