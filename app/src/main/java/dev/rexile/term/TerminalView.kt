@@ -296,7 +296,7 @@ class TerminalView(context: Context) : View(context) {
     fun configure(s: Settings, t: TermTheme, faces: TermTypefaces) {
         if (metrics?.faces === faces && settings == s && theme == t) return
         val rebuild = metrics == null || s.font != settings.font || s.fontSize != settings.fontSize || s.lineHeight != settings.lineHeight || metrics?.faces !== faces
-        val imeChanged = s.autocorrect != settings.autocorrect || s.incognito != settings.incognito
+        val imeChanged = s.textInput != settings.textInput || s.incognito != settings.incognito
         if (!s.smoothResize) endReflow()
         settings = s
         if (rebuild) metrics = CellMetrics(faces, s.fontSize * resources.displayMetrics.scaledDensity, s.lineHeight)
@@ -1697,8 +1697,11 @@ class TerminalView(context: Context) : View(context) {
      * The keyboard is told to start over, or it would send the word again.
      */
     fun commitTyping() {
-        input?.reset()
-        if (compose.isEmpty()) return
+        val open = input?.reset() == true
+        if (compose.isEmpty()) {
+            if (open) inputMethods.restartInput(this)
+            return
+        }
         val word = compose
         setCompose("")
         typeText(word)
@@ -1791,12 +1794,15 @@ class TerminalView(context: Context) : View(context) {
 
     override fun onCreateInputConnection(out: EditorInfo): InputConnection? {
         if (preview != null) return null
-        // Never a password field, not even for a password: Gboard pins a row of numbers over the letters on any of
-        // them. Asking it neither to suggest nor to learn keeps what's typed at a prompt out of its dictionary.
+        // Never a password field unless someone chose it, not even for a password: Gboard pins a row of numbers over the
+        // letters on any of them. Asking it neither to suggest nor to learn keeps what's typed at a prompt out of its dictionary.
         val secret = hidden || frame.passwordInput
+        val literal = settings.textInput == TextInput.Literal
         val text = InputType.TYPE_CLASS_TEXT
         out.inputType =
-            if (secret || !settings.autocorrect) text or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            // Without suggestions Gboard still turns two spaces into a full stop. In a password that shows it types what it's told.
+            if (literal) text or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            else if (secret || !settings.autocorrect) text or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             else text or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
         out.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_NONE or
             if (secret || settings.incognito) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0
@@ -1805,7 +1811,6 @@ class TerminalView(context: Context) : View(context) {
         out.initialSelStart = 0
         out.initialSelEnd = 0
         input?.retire()
-        val pending = compose
         return object : TerminalInput(
             this, !secret && settings.autocorrect, ::typeText,
             { jumpIfScrolled(); session?.key(KeyInput(it)) },
@@ -1815,7 +1820,7 @@ class TerminalView(context: Context) : View(context) {
                 if (mods.any || host?.inSequence == true) commitTyping()
             },
             { a, b, start, end -> inputMethods.updateSelection(this, a, b, start, end) },
-            ::pressReturn,
+            ::pressReturn, literal, compose,
         ) {
             override fun commitContent(content: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
                 if (flags and INPUT_CONTENT_GRANT_READ_URI_PERMISSION != 0 && runCatching { content.requestPermission() }.isFailure) return false
@@ -1846,10 +1851,7 @@ class TerminalView(context: Context) : View(context) {
                 }
                 return true
             }
-        }.also {
-            input = it
-            if (pending.isNotEmpty()) it.setComposingText(pending, 1)
-        }
+        }.also { input = it }
     }
 
     private fun setCompose(s: String) {

@@ -103,6 +103,9 @@ enum class PaneMotion { Snappy, Natural, Off }
 @Serializable
 enum class PinchPref { TextSize, Overview }
 
+/** What a terminal asks of Android's keyboard. Saved as two switches, which older versions can read. */
+enum class TextInput(val title: String) { Autocorrect("On"), NoSuggestions("Off"), Literal("Literal") }
+
 @Serializable
 enum class CloseLastTab { CloseSession, KeepSession }
 
@@ -210,6 +213,8 @@ data class Settings(
     val screenOnMinutes: Int = 15,
     // Keyboard
     val autocorrect: Boolean = true,
+    /** Counts while [autocorrect] is off. [textInput] reads both. */
+    val literalInput: Boolean = false,
     val incognito: Boolean = false,
     val keepKeyboardOpen: Boolean = true,
     val manualKeyboard: Boolean = false,
@@ -261,6 +266,10 @@ data class Settings(
     /** Actions run from the palette, newest first. */
     val recentActions: List<String> = emptyList(),
 ) {
+    val textInput get() = if (autocorrect) TextInput.Autocorrect else if (literalInput) TextInput.Literal else TextInput.NoSuggestions
+
+    fun withTextInput(t: TextInput) = copy(autocorrect = t == TextInput.Autocorrect, literalInput = t == TextInput.Literal)
+
     fun isPinned(hostId: String, tabId: String) = pinnedTabs.isNotEmpty() && "$hostId/$tabId" in pinnedTabs
 
     /** Keep pins through reconnects and undo. Bound old IDs left behind by tabs closed on other clients. */

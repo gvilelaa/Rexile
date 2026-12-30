@@ -208,7 +208,7 @@ class HideKeyboardTest {
         run("read -p 'Go on? [y/N] ' a; echo got-\$a", "[y/N]")
         after("An approval", false) { val i = ime(); i.type("y"); i.type("\n") }
         sees("\ngot-y")
-        // With nothing to learn the app has less reason to ask whether echo is off.
+        // The app asks whether echo is off even with nothing for the keyboard to learn.
         for (learns in listOf(true, false)) {
             graph.store.updateSettings { it.copy(autocorrect = learns) }
             keyboard()

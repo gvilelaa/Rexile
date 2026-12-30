@@ -81,7 +81,7 @@ internal val index = listOf(
 
     Found("On-screen keyboard", "keyboard", "virtual software typing"),
     Found("Hardware keyboard", "keyboard", "physical external bluetooth"),
-    Found("Autocorrect", "keyboard", "spelling predictive typing"),
+    Found("Autocorrect", "keyboard", "spelling predictive typing literal raw suggestions"),
     Found("Incognito Keyboard", "keyboard", "private learning gboard privacy"),
     Found("Keep Keyboard Open", "keyboard", "composer reopen"),
     Found("Open Keyboard Manually", "keyboard", "tap"),

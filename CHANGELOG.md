@@ -27,6 +27,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Select files across folders and review the quoted paths before inserting them. Transitions respect reduced motion.
 - Turn on **Hide Keyboard After Sending** in **Settings > Keyboard** to make room for the reply when you send a message or run a command. Shift on the key bar now also works with the keyboard’s own Enter.
 - Turn on **Return Starts a New Line** in **Settings > Keyboard** to write several lines to Codex, Claude Code, OpenCode and Pi. The key bar gets a key that sends.
+- **Autocorrect** has a third choice, **Literal**, which types exactly the keys you press. It’s for keyboards that turn two spaces into a full stop or change paths even with Autocorrect off.
 - **Hold to Send Ctrl+C** in **Settings > Keyboard** asks for a long press where Ctrl+C could clear what you’re writing. Running programs still stop at once.
 - **Hide Key Bar** in **Settings > Keyboard** gives the key bar’s row to the terminal while a hardware keyboard is connected. A button brings it back.
 - Choose in **Pane details** whether a pane keeps its size when the keyboard opens. The view then moves to the prompt, and the program isn’t resized.
@@ -50,6 +51,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Finding the Rex socket over SSH no longer crashes or hangs the app when the server refuses the command, prints without end or never answers. The error says what to do.
 - Progress bars stay for as long as the program reports them, instead of vanishing when it starts another program or while the app is still connecting.
 - A server that stops answering during an SSH sign-in is no longer reported as a refusal, and Rexile tries again.
+- Changing a keyboard setting in the middle of a word no longer loses the word on Samsung Keyboard.
 - On Android 17, Rexile says when Android is keeping it off your local network, instead of saying that the server took too long to answer.
 - In the session search, pressing an arrow or Enter right after typing opens the intended tab.
 - The terminal no longer disappears at times after you turn an older phone with the keyboard open, and three-button navigation no longer covers buttons on a phone on its side.

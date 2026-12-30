@@ -114,6 +114,11 @@ With **Follow Tabs and Sessions Too** the phone may also leave that tab. Termina
   onto a shell.
 - **Autocorrect** can fix recently typed text on the same line. For that, Rexile keeps up to 512 UTF-16 units in memory.
   It forgets them when you send a separate terminal key, and turns suggestions off at password prompts it detects.
+  **Off** asks for no suggestions, which leaves some habits to the keyboard: Gboard still turns two spaces into
+  a full stop and can get paths wrong.
+- **Literal** in the same setting types exactly the keys you press, one at a time, and keeps none of them. Use it if commands
+  or paths change while you type. The keyboard then takes the terminal for a password that shows, so swiping, dictation,
+  emoji and Chinese, Japanese or Korean may be missing. Gboard shows a row of numbers instead. The composer keeps all of these.
 - **Hide Keyboard After Sending**, in **Settings > Keyboard**, makes room for the reply when you send a message or run a
   command. New lines, pastes, answers to prompts and full-screen programs such as vim leave the keyboard open.
 - **Return Starts a New Line**, also in **Settings > Keyboard**, lets you write several lines to Codex, Claude Code, OpenCode

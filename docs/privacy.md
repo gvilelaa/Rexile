@@ -42,6 +42,12 @@ The answer stays in memory until Rexile closes. Only the choice to **Include Pre
 Rexile can recognize activity in an agent’s title and recent terminal output. This happens on the device. The app
 uses the connection to that computer to recheck a question before answering.
 
+### Typing
+
+With **Autocorrect** on, the terminal keeps up to 512 UTF-16 units of the line you're typing in memory, so that the keyboard
+can correct them. **Off** and **Literal** keep nothing, and neither does a password prompt that Rexile detects. In every mode,
+such a prompt asks the keyboard not to learn. Whether it complies is up to the keyboard.
+
 ### Drafts and history
 
 The composer keeps drafts and the last 20 sent messages per pane in memory until the window closes.

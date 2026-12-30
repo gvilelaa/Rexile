@@ -239,6 +239,36 @@ the keyboard stays up. A key on the bar sends a plain Enter, which is a `Send` a
   Ctrl+J does nothing in the ones that were tried, and the key that sends confirms them.
 - Before adding an agent, check the key in the program. Alt+Enter starts a line in three of these and sends in Pi.
 
+## What the keyboard is asked for
+
+**Autocorrect** has three choices (`Settings.textInput`), saved as two switches so that an older version reads **Literal** as off.
+
+| Choice | Input type | Composed words | Kept for corrections |
+| --- | --- | --- | --- |
+| On | Text with `AUTO_CORRECT` | Wait until they're accepted | Up to 512 units of the line |
+| Off, and secret prompts unless **Literal** is on | Text with `NO_SUGGESTIONS` | Wait until they're accepted | Nothing |
+| Literal, secret prompts included | `VISIBLE_PASSWORD` with `NO_SUGGESTIONS` | Go out as they change | Nothing |
+
+- **Changing it restarts the keyboard**, which can forget the word it was composing. `TerminalInput` holds that word, shows it and
+  sends it right before whatever comes next, so it's neither lost, sent twice nor sent early.
+- **`TYPE_NULL` isn't used.** Gboard and Samsung Keyboard sent the same characters for it. It would also turn letters into
+  key events, which say less than text.
+- **Android doesn't take the terminal for a password.** Autofill, screenshots and accessibility go by the view, which isn't one.
+  Only the keyboard sees the input type.
+- **At a secret prompt** every choice also sets `NO_PERSONALIZED_LEARNING`, as **Incognito Keyboard** does everywhere.
+
+What keyboards did in December 2026, typing by touch on their real keys:
+
+| Keyboard | On | Off | Literal |
+| --- | --- | --- | --- |
+| Gboard, Android 16 | Sends each letter and corrects at the space. Two spaces become a full stop. | No corrections. Two spaces still become a full stop. After `/a` or `"a` it adds a space and takes it back by position, which nothing here can follow: `/a.b` arrives as `/a .b`. | As pressed |
+| Gboard, Android 13 | The same | No corrections. Two spaces become a full stop. | As pressed |
+| Gboard, Android 10 | Composes each word. `ls` became `lá` in Portuguese. | Composes, and leaves words and spaces alone. After a `/` it goes back to text by position too: `/me` can arrive as `/e`. | As pressed |
+| Samsung Keyboard, Android 13 | Composes each word. A letter right after a full stop repeats the word: `a.b` arrives as `a.a.b`. | Composes, and leaves words and spaces alone | As pressed |
+
+Swiping in literal input types one wrong letter on both. Accents from a long press work. Gboard on Android 16 hides its
+microphone, emoji and clipboard there and adds a row of numbers. Chinese, Japanese and Korean keyboards weren't tried.
+
 ## Ctrl+C from the screen
 
 **Hold to Send Ctrl+C** asks for a hold of 0.6 seconds, or Android's own long press if that's longer.

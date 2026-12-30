@@ -47,6 +47,7 @@ import dev.rexile.core.count
 import dev.rexile.data.Settings
 import dev.rexile.data.ShortcutGroup
 import dev.rexile.data.ShortcutItem
+import dev.rexile.data.TextInput
 
 @Composable
 internal fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go: (String) -> Unit) {
@@ -75,7 +76,14 @@ internal fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go
         SliderRow("Left and Right Interval", s.joystickHorizontal.toFloat(), 20f..300f, 27, { "${it.toInt()} ms" }) { v -> set { it.copy(joystickHorizontal = v.toInt()) } }
     }
     Group("On-screen keyboard") {
-        ToggleRow("Autocorrect", s.autocorrect, "Lets the keyboard suggest and correct words") { v -> set { it.copy(autocorrect = v) } }
+        MenuRow(
+            "Autocorrect", TextInput.entries.map { it to it.title }, s.textInput,
+            when (s.textInput) {
+                TextInput.Autocorrect -> "Lets the keyboard suggest and correct words"
+                TextInput.NoSuggestions -> "Asks for no suggestions. Some keyboards still turn two spaces into a full stop."
+                TextInput.Literal -> "Types exactly the keys you press. Keyboards may leave out swiping, dictation, emoji and Chinese, Japanese or Korean."
+            },
+        ) { v -> set { it.withTextInput(v) } }
         RowDivider()
         ToggleRow("Incognito Keyboard", s.incognito, "Asks the keyboard not to learn from what you type here") { v -> set { it.copy(incognito = v) } }
         RowDivider()

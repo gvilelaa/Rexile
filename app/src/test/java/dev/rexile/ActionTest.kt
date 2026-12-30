@@ -9,12 +9,16 @@ import dev.rexile.data.CloseLastTab
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.CursorTrail
 import dev.rexile.data.Settings
+import dev.rexile.data.TextInput
 import dev.rexile.ui.Action
 import dev.rexile.ui.Arg
 import dev.rexile.ui.LinkPolicy
 import dev.rexile.ui.Refusal
 import dev.rexile.ui.SettingActions
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -71,6 +75,36 @@ class ActionTest {
         assertEquals(CursorTrail.BlazeNoTrail, settings.cursorTrail)
     }
 
+    @Test fun autocorrectKeepsItsOldMeaningNextToLiteralInput() {
+        run("keyboard.on_screen.autocorrect")
+        assertEquals(TextInput.NoSuggestions, settings.textInput)
+        run("keyboard.on_screen.autocorrect")
+        assertEquals(TextInput.Autocorrect, settings.textInput)
+        run("keyboard.on_screen.text_input", """{"value":"literal"}""")
+        assertEquals(TextInput.Literal, settings.textInput)
+        // It's off already, so a script that makes sure of that changes nothing.
+        run("keyboard.on_screen.autocorrect", """{"value":false}""")
+        assertEquals(TextInput.Literal, settings.textInput)
+        run("keyboard.on_screen.autocorrect", """{"value":true}""")
+        run("keyboard.on_screen.autocorrect", """{"value":false}""")
+        assertEquals(TextInput.NoSuggestions, settings.textInput)
+        run("keyboard.on_screen.text_input")
+        assertEquals(TextInput.Literal, settings.textInput)
+        assertEquals(listOf("autocorrect", "no_suggestions", "literal"), actions.getValue("client.setting.keyboard.on_screen.text_input").args.single().choices)
+    }
+
+    @Test fun savedAutocorrectReadsTheSameInOldAndNewVersions() {
+        fun read(json: String) = RexJson.decodeFromString(Settings.serializer(), json)
+        assertEquals(TextInput.Autocorrect, read("""{"defaults":3,"autocorrect":true}""").textInput)
+        assertEquals(TextInput.NoSuggestions, read("""{"defaults":3,"autocorrect":false}""").textInput)
+        // An older version only knows the switch it has always had, and takes literal input for off.
+        for (t in TextInput.entries) {
+            val saved = RexJson.encodeToString(Settings.serializer(), Settings().withTextInput(t))
+            assertEquals(t, read(saved).textInput)
+            assertEquals(t == TextInput.Autocorrect, RexJson.parseToJsonElement(saved).jsonObject.getValue("autocorrect").jsonPrimitive.boolean)
+        }
+    }
+
     @Test fun namesMatchLoosely() {
         run("themes.dark.palette", """{"value":"night"}""")
         assertEquals("Night Owl", settings.darkTheme)
@@ -83,7 +117,7 @@ class ActionTest {
             interface.active_panes.active_border_opacity interface.active_panes.active_border_animation interface.splits_focus.autobalance interface.animation.style themes.light.palette
             themes.dark.palette terminal.typography.font terminal.typography.size terminal.typography.line_height terminal.colors.contrast terminal.colors.palette terminal.colors.bold_bright
             terminal.cursor.blink terminal.cursor.style terminal.cursor.force terminal.cursor.shaders terminal.cursor.shader terminal.scrolling.smooth terminal.resizing.smooth terminal.titles.prefer_generated terminal.following.focus terminal.following.tabs
-            developer.mode.enabled keyboard.on_screen.autocorrect keyboard.on_screen.keep_open keyboard.on_screen.open_manually keyboard.on_screen.hide_after_send keyboard.on_screen.return_starts_line keyboard.hardware.key_repeat keyboard.hardware.repeat_delay
+            developer.mode.enabled keyboard.on_screen.autocorrect keyboard.on_screen.text_input keyboard.on_screen.keep_open keyboard.on_screen.open_manually keyboard.on_screen.hide_after_send keyboard.on_screen.return_starts_line keyboard.hardware.key_repeat keyboard.hardware.repeat_delay
             keyboard.hardware.repeat_interval keyboard.hardware.repeat_letters keyboard.hardware.hide_key_bar keyboard.key_bar.symbols keyboard.key_bar.haptics keyboard.key_bar.hold_to_interrupt
         """.trim().split(Regex("\\s+")).map { "client.setting.$it" }
         assertEquals(expectedActions.toSet(), actions.keys)

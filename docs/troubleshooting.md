@@ -128,7 +128,9 @@ to follow the host again. To preview, hold a theme in **Settings > Themes** or c
 
 ### The keyboard changes what I type
 
-Turn off **Autocorrect** in **Settings > Keyboard**. **Incognito Keyboard** there asks the keyboard not to learn from
+Set **Autocorrect** to **Off** in **Settings > Keyboard**. If two spaces still become a full stop, or paths come out
+wrong, choose **Literal**. It [gives up swiping, dictation and emoji](user-guide.md#typing-on-a-phone) on some
+keyboards. **Incognito Keyboard** there asks the keyboard not to learn from
 what you type.
 
 ## Installing

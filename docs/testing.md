@@ -70,6 +70,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `HoldToInterruptTest` | With **Hold to Send Ctrl+C** on, how many interrupts reach a prompt, a script and an agent from whole, short and stray presses, through pane switches, lost connections and accessibility actions. The device's keyboard has to open. `captureHold=true` takes screenshots. |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
+| `LiteralInputTest` | What each choice of **Autocorrect** asks of the keyboard, that a word survives a change between them, and password prompts in all three. The device's keyboard has to open. `captureLiteral=true` takes screenshots. |
 | `PhotoCopyTest` | JPEG copies of large and HEIC photos: orientation, metadata, broken files, cancelling, what the server receives and the choice itself. `capturePhotos=true` takes screenshots. `measurePhotos=true` logs size, time and memory for `measure-*` in the app's cache. |
 | `OnboardingTest` | Setup, permission refusal, switching SSH logins, choosing and removing SSH keys, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |
 | `PaneKeyboardTest` | The resizes that opening the keyboard sends, and the rows left in view, for panes that shrink and panes that keep their size. The split needs a window at least 600 dp wide. |

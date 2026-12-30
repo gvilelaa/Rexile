@@ -15,6 +15,7 @@ import dev.rexile.data.Host
 import dev.rexile.data.JsonStore
 import dev.rexile.data.SecretBox
 import dev.rexile.data.SshOptions
+import dev.rexile.data.TextInput
 import dev.rexile.data.using
 import dev.rexile.net.SshLink
 import dev.rexile.ui.saveToDownloads
@@ -84,9 +85,11 @@ class StorageTest {
             assertFalse(store.settings.value.returnStartsLine)
             assertFalse(store.settings.value.hideKeyBar)
             assertFalse(store.settings.value.holdToInterrupt)
-            store.updateSettings { it.copy(hideKeyboardAfterSend = true, returnStartsLine = true, hideKeyBar = true, holdToInterrupt = true) }
+            assertEquals(TextInput.Autocorrect, store.settings.value.textInput)
+            store.updateSettings { it.withTextInput(TextInput.Literal).copy(hideKeyboardAfterSend = true, returnStartsLine = true, hideKeyBar = true, holdToInterrupt = true) }
             file.awaitSaved { it.contains("\"hideKeyboardAfterSend\":true") && it.contains("\"returnStartsLine\":true") && it.contains("\"hideKeyBar\":true") && it.contains("\"holdToInterrupt\":true") }
             val again = AppStore(app).settings.value
+            assertEquals(TextInput.Literal, again.textInput)
             assertTrue(again.hideKeyboardAfterSend && again.returnStartsLine && again.hideKeyBar && again.holdToInterrupt)
             assertFalse(again.keepKeyboardOpen)
         } finally {

@@ -152,7 +152,8 @@ internal class SettingActions(private val get: () -> Settings, private val set: 
         toggle("terminal.following.tabs", "Follow Tabs and Sessions Too", "watch mirror computer focus", { it.followTabs }) { s, v -> s.copy(followTabs = v) }
         toggle("terminal.titles.prefer_generated", "Prefer Generated Titles", "tab names program", { it.generatedTitles }) { s, v -> s.copy(generatedTitles = v) }
         toggle("developer.mode.enabled", "Developer Mode", "debug", { it.developerMode }) { s, v -> s.copy(developerMode = v) }
-        toggle("keyboard.on_screen.autocorrect", "Autocorrect", "keyboard predict", { it.autocorrect }) { s, v -> s.copy(autocorrect = v) }
+        toggle("keyboard.on_screen.autocorrect", "Autocorrect", "keyboard predict", { it.autocorrect }) { s, v -> if (v == s.autocorrect) s else s.withTextInput(if (v) TextInput.Autocorrect else TextInput.NoSuggestions) }
+        choice("keyboard.on_screen.text_input", "Keyboard Text Input", "autocorrect literal raw suggestions predict", named<TextInput>(), { it.textInput }) { s, v -> s.withTextInput(v) }
         toggle("keyboard.on_screen.keep_open", "Keep Keyboard Open", "reopen", { it.keepKeyboardOpen }) { s, v -> s.copy(keepKeyboardOpen = v) }
         toggle("keyboard.on_screen.open_manually", "Open Keyboard Manually", "tap", { it.manualKeyboard }) { s, v -> s.copy(manualKeyboard = v) }
         toggle("keyboard.on_screen.hide_after_send", "Hide Keyboard After Sending", "close enter return", { it.hideKeyboardAfterSend }) { s, v -> s.copy(hideKeyboardAfterSend = v) }

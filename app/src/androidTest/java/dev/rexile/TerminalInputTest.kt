@@ -109,6 +109,73 @@ class TerminalInputTest {
         }
     }
 
+    /** What a keyboard says goes to [sent] at once, with “<” for a backspace. */
+    private fun literal(sent: StringBuilder, held: String = "", pending: (String) -> Unit = {}) = TerminalInput(
+        View(ApplicationProvider.getApplicationContext()), false, { sent.append(it) }, { sent.append('<') }, pending, { _, _, _, _ -> }, { sent.append('⏎') }, true, held,
+    )
+
+    @Test fun literalInputWaitsForNoWordAndRemembersNone() {
+        val sent = StringBuilder()
+        val shown = ArrayList<String>()
+        val ime = literal(sent) { shown += it }
+        fun expect(all: String) { assertEquals(all, sent.toString()); sent.clear() }
+        for (c in "git -C ~/a.b  x") ime.commitText(c.toString(), 1)
+        expect("git -C ~/a.b  x")
+        assertEquals("", ime.getTextBeforeCursor(100, 0).toString())
+        // Nothing here to correct, so all a keyboard can do is erase what the program has.
+        ime.deleteSurroundingText(2, 0)
+        expect("<<")
+        // Some compose all the same.
+        ime.setComposingText("s", 1)
+        expect("s")
+        ime.setComposingText("so", 1)
+        expect("o")
+        ime.setComposingText("só", 1)
+        expect("<ó")
+        ime.commitText("só ", 1)
+        expect(" ")
+        assertEquals("", ime.getTextBeforeCursor(100, 0).toString())
+        ime.setComposingText("ls", 1)
+        ime.commitText("ls\n", 1)
+        expect("ls⏎")
+        assertEquals(setOf(""), shown.toSet())
+        // A key from the bar in the middle of a word. Only then does the keyboard have to start over.
+        ime.setComposingText("vi", 1)
+        assertEquals(true, ime.reset())
+        assertEquals(false, ime.reset())
+        expect("vi")
+    }
+
+    @Test fun aWordFromTheLastConnectionGoesOutOnceAndFirst() {
+        for (literal in listOf(true, false)) {
+            val sent = StringBuilder()
+            var shown = "hel"
+            fun next() = if (literal) literal(sent, "hel") { shown = it } else TerminalInput(
+                View(ApplicationProvider.getApplicationContext()), true, { sent.append(it) }, { sent.append('<') }, { shown = it }, { _, _, _, _ -> }, { sent.append('⏎') }, false, "hel",
+            )
+            fun expect(what: String, all: String, f: (TerminalInput) -> Unit) {
+                shown = "hel"
+                val ime = next()
+                // Keyboards do this as they start.
+                ime.finishComposingText()
+                assertEquals("$what, too early", "", sent.toString())
+                assertEquals(what, "hel", shown)
+                f(ime)
+                assertEquals(what, all, sent.toString())
+                assertEquals(what, "", shown)
+                sent.clear()
+            }
+            expect("A letter", "helo ") { it.commitText("o", 1); it.commitText(" ", 1) }
+            expect("A composed word", "helo ") { it.setComposingText("o", 1); if (!literal) assertEquals("helo", shown); it.commitText("o ", 1) }
+            expect("Return", "hel⏎") { it.commitText("\n", 1) }
+            expect("Backspace", "hel<") { it.deleteSurroundingText(1, 0) }
+            expect("Closing the keyboard", "hel") { it.closeConnection() }
+            shown = "hel"
+            next().apply { retire(); closeConnection(); commitText("", 1) }
+            assertEquals("Another connection has it", "", sent.toString())
+        }
+    }
+
     @Test fun noContextForSecrets() {
         val ime = input(false)
         ime.commitText("secret", 1)

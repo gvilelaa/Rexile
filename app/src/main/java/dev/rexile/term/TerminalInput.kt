@@ -18,6 +18,10 @@ internal open class TerminalInput(
     private val composing: (String) -> Unit,
     private val selection: (Int, Int, Int, Int) -> Unit,
     private val enter: () -> Unit = { type("\n") },
+    /** Sends a word as it's written, for keyboards that compose without being asked to. */
+    private val literal: Boolean = false,
+    /** A word that the last connection was still composing. The keyboard has forgotten it, so it goes out before what comes next. */
+    private var held: String = "",
 ) : BaseInputConnection(view, true) {
     private var sent = ""
     private var depth = 0
@@ -50,9 +54,10 @@ internal open class TerminalInput(
         val end = getComposingSpanEnd(e)
         // A composing suffix stays local until accepted. Reopening an existing
         // word alone must never remove it from the remote prompt.
-        val pending = if (end == e.length && start >= sent.length) start else e.length
+        val pending = if (!literal && end == e.length && start >= sent.length) start else e.length
         val next = e.substring(0, pending)
         val common = sent.commonPrefixWith(next).length
+        if (extraBackspaces > 0 || deletes > 0 || next != sent) release()
         repeat(sent.codePointCount(common, sent.length) + extraBackspaces) { erase("backspace") }
         repeat(deletes) { erase("delete") }
         extraBackspaces = 0
@@ -63,7 +68,7 @@ internal open class TerminalInput(
         if (enters) added = added.dropLast(1)
         sent = next
         if (added.isNotEmpty()) type(added)
-        composing(e.substring(pending))
+        composing(held + e.substring(pending))
         if (!active) return enters
         if (start < 0) {
             val cut = if (!rememberText) e.length else maxOf(e.length - 512, e.lastIndexOf('\n') + 1)
@@ -75,6 +80,21 @@ internal open class TerminalInput(
         }
         selection(Selection.getSelectionStart(e), Selection.getSelectionEnd(e), start, end)
         return enters
+    }
+
+    private fun release() {
+        if (held.isEmpty()) return
+        val word = held
+        held = ""
+        type(word)
+    }
+
+    /** The view lost the keyboard, which is when a composed word goes out too. */
+    override fun closeConnection() {
+        super.closeConnection()
+        if (!active || held.isEmpty()) return
+        release()
+        composing("")
     }
 
     override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
@@ -122,9 +142,12 @@ internal open class TerminalInput(
         else super.deleteSurroundingText(before.coerceIn(0, 200), after.coerceIn(0, 200))
     }
 
-    fun reset() {
+    /** Forgets everything. True if the keyboard was still at a word, which it would send again. */
+    fun reset(): Boolean {
+        val open = editable?.let { getComposingSpanStart(it) >= 0 } == true
         val hadText = !editable.isNullOrEmpty()
         sent = ""
+        held = ""
         extraBackspaces = 0
         deletes = 0
         entered = false
@@ -134,6 +157,7 @@ internal open class TerminalInput(
             Selection.setSelection(it, 0)
         }
         if (active && hadText) selection(0, 0, -1, -1)
+        return open
     }
 
     fun retire() {
