@@ -326,8 +326,12 @@ Downloads go straight to a pending MediaStore entry or a private file for sharin
 stream closes cleanly and size or archive checks pass. Stage external upload sources whose size can be
 unreliable. Use the existing private file for camera and clipboard images.
 
-[Photos.kt](../app/src/main/java/dev/rexile/ui/Photos.kt) makes smaller copies of large photos. `jpegHeader` reads the
-size from the first bytes, `smallerCopy` decides whether a copy is worth offering, and `writeJpeg` turns anything that
-Android can decode into an upright sRGB JPEG without metadata. It decodes one picture at a time, whole or at 1/2, 1/4 or
-1/8, and never more than 16 million pixels. A copy that can't be made stops the message. The original may hold a location,
-so it only goes out when someone chooses it.
+[Photos.kt](../app/src/main/java/dev/rexile/ui/Photos.kt) makes JPEG copies of large and HEIC photos. `jpegHeader` and
+`heicHeader` read the format and the size from the first bytes, `smallerCopy` and `heicCopy` decide whether a copy is worth
+offering, and `writeJpeg` turns anything that Android can decode into an upright sRGB JPEG without metadata. It decodes
+one picture at a time, whole or at 1/2, 1/4 or 1/8, and never more than 16 million pixels. A copy that can't be made stops
+the message. The original may hold a location, so it only goes out when someone chooses it.
+
+Android decodes all of a HEIC whatever the sample, so `heicCopy` counts that and the result against 32 million pixels.
+That covers photos of 24 megapixels, not of 48, and grew the app by 190 MiB at most on a phone with 4 GB. In tests, Android 10
+and 13 ignored the mirroring of a HEIC and Android 16 applied it, so before 16 a mirrored one gets no copy. The server puts each upload in a folder of its own, so equal names in a batch don't collide.

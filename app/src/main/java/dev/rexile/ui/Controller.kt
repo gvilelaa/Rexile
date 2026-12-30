@@ -629,7 +629,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                 val smaller = photos.isNotEmpty() && (askPhotoSize(photos, uris.size, problem) ?: break)
                 problem = null
                 try {
-                    transferring(label) { progress -> uploadAll(context, hub, sessionId, blockId, uris, smaller, { transfer = "Making photos smaller" to it }, progress) }
+                    transferring(label) { progress -> uploadAll(context, hub, sessionId, blockId, uris, smaller, { transfer = "Preparing photos" to it }, progress) }
                 } catch (e: SmallerCopyException) {
                     problem = e.message
                 }
@@ -639,7 +639,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         }
     }
 
-    /** Whether to send smaller copies, or null to send nothing. */
+    /** Whether to send copies, or null to send nothing. */
     private suspend fun askPhotoSize(photos: List<LargePhoto>, files: Int, problem: String?): Boolean? {
         if (transferJob != null || photoAsk != null) {
             say("Wait for the current transfer to finish.")

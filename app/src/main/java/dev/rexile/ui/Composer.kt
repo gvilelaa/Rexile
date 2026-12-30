@@ -77,7 +77,7 @@ internal class ComposerDraft {
     val files = mutableStateListOf<Uri>()
     var progress by mutableStateOf<Float?>(null)
 
-    /** Whether large photos go as smaller copies. Each message starts with the originals again. */
+    /** Whether large and HEIC photos go as JPEG copies. Each message starts with the originals again. */
     var smaller by mutableStateOf(false)
     /** Whether [progress] is about making those copies, before anything is sent. */
     var shrinking by mutableStateOf(false)
@@ -131,7 +131,7 @@ private fun Uri.stagedImage(context: Context) =
 internal suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, smaller: Boolean = false, shrinking: (Float) -> Unit = {}, progress: (Float) -> Unit) =
     uploadAll(context, hub, sessionId, blockId, uris, target = null, smaller, shrinking, progress)
 
-/** With [smaller], large photos go as copies. [shrinking] hears how far those are, and then [progress] starts over for the upload. */
+/** With [smaller], large and HEIC photos go as JPEG copies. [shrinking] hears how far those are, and then [progress] starts over for the upload. */
 private suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, target: TerminalRecipient?, smaller: Boolean, shrinking: (Float) -> Unit, progress: (Float) -> Unit) {
     // The server wants each size exact, and providers may report none or a wrong one. A copy on disk
     // gives the size without holding a whole video in memory.
@@ -148,7 +148,7 @@ private suspend fun uploadAll(context: Context, hub: HostHub, sessionId: String,
                     shrinking(made.toFloat() / large.size)
                     val copy = File.createTempFile("upload-", null, context.cacheDir).also { copies += it }
                     writeJpeg(context, uri, photo.copy, name, copy) { shrinking((made + 0.7f) / large.size) }
-                    if (copy.length() >= photo.bytes) throw SmallerCopyException("$name is as small as it gets. Choose Original to send it.")
+                    if (!photo.copy.heic && copy.length() >= photo.bytes) throw SmallerCopyException("$name is as small as it gets. Choose Original to send it.")
                     made++
                     return@map UploadItem(jpegName(name), copy.length()) { copy.inputStream() }
                 }
@@ -432,7 +432,7 @@ private fun AgainChip(text: String, label: String, icon: ImageVector?, mono: Boo
 @Composable
 private fun Said(text: String, lines: Int, progress: Float?, shrinking: Boolean, files: Int, ready: Boolean, modifier: Modifier) {
     val words = when {
-        progress != null && shrinking -> "Making photos smaller, ${(progress * 100).toInt()}%"
+        progress != null && shrinking -> "Preparing photos, ${(progress * 100).toInt()}%"
         progress != null -> "Sending ${if (files == 1) "1 file" else "$files files"}, ${(progress * 100).toInt()}%"
         lines > 5 || text.length > 280 -> "${count(lines, "line")}, ${"%,d".format(text.length)} characters"
         ready && sends < 4 -> "Hold to leave out Return"

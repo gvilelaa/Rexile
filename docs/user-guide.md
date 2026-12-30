@@ -96,6 +96,8 @@ it. Leave the terminal or put Rexile in the background to give the computer cont
   paste, drop or insert one straight into a terminal, Rexile asks first. **Original** is always the first choice and arrives byte for byte.
   **Smaller** is about 2048 pixels on the long side and leaves out the location and the camera details. It's offered
   for JPEG photos when it saves at least half and 1 MB. Screenshots and other pictures go as they are.
+- **HEIC photos** of any size up to about 25 megapixels can go as JPEG, which more programs open. **JPEG** then takes the place of
+  **Smaller** and covers the large photos in the same message too. Before Android 16, mirrored ones only go as they are.
 - **Paste a picture** and it's uploaded, with its path typed for you. On a split screen, drag a file from another app
   onto a shell.
 - **Autocorrect** can fix recently typed text on the same line. For that, Rexile keeps up to 512 UTF-16 units in memory.

@@ -1,9 +1,13 @@
 package dev.rexile
 
+import dev.rexile.ui.HeicHeader
 import dev.rexile.ui.JpegHeader
+import dev.rexile.ui.heicCopy
+import dev.rexile.ui.heicHeader
 import dev.rexile.ui.jpegHeader
 import dev.rexile.ui.jpegName
 import dev.rexile.ui.smallerCopy
+import dev.rexile.ui.wholeHeic
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -73,9 +77,80 @@ class PhotoTest {
         assertNotNull(copy(4032, 3024, 4_000_000, progressive = true))
     }
 
+    private fun box(type: String, vararg body: ByteArray): ByteArray = java.nio.ByteBuffer.allocate(8 + body.sumOf { it.size }).putInt(8 + body.sumOf { it.size }).put(type.toByteArray()).also { b -> body.forEach(b::put) }.array()
+    private fun ints(vararg n: Int): ByteArray = java.nio.ByteBuffer.allocate(4 * n.size).also { b -> n.forEach(b::putInt) }.array()
+    private fun type(major: String, vararg others: String) = box("ftyp", major.toByteArray(), ints(0), others.joinToString("").toByteArray())
+    private fun meta(vararg sizes: Pair<Int, Int>, mirrored: Boolean = false) = box(
+        "meta", ints(0), box("hdlr", ByteArray(24)),
+        box("iprp", box("ipco", box("hvcC", ByteArray(9)), *sizes.map { (w, h) -> box("ispe", ints(0, w, h)) }.toTypedArray(), if (mirrored) box("imir", ByteArray(1)) else ByteArray(0)), box("ipma", ints(0, 0))),
+    )
+
+    @Test fun readsTheSizeOfAHeicFromItsBytes() {
+        val described = meta(512 to 512, 4032 to 3024, 320 to 240)
+        val photo = type("heic", "mif1", "heic") + described
+        // Some writers put the pictures first, and a long box has its size elsewhere.
+        val last = type("mif1", "miaf", "heix") + box("mdat", ByteArray(700)) + ints(1) + "free".toByteArray() + ints(0, 26) + ByteArray(10) + described
+        for (input in listOf(ByteArrayInputStream(photo), Trickle(photo), ByteArrayInputStream(last), Trickle(last))) {
+            val header = heicHeader(input)!!
+            assertEquals(4032 to 3024, header.width to header.height)
+            assertEquals(false, header.mirrored)
+        }
+        assertTrue(heicHeader(ByteArrayInputStream(type("heic") + meta(40 to 30, mirrored = true)))!!.mirrored)
+    }
+
+    @Test fun onlyAStillHeicCounts() {
+        val described = meta(4032 to 3024)
+        // AVIF, moving sequences, videos and files that don't name a codec.
+        for (other in listOf(type("avif", "mif1", "miaf"), type("mif1", "avif"), type("avis", "msf1"), type("msf1", "hevc", "heic"), type("hevc", "msf1"), type("mif1", "miaf"), type("isom", "mp42"), type("qt  ")))
+            assertNull(String(other), heicHeader(ByteArrayInputStream(other + described)))
+        val heic = type("heic", "mif1")
+        val broken = listOf(heic, heic + described.copyOf(60), heic + box("mdat", ByteArray(90)).copyOf(50) + described.copyOf(3), heic + meta(), heic + meta(0 to 10), heic + meta(-1 to 10), heic + box("meta"), heic + ints(0) + "mdat".toByteArray() + described, heic + ints(Int.MAX_VALUE) + "meta".toByteArray(), heic + ints(3) + "free".toByteArray(), described + heic, heic.copyOf(10), "IMG_1.heic".toByteArray())
+        for ((i, bytes) in broken.withIndex()) assertNull("broken $i", heicHeader(ByteArrayInputStream(bytes)))
+    }
+
+    @Test fun aHeicMissesItsLastBytes() {
+        val whole = type("heic") + meta(4032 to 3024) + box("mdat", ByteArray(900))
+        val file = java.io.File.createTempFile("photo", ".heic")
+        fun complete(bytes: ByteArray): Boolean = file.apply { writeBytes(bytes) }.inputStream().buffered(64).use(::wholeHeic)
+        try {
+            assertTrue(complete(whole))
+            // The video of a motion photo, or what else a camera adds, comes after it.
+            assertTrue(complete(whole + ByteArray(30) { -1 }))
+            assertTrue(complete(type("heic") + meta(4032 to 3024) + ints(0) + "mdat".toByteArray() + ByteArray(40)))
+            for (n in listOf(whole.size - 1, whole.size - 800, 60, 0)) assertEquals("$n bytes", false, complete(whole.copyOf(n)))
+            assertEquals(4032, file.apply { writeBytes(whole.copyOf(whole.size - 800)) }.inputStream().use(::heicHeader)?.width)
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun heic(w: Int, h: Int, bytes: Long, mirrored: Boolean = false, sdk: Int = 29) = heicCopy(HeicHeader(w, h, mirrored), bytes, sdk)
+
+    @Test fun aHeicOfAnySizeGetsAJpeg() {
+        val small = heic(800, 600, 40_000)!!
+        assertEquals(1 to 800, small.sample to small.side)
+        assertEquals(1 to 2048, heic(4032, 3024, 1_800_000)!!.let { it.sample to it.side })
+        // A panorama stays 1080 across here too.
+        assertEquals(1 to 2880, heic(5333, 2000, 1_800_000)!!.let { it.sample to it.side })
+    }
+
+    @Test fun aHeicIsHeldWholeWhateverItsSample() {
+        for ((w, h) in listOf(4032 to 3024, 3000 to 4000, 4608 to 3456, 5712 to 4284)) {
+            val c = heic(w, h, 3_000_000)!!
+            val whole = w.toLong() * h
+            assertTrue("$w x $h by ${c.sample}", whole + whole / (c.sample * c.sample) <= 32_000_000)
+            assertTrue("$w x $h by ${c.sample}", maxOf(w, h) / c.sample >= c.side)
+        }
+        for ((w, h) in listOf(8064 to 6048, 12000 to 9000, 100_000 to 100_000)) assertNull("$w x $h", heic(w, h, 9_000_000))
+        // Older versions of Android ignore the mirror, and the copy would come out the wrong way round.
+        assertNull(heic(4032, 3024, 1_800_000, mirrored = true, sdk = 35))
+        assertNotNull(heic(4032, 3024, 1_800_000, mirrored = true, sdk = 36))
+    }
+
     @Test fun aCopyIsNamedAfterWhatItIs() {
         assertEquals("IMG_1.JPG", jpegName("IMG_1.JPG"))
         assertEquals("a.b.jpeg", jpegName("a.b.jpeg"))
+        assertEquals("IMG_1.jpg", jpegName("IMG_1.HEIC"))
         assertEquals("shot.jpg", jpegName("shot.png"))
         assertEquals("photo.jpg", jpegName("photo"))
         assertEquals(".hidden.jpg", jpegName(".hidden"))

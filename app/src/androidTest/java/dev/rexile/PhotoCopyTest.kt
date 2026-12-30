@@ -8,6 +8,8 @@ import android.graphics.Color
 import android.graphics.Gainmap
 import android.graphics.Paint
 import android.media.ExifInterface
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
 import android.os.Debug
@@ -60,7 +62,7 @@ import java.io.OutputStream
 import kotlin.concurrent.thread
 import kotlin.random.Random
 
-/** Smaller copies of large photos, made from pictures that this test draws itself. */
+/** JPEG copies of large and HEIC photos, made from pictures that this test draws itself. */
 @RunWith(AndroidJUnit4::class)
 class PhotoCopyTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
@@ -72,7 +74,7 @@ class PhotoCopyTest {
     private val corners = listOf(Color.RED, Color.GREEN, Color.BLUE, Color.YELLOW)
 
     @Before @After fun clean() {
-        listOf(other.listFiles(), camera.listFiles(), leftovers()).forEach { all -> all.orEmpty().forEach { it.delete() } }
+        listOf(other.listFiles(), camera.listFiles(), leftovers()).forEach { all -> all.orEmpty().forEach { it.deleteRecursively() } }
     }
 
     private fun leftovers() = context.cacheDir.listFiles { f -> f.name.startsWith("upload-") }.orEmpty()
@@ -107,6 +109,22 @@ class PhotoCopyTest {
             saveAttributes()
         }
     }
+
+    /** The details that a camera adds, without the JPEG around them. */
+    private fun exif(orientation: Int): ByteArray {
+        val jpeg = File(other, "exif.jpg").save(draw(16, 16, noise = false), orientation)
+        val bytes = jpeg.readBytes().also { jpeg.delete() }
+        // They follow the start of the file and the head of their own segment.
+        val end = 4 + (bytes[4].toInt() and 0xFF shl 8) + (bytes[5].toInt() and 0xFF)
+        return bytes.copyOfRange(12, end)
+    }
+
+    private fun File.saveHeic(w: Int, h: Int, turns: Int = 0, mirror: Int? = null) = apply {
+        // Cameras write the orientation twice. Only the container's counts, and applying both would turn it too far.
+        writeBytes(HeicFixture.photo(w, h, turns, mirror, exif(listOf(1, 8, 3, 6)[turns])))
+    }
+
+    private val readsHeic = MediaCodecList(MediaCodecList.REGULAR_CODECS).findDecoderForFormat(MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_HEVC, 512, 512)) != null
 
     private fun quadrants(b: Bitmap): List<Int> = listOf(1 to 1, 3 to 1, 1 to 3, 3 to 3).map { (x, y) ->
         val c = b.getPixel(b.width * x / 4, b.height * y / 4)
@@ -178,6 +196,50 @@ class PhotoCopyTest {
         Unit
     }
 
+    @Test fun aHeicPhotoBecomesAnUprightJpeg() = runBlocking {
+        assumeTrue("No HEVC decoder", readsHeic)
+        val turned = listOf(listOf(0, 1, 2, 3), listOf(1, 3, 0, 2), listOf(3, 2, 1, 0), listOf(2, 0, 3, 1)).withIndex().associate { (turns, want) -> (turns to null as Int?) to want }
+        val mirrored = mapOf((0 to 0) to listOf(2, 3, 0, 1), (0 to 1) to listOf(1, 0, 3, 2), (1 to 1) to listOf(3, 1, 2, 0), (3 to 1) to listOf(0, 2, 1, 3))
+        // A small one keeps its size, and a large one comes out like any other photo.
+        for ((w, h, side) in listOf(Triple(1536, 1024, 1536), Triple(4096, 3072, 2048), Triple(5632, 4096, 2048))) for ((how, want) in turned + mirrored) {
+            val (turns, mirror) = how
+            if (w > 1536 && turns != 3) continue
+            val from = File(other, "IMG_1.heic").saveHeic(w, h, turns, mirror)
+            val photo = largePhoto(context, uri(from))
+            if (mirror != null && Build.VERSION.SDK_INT < 36) { assertNull("Android may not mirror it", photo); continue }
+            assertEquals(from.length(), photo!!.bytes)
+            val out = File.createTempFile("upload-", null, context.cacheDir)
+            writeJpeg(context, uri(from), photo.copy, from.name, out)
+            val o = BitmapFactory.Options()
+            val b = BitmapFactory.decodeFile(out.path, o)!!
+            val short = side * h / w
+            assertEquals("$w x $h, $how", if (turns % 2 == 0) side to short else short to side, b.width to b.height)
+            assertEquals("$w x $h, $how", want, quadrants(b))
+            assertEquals("image/jpeg", o.outMimeType)
+            assertBare(out.readBytes())
+            out.delete()
+        }
+    }
+
+    @Test fun aBrokenHeicFailsAndLeavesNothing() = runBlocking {
+        val whole = File(other, "whole.heic").saveHeic(4096, 3072).readBytes()
+        val small = File(other, "small.heic").saveHeic(1536, 1024).readBytes()
+        fun ByteArray.pictures() = toString(Charsets.ISO_8859_1).indexOf("mdat")
+        val spoiled = whole.clone().also { it.fill(0x55, it.pictures() + 8, it.pictures() + 600) }
+        // Android decodes small and large ones in different ways, and doesn't miss the same things.
+        for (bytes in listOf(whole.copyOf(whole.pictures() + 200), small.copyOf(small.pictures() + 200), small.copyOf(small.size - 1), spoiled)) {
+            val from = File(other, "cut.heic").apply { writeBytes(bytes) }
+            val photo = largePhoto(context, uri(from))!!
+            val out = File.createTempFile("upload-", null, context.cacheDir)
+            val e = runCatching { writeJpeg(context, uri(from), photo.copy, from.name, out) }.exceptionOrNull()
+            assertTrue("$e", e is SmallerCopyException && "cut.heic" in e.message!!)
+            assertEquals(0, out.length())
+            out.delete()
+        }
+        // Without its description there's nothing to offer, whatever the name says.
+        for (bytes in listOf(whole.copyOf(300), ByteArray(0), "not a picture".toByteArray())) assertNull(largePhoto(context, uri(File(other, "cut.heic").apply { writeBytes(bytes) })))
+    }
+
     // ---- With a server ----
 
     private val server = args.getString("rexServer") ?: "http://10.0.2.2:7399"
@@ -231,7 +293,8 @@ class PhotoCopyTest {
     /** Runs [upload] with its paths going to cp, and reads back what the server has. The composer presses Return by itself. */
     private suspend fun App.received(returns: Boolean = false, upload: suspend () -> Unit): Map<String, ByteArray> {
         val dir = "/tmp/rexile-photos-${java.util.UUID.randomUUID()}"
-        terminal.type("mkdir $dir; cp -t $dir ")
+        // Files with the same name get a number behind it here, because this puts them in one folder.
+        terminal.type("mkdir $dir; cp --backup=numbered -t $dir ")
         upload()
         if (!returns) terminal.type("\n")
         terminal.type("ls $dir > $dir/list; echo copied-\$?\n")
@@ -276,6 +339,35 @@ class PhotoCopyTest {
         assertEquals(emptyList<File>(), leftovers().toList())
     }
 
+    @Test fun heicPhotosArriveAsWhatTheirNamesSay() = withApp {
+        assumeTrue("No HEVC decoder", readsHeic)
+        val first = File(other, "IMG_1.heic").saveHeic(4096, 3072, turns = 3)
+        val second = File(File(other, "more").apply { mkdirs() }, "IMG_1.heic").saveHeic(1536, 1024)
+        // The bytes say what it is, and the copy has to fit whatever name it came with.
+        val misnamed = File(other, "scan.jpg").saveHeic(1536, 1024)
+        val third = File(other, "IMG_1.jpg").save(draw(1600, 1200))
+        val all = listOf(first, second, third, misnamed)
+
+        val originals = received { uploadAll(context, hub, session, block, all.map(::uri)) {} }
+        assertEquals(setOf("IMG_1.heic", "IMG_1.heic.~1~", "IMG_1.jpg", "scan.jpg"), originals.keys)
+        assertArrayEquals(first.readBytes(), originals["IMG_1.heic.~1~"])
+        assertArrayEquals(second.readBytes(), originals["IMG_1.heic"])
+        assertArrayEquals(misnamed.readBytes(), originals["scan.jpg"])
+
+        val before = all.map { it.readBytes() }
+        val copies = received { uploadAll(context, hub, session, block, all.map(::uri), smaller = true) {} }
+        assertEquals(setOf("IMG_1.jpg", "IMG_1.jpg.~1~", "IMG_1.jpg.~2~", "scan.jpg"), copies.keys)
+        assertArrayEquals(third.readBytes(), copies["IMG_1.jpg"])
+        for ((name, size) in listOf("IMG_1.jpg.~1~" to (1536 to 2048), "IMG_1.jpg.~2~" to (1536 to 1024), "scan.jpg" to (1536 to 1024))) {
+            val o = BitmapFactory.Options()
+            val b = copies.getValue(name).let { BitmapFactory.decodeByteArray(it, 0, it.size, o) }
+            assertEquals(name, "image/jpeg", o.outMimeType)
+            assertEquals(name, size, b.width to b.height)
+        }
+        all.zip(before) { f, bytes -> assertArrayEquals(f.name, bytes, f.readBytes()) }
+        assertEquals(emptyList<File>(), leftovers().toList())
+    }
+
     @Test fun stoppingOrFailingSendsNothing() = withApp {
         val big = File(other, "big.jpg").save(draw(4000, 3000))
         val cut = File(other, "cut.jpg").apply { writeBytes(big.readBytes().let { it.copyOf(it.size * 2 / 3) }) }
@@ -285,18 +377,21 @@ class PhotoCopyTest {
 
         // Stopped while the decoder is at work, it lets go at once and nothing comes back later.
         val started = java.util.concurrent.atomic.AtomicBoolean()
-        val job = CoroutineScope(Dispatchers.Default).launch { uploadAll(context, hub, session, block, listOf(uri(big)), smaller = true, shrinking = { started.set(true) }) {} }
-        withTimeout(5_000) { while (!started.get()) delay(1) }
-        delay(20)
-        val at = SystemClock.elapsedRealtime()
-        job.cancelAndJoin()
-        val took = SystemClock.elapsedRealtime() - at
-        Log.i("COST", "photo cancel ${took}ms")
-        assertTrue("$took ms", took < 250)
-        assertEquals(emptyList<File>(), leftovers().toList())
-        delay(2_500)
-        assertEquals(emptyList<File>(), leftovers().toList())
-        assertTrue(".jpg" !in screen())
+        for (photo in listOf(big, File(other, "big.heic").saveHeic(5632, 4096))) {
+            started.set(false)
+            val job = CoroutineScope(Dispatchers.Default).launch { uploadAll(context, hub, session, block, listOf(uri(photo)), smaller = true, shrinking = { started.set(true) }) {} }
+            withTimeout(5_000) { while (!started.get()) delay(1) }
+            delay(20)
+            val at = SystemClock.elapsedRealtime()
+            job.cancelAndJoin()
+            val took = SystemClock.elapsedRealtime() - at
+            Log.i("COST", "photo cancel ${photo.name} ${took}ms")
+            assertTrue("$took ms", took < 250)
+            assertEquals(emptyList<File>(), leftovers().toList())
+            delay(2_500)
+            assertEquals(emptyList<File>(), leftovers().toList())
+        }
+        assertTrue(".jpg" !in screen() && ".heic" !in screen())
     }
 
     @Test fun theChoiceIsThereForEveryWayIn() = withApp {
@@ -346,8 +441,49 @@ class PhotoCopyTest {
 
         // A photo that can't be read asks again and says why. The original is still there to choose.
         val cut = File(other, "cut.jpg").apply { writeBytes(photo.readBytes().let { it.copyOf(it.size * 2 / 3) }) }
-        got = received { straight(cut) { tap("Smaller"); tap("Send"); await("Couldn’t make cut.jpg smaller"); capture("dialog-failed"); tap("Send") } }
+        got = received { straight(cut) { tap("Smaller"); tap("Send"); await("couldn’t read cut.jpg"); capture("dialog-failed"); tap("Send") } }
         assertArrayEquals(cut.readBytes(), got["cut.jpg"])
+        assertEquals(emptyList<File>(), leftovers().toList())
+    }
+
+    @Test fun aHeicPhotoIsOfferedAsAJpeg() = withApp {
+        assumeTrue("No HEVC decoder", readsHeic)
+        // Room for the texts, which go while a keyboard is up in a low window.
+        ui { activity.window.insetsController().hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
+        // The last box is there to be skipped, and makes it weigh what a photo does.
+        val small = File(other, "IMG_1.heic").saveHeic(1536, 1024).apply { appendBytes(java.nio.ByteBuffer.allocate(900_000).putInt(900_000).put("free".toByteArray()).array()) }
+        ui { c.shares = listOf(uri(small)) }
+        await("Some programs can’t open HEIC")
+        assertNull(seen("Smaller"))
+        capture("heic-original")
+        tap("JPEG\nabout")
+        await("without location")
+        capture("heic-jpeg")
+        var got = received(returns = true) { tap("Send"); withTimeout(20_000) { while (seen("Remove IMG_1.heic") != null || seen("Stop sending") != null) delay(50) } }
+        assertEquals(setOf("IMG_1.jpg"), got.keys)
+
+        // One choice for a mixed lot. What it doesn't cover arrives as it is.
+        val photo = File(other, "holiday.jpg").save(draw(4000, 3000))
+        val drawing = File(other, "drawing.png").save(draw(1300, 1300))
+        val notes = File(other, "notes.txt").apply { writeText("not a picture") }
+        val mixed = listOf(photo, small, drawing, notes)
+        suspend fun straight(files: List<File>, answer: suspend () -> Unit) {
+            val done = java.util.concurrent.atomic.AtomicBoolean()
+            ui { c.sendFiles(hub, session, block, files.map(::uri)) { done.set(true) } }
+            answer()
+            withTimeout(30_000) { while (!done.get()) delay(20) }
+        }
+        got = received { straight(mixed) { await("Send 4 files?"); capture("mixed-original"); tap("Send") } }
+        for (f in mixed) assertArrayEquals(f.name, f.readBytes(), got[f.name])
+        got = received { straight(mixed) { tap("JPEG\nabout"); await("Other files stay"); capture("mixed-jpeg"); tap("Send") } }
+        assertEquals(setOf("holiday.jpg", "IMG_1.jpg", "drawing.png", "notes.txt"), got.keys)
+        for ((name, width) in listOf("holiday.jpg" to 2000, "IMG_1.jpg" to 1536)) assertEquals(name, width, got.getValue(name).let { BitmapFactory.decodeByteArray(it, 0, it.size).width })
+        for (f in listOf(drawing, notes)) assertArrayEquals(f.name, f.readBytes(), got[f.name])
+
+        // A damaged one asks again and says why. The original is still there to choose.
+        val cut = File(other, "cut.heic").apply { writeBytes(small.readBytes().copyOf(1_500)) }
+        got = received { straight(listOf(cut)) { tap("JPEG\nabout"); tap("Send"); await("couldn’t read cut.heic"); capture("heic-failed"); tap("Send") } }
+        assertArrayEquals(cut.readBytes(), got["cut.heic"])
         assertEquals(emptyList<File>(), leftovers().toList())
     }
 
@@ -380,7 +516,7 @@ class PhotoCopyTest {
 
     private fun android.content.res.Configuration.isNightModeActive() = uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
 
-    /** Not a check: size, time and memory for photos put in the cache as measure-*.jpg. `measurePhotos=true` runs it. */
+    /** Not a check: size, time and memory for photos put in the cache as measure-*. `measurePhotos=true` runs it. Before Android 16, a HEIC is held outside of the native heap. */
     @Test fun measuresPhotos() = runBlocking {
         assumeTrue("Only on request", args.getString("measurePhotos") == "true")
         for (f in context.cacheDir.listFiles { f -> f.name.startsWith("measure-") }!!.sortedBy { it.length() }) {
@@ -389,10 +525,13 @@ class PhotoCopyTest {
             repeat(3) {
                 Runtime.getRuntime().gc()
                 delay(300)
+                fun resident() = File("/proc/self/status").readLines().first { it.startsWith("VmRSS") }.filter(Char::isDigit).toLong() shr 10
                 val before = Debug.getNativeHeapAllocatedSize()
+                val held = resident()
                 var peak = before
+                var most = held
                 var running = true
-                val watcher = thread { while (running) { peak = maxOf(peak, Debug.getNativeHeapAllocatedSize()); Thread.sleep(1) } }
+                val watcher = thread { while (running) { peak = maxOf(peak, Debug.getNativeHeapAllocatedSize()); most = maxOf(most, resident()); Thread.sleep(1) } }
                 val out = File(context.cacheDir, "copy-${f.name}")
                 val at = SystemClock.elapsedRealtime()
                 var decoded = 0L
@@ -401,7 +540,7 @@ class PhotoCopyTest {
                 running = false
                 watcher.join()
                 val size = BitmapFactory.Options().apply { inJustDecodeBounds = true; BitmapFactory.decodeFile(out.path, this) }
-                Log.i("COST", "photo ${f.name} ${f.length() / 1000}kB -> ${size.outWidth}x${size.outHeight} ${out.length() / 1000}kB (about ${photo.copy.bytes / 1000}), decoded in ${decoded}ms, all in ${took}ms, native +${(peak - before) shr 20}MiB")
+                Log.i("COST", "photo ${f.name} ${f.length() / 1000}kB -> ${size.outWidth}x${size.outHeight} ${out.length() / 1000}kB (about ${photo.copy.bytes / 1000}), decoded in ${decoded}ms, all in ${took}ms, native +${(peak - before) shr 20}MiB, resident +${most - held}MiB")
             }
             from.delete()
         }
