@@ -49,6 +49,7 @@ import org.junit.runner.RunWith
 class NetworkCostTest {
     private val context: android.content.Context = ApplicationProvider.getApplicationContext()
     private val server = InstrumentationRegistry.getArguments().getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val slowNetwork = InstrumentationRegistry.getArguments().getString("slowNetwork") == "true"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val store = AppStore(context)
     private val router = Router(store, Tailscale(context), SshPrompts())
@@ -209,11 +210,11 @@ class NetworkCostTest {
         }
     }
 
-    private fun terminal(h: HostHub, index: Int = 0, parent: CoroutineScope = scope): TerminalSession {
+    private fun terminal(h: HostHub, index: Int = 0, parent: CoroutineScope = scope, columns: Int = 50): TerminalSession {
         val (sid, bid) = made[index]
         h.show(bid, true)
         return TerminalSession(h, sid, bid, { Themes.builtIn[0] }, {}, parent).apply {
-            setGrid(GridSize(50, 40, 20, 40))
+            setGrid(GridSize(columns, 40, 20, 40))
             setOwning(true)
         }
     }
@@ -387,6 +388,101 @@ class NetworkCostTest {
             }
         } finally {
             terminals.forEach { it.close() }
+            phone.stop(clean = true)
+        }
+    }
+
+    /**
+     * A long history over 10 KiB/s, whole and with a cut on the way. A ping on that stream would wait behind everything
+     * the server has already written. By default the history is just long enough for that to matter. With
+     * `slowNetwork=true` it's 3 MiB, which takes over five minutes, and a second one gets cut.
+     */
+    @Test fun slowHistoryArrivesInOneGo() = runBlocking {
+        val lines = if (slowNetwork) 60_000 else 14_000
+        val rate = 10 * 1024
+        // Random text that's 75% of its size once compressed, with the number of its line.
+        val expected = lines * 56_000L / rate
+        val cases = if (slowNetwork) listOf("whole", "cut") else listOf("whole")
+        cases.mapIndexed { i, case ->
+            async(Dispatchers.Default) {
+                val (sid, bid) = made[i]
+                val slow = java.net.URI(server).let { BadNetwork(it.host, it.port, delayMs = 50, downRate = rate) }
+                val phone = hub(slow.url)
+                val t = terminal(phone, i, columns = 90)
+                val writer = TerminalSession(setup, sid, bid, { Themes.builtIn[0] }, {}, scope, initiallyActive = false)
+                try {
+                    writer.type("head -c ${lines * 48} /dev/urandom | base64 -w 64 | awk '{printf \"row-%06d %s\\n\",NR,$0}'; echo filled-''$i\n")
+                    withTimeout(60_000) { while (setup.previewEnd(sid, bid)?.contains("filled-$i") != true) delay(200) }
+                    val started = System.nanoTime()
+                    fun ms() = (System.nanoTime() - started) / 1_000_000
+                    phone.start()
+                    val watch = launch { t.state.collect { log("$case ${ms()}ms stream=$it") } }
+                    var first = 0L
+                    val complete = withTimeoutOrNull(expected * 3 / 2 + 60_000) {
+                        t.state.first { it == StreamState.Live }
+                        first = ms()
+                        writer.type("echo live-''$i\n")
+                        if (case == "cut") {
+                            delay(expected / 3)
+                            slow.cut()
+                        }
+                        val f = NativeTerminal.Frame()
+                        while (t.terminal.value?.update(f) != true || f.restoring || "live-$i" !in Links.screenText(f)) delay(50)
+                        ms()
+                    }
+                    watch.cancel()
+                    val drops = phone.state.value.drops
+                    log("$case history at 10 KiB/s first=${first}ms complete=${complete}ms resumes=${slow.resumes} restarts=${slow.tickets.get() - 1} control drops=$drops $slow")
+                    assertTrue("$case never finished: $slow", complete != null)
+                    if (slowNetwork) assertTrue("Too short: $slow", slow.bytesDown.get() >= 3 * 1024 * 1024)
+                    val term = t.terminal.value!!
+                    while (!term.selectAll()) delay(50)
+                    val rows = term.selectionText().lines()
+                    assertEquals("$case lost, repeated or mixed up lines", (1..lines).toList(),
+                        rows.filter { it.startsWith("row-") }.map { it.substring(4, 10).toInt() })
+                    assertEquals(1, rows.count { it.trim() == "live-$i" })
+                    assertTrue(rows.indexOfFirst { it.trim() == "live-$i" } > rows.indexOfLast { it.startsWith("row-") })
+                    if (case == "whole") {
+                        assertEquals("Started over: $slow", 1, slow.tickets.get())
+                        assertEquals(0, drops)
+                        // Loopback lets the server write megabytes ahead, so its own pings wait too. After five minutes
+                        // without an answer it closes the stream behind the last byte, and the app resumes with no loss.
+                        if (!slowNetwork) assertEquals("Dropped a stream that was only slow", 0, slow.resumes.get())
+                    } else assertTrue("Started over again after the cut: $slow", slow.tickets.get() <= 2)
+                } finally {
+                    writer.close()
+                    t.close()
+                    phone.stop(clean = true)
+                    slow.close()
+                }
+            }
+        }.forEach { it.await() }
+    }
+
+    /** The control connection goes on, so only the stream's own watch can find this. It waits for the server's pings. */
+    @Test fun noticesAStreamThatDiedAlone() = runBlocking {
+        assumeTrue(slowNetwork)
+        val phone = hub(net.url)
+        val t = terminal(phone)
+        val writer = made.first().let { (sid, bid) -> TerminalSession(setup, sid, bid, { Themes.builtIn[0] }, {}, scope, initiallyActive = false) }
+        phone.start()
+        try {
+            withTimeout(10_000) { t.state.first { it == StreamState.Live } }
+            // An idle stream has to outlast the watch when only the server's pings show that it's there.
+            delay(200_000)
+            assertEquals("Dropped an idle stream: $net", 1, net.tickets.get() + net.resumes.get())
+            net.strandData()
+            val started = System.nanoTime()
+            writer.type("echo after-''death\n")
+            withTimeout(220_000) {
+                val f = NativeTerminal.Frame()
+                while (t.terminal.value?.update(f) != true || "after-death" !in Links.screenText(f)) delay(100)
+            }
+            log("stream died alone, back=${(System.nanoTime() - started) / 1_000_000}ms $net")
+            assertEquals(0, phone.state.value.drops)
+        } finally {
+            writer.close()
+            t.close()
             phone.stop(clean = true)
         }
     }

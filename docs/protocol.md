@@ -68,6 +68,10 @@ the transfer, including on cancellation. The phone shares or saves the archive w
 - A RESUME works while the old connection still looks open to the server, and replaces it. A HELLO doesn't: it's refused
   with reason `0x02` until the server notices that the old one is gone, which can take minutes. So after a silent drop,
   resume first.
+- Don't ping a data connection. The pong waits behind everything the server has already written, 300 to 400 KiB on a
+  slow link, and Rex 1.0.1 drops the connection when it can't write one within 5 seconds. At 10 KiB/s, pings every
+  30 seconds kept a history of 650 KiB from ever arriving. Listen for the server's own pings instead, which come
+  every 120 seconds. While a stream is idle, an unsolicited pong every 30 seconds keeps the route open and gets no answer.
 - The socket can be opened before there's a ticket, as long as the HELLO follows within 5 seconds.
 - The snapshot decoder reads ahead, so take the bytes past `SOURCE_OFFSET` and feed them to the terminal.
 - Rex's APC messages can be split across WebSocket messages. Hold back any tail that could start one.

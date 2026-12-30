@@ -68,7 +68,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `SshTest` | Keys, jump hosts and host key refusal |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
 | `StorageTest` | Migrations, interrupted writes, retry, insufficient space and cleanup of failed downloads |
-| `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent histories, saved layouts and recovery from partial and full network loss |
+| `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent and slow histories, saved layouts and recovery from partial and full network loss |
 | `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |
 | `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
 | `RenderedRowsTest` | Compare the hardware-rendered pixels of a reused terminal view with a fresh drawing after edits and scrolling |
@@ -135,6 +135,17 @@ adb logcat -d -s COST:I
 Pass `-e typingCase dead,pause-5000` to choose cases by name and `-e typingRounds 3` to change the five repetitions.
 Read both sides: how soon a dead connection shows, and how many healthy ones are dropped (`drops`) with what was typed
 into them (`lost`). A connection that the app gives up on takes its unanswered keys with it.
+
+### Slow networks
+
+`NetworkCostTest` always restores a history that takes over a minute at 10 KiB/s. Add this to send 3 MiB, with and
+without a cut, and to check that a stream that dies alone is noticed. The two tests take about 15 minutes.
+
+```
+-Pandroid.testInstrumentationRunnerArguments.slowNetwork=true
+```
+
+The `COST` lines in the log have the time to the first screen and to the last line, resumes and full restarts.
 
 ### Compare builds
 

@@ -13,9 +13,6 @@ import java.util.concurrent.TimeUnit
 
 /** An open way to one server. Every control and data connection of a host shares it. */
 class Route(val url: HttpUrl, val http: OkHttpClient, val description: String, val address: Address, private val closer: () -> Unit = {}) {
-    /** For streams. Their own pings find a stream that died alone. The control connection keeps its own watch. */
-    val data: OkHttpClient by lazy { http.newBuilder().pingInterval(30, TimeUnit.SECONDS).build() }
-
     /** When anything last arrived this way, by [System.nanoTime]. A big download delays answers without the server being gone. */
     @Volatile var heardAt = System.nanoTime()
         private set

@@ -1,14 +1,20 @@
 package dev.rexile.core
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.trySendBlocking
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import dev.rexile.net.Route
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okhttp3.internal.ws.RealWebSocket
 import okio.ByteString
 import okio.ByteString.Companion.toByteString
 import java.nio.ByteBuffer
@@ -16,6 +22,12 @@ import java.nio.ByteOrder
 
 const val TERMINAL_PROTOCOL = "rex.data.terminal.v1"
 const val BYTES_PROTOCOL = "rex.data.bytes.v1"
+
+private const val BEAT_MS = 30_000L
+
+/** Longer than the two minutes between the server's pings. */
+private const val SILENCE_MS = 150_000L
+private val watches = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
 object Handshake {
     data class DataWelcome(val token: ByteArray, val retainMs: Long, val nonce: ULong)
@@ -71,6 +83,27 @@ class DataChannel private constructor(private val route: Route) : WebSocketListe
 
     override fun onOpen(webSocket: WebSocket, response: Response) {
         opened.complete(Unit)
+        watches.launch { keepWatch(webSocket as RealWebSocket) }
+    }
+
+    /**
+     * Ends a stream that died alone, while the control connection lives on. The server pings every two minutes, so even
+     * an idle stream is never silent for much longer. Pings from here would break a slow one instead: the answer waits
+     * behind all that the server has written, and the server hangs up when it can't write it within 5 seconds.
+     */
+    private suspend fun keepWatch(ws: RealWebSocket) {
+        var pings = 0
+        while (withTimeoutOrNull(BEAT_MS) { closed.await() } == null) {
+            val count = ws.receivedPingCount()
+            if (count != pings) {
+                pings = count
+                heardAt = System.nanoTime()
+            }
+            val silentMs = (System.nanoTime() - heardAt) / 1_000_000
+            if (silentMs > SILENCE_MS) return abort()
+            // Nobody answers a pong that wasn't asked for. It only keeps routers on the way from forgetting an idle stream.
+            if (silentMs >= BEAT_MS) ws.pong(ByteString.EMPTY)
+        }
     }
 
     override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
@@ -153,7 +186,7 @@ class DataChannel private constructor(private val route: Route) : WebSocketListe
         /** Starts to open a socket and returns at once, so that the way is ready by the time there's a ticket. */
         fun dial(route: Route, protocol: String): DataChannel {
             val c = DataChannel(route)
-            c.socket = route.data.newWebSocket(
+            c.socket = route.http.newWebSocket(
                 Request.Builder()
                     .url(route.url.newBuilder().encodedPath("/api/data").build())
                     .header("Sec-WebSocket-Protocol", protocol)

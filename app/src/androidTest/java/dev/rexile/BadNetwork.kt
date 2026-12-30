@@ -2,6 +2,7 @@ package dev.rexile
 
 import java.io.OutputStream
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.Collections
@@ -13,9 +14,10 @@ import kotlin.concurrent.thread
 
 /**
  * A slow and unreliable network, for tests: it carries TCP to a server with [delayMs] each way, can cut every
- * connection or let them die without a word, and counts what the app sends.
+ * connection or let them die without a word, and counts what the app sends. With a [downRate], everything that goes to
+ * the app shares one bottleneck.
  */
-class BadNetwork(private val host: String, private val port: Int, @Volatile var delayMs: Long = 0) {
+class BadNetwork(private val host: String, private val port: Int, @Volatile var delayMs: Long = 0, @Volatile var downRate: Int = 0) {
     private val listener = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${listener.localPort}"
     @Volatile var up = true
@@ -37,6 +39,37 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
     @Synchronized private fun passUplink(n: Int): Long {
         uplinkFree = maxOf(uplinkFree, System.nanoTime()) + n * 1_000_000_000L / uplink
         return uplinkFree
+    }
+
+    /** Streams that began with a ticket, and those that went on from where they were. */
+    val tickets = AtomicInteger()
+    val resumes = AtomicInteger()
+
+    /**
+     * What waits at the bottleneck, in bytes. Once it's full this stops reading, so the rest backs up in the server's
+     * own socket, as it does behind a slow link. An answer to the app goes behind all of that.
+     */
+    private val downQueue = 64 * 1024
+    private val bottleneck = Any()
+    private var busyUntil = 0L
+
+    /** Waits until there's room at the bottleneck for [n] bytes, and returns when the last of them will have left it. */
+    private fun leavesAt(n: Int): Long {
+        while (true) {
+            val rate = downRate
+            if (rate == 0) return System.nanoTime()
+            val full = synchronized(bottleneck) {
+                val now = System.nanoTime()
+                val start = maxOf(now, busyUntil)
+                val over = start - now - downQueue * 1_000_000_000L / rate
+                if (over <= 0) {
+                    busyUntil = start + n * 1_000_000_000L / rate
+                    return busyUntil
+                }
+                over
+            }
+            Thread.sleep(full / 1_000_000 + 1)
+        }
     }
 
     /** Methods called, and other WebSocket messages by kind, with how many of each. */
@@ -62,7 +95,11 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                             a.tcpNoDelay = true
                             // Loopback connects at once, so the trip that a real handshake takes is added here.
                             Thread.sleep(delayMs * 2)
-                            val link = Link(a, Socket(host, port).apply { tcpNoDelay = true })
+                            val b = Socket()
+                            // The kernel's read-ahead here would be one more queue, which a real path doesn't have.
+                            if (downRate > 0) b.receiveBufferSize = 16 * 1024
+                            b.connect(InetSocketAddress(host, port))
+                            val link = Link(a, b.apply { tcpNoDelay = true })
                             links += link
                             carry(link, a, link.b, bytesUp, Frames(link))
                             carry(link, link.b, a, bytesDown, null)
@@ -80,13 +117,19 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                 val buf = ByteArray(16 * 1024)
                 val input = from.getInputStream()
                 while (true) {
-                    val n = input.read(buf)
+                    val slow = from === link.b && downRate > 0
+                    val n = input.read(buf, 0, if (slow) 1024 else buf.size)
                     if (n < 0) break
                     count.addAndGet(n.toLong())
                     frames?.add(buf, n)
-                    val sent = if (frames != null && uplink > 0 && !link.blocked(from)) passUplink(n) else System.nanoTime()
+                    val sent = when {
+                        slow -> leavesAt(n)
+                        frames != null && uplink > 0 && !link.blocked(from) -> passUplink(n)
+                        else -> System.nanoTime()
+                    }
                     if (!link.blocked(from)) queue.put(sent + delayMs * 1_000_000 to buf.copyOf(n))
-                    val full = (sent - System.nanoTime()) / 1_000_000 - uplinkQueueMs
+                    // On the way down, leavesAt has already waited for room.
+                    val full = if (slow) 0L else (sent - System.nanoTime()) / 1_000_000 - uplinkQueueMs
                     if (full > 0) Thread.sleep(full)
                 }
             }
@@ -139,6 +182,10 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                 }
                 val end = at + 4 + len.toInt()
                 if (rest.size < end) return
+                if (rest[0].toInt() and 15 == 2 && !link.control) when (len.toInt() to (rest[at + 4].toInt() xor rest[at].toInt())) {
+                    17 to 1 -> tickets.incrementAndGet()
+                    25 to 2 -> resumes.incrementAndGet()
+                }
                 val name = when (rest[0].toInt() and 15) {
                     9 -> "ping"
                     10 -> "pong"
@@ -162,13 +209,14 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
 
     fun reset() {
         connections.set(0); bytesUp.set(0); bytesDown.set(0); forwardedUp.set(0); sent.clear()
+        tickets.set(0); resumes.set(0)
     }
 
     /** Ends every connection, as a network that's lost does. */
     fun cut() = synchronized(links) { links.toList() }.forEach { l ->
         listOf(l.a, l.b).forEach { s -> runCatching { s.setSoLinger(true, 0) }; runCatching { s.close() } }
         links -= l
-    }
+    }.also { synchronized(bottleneck) { busyUntil = 0 } }
 
     /** Lets today's connections go silent without ending them, as a change of network can. New ones work. */
     fun strand() = synchronized(links) { links.forEach { it.dead = true } }
@@ -178,6 +226,9 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
         val control = links.single { it.control }
         if (uplinkOnly) control.lostUplink = true else control.dead = true
     }
+
+    /** The other way around: the streams go silent and the control connection goes on. */
+    fun strandData() = synchronized(links) { links.forEach { if (!it.control) it.dead = true } }
 
     fun close() {
         up = false
