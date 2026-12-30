@@ -65,6 +65,8 @@ data class Host(
     val forwards: List<PortForward> = emptyList(),
     /** What the server said it runs on the last time, which counts while it's away. */
     val os: ServerOs? = null,
+    /** Whether to start its Rex server without asking when an SSH login finds it stopped. Only while the app is open. */
+    val startServer: Boolean = false,
 )
 
 @Serializable

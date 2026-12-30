@@ -244,6 +244,74 @@ class OnboardingTest {
         }
     }
 
+    /** Needs scripts/test-ssh.sh, whose rex is told here to be stopped. */
+    @Test fun asksBeforeStartingAStoppedServer() = fresh(Settings(onboardingComplete = true, opening = false, tipsRead = 100, deviceLabel = "test")) {
+        val args = InstrumentationRegistry.getArguments()
+        val login = args.getString("sshAddress")?.removePrefix("ssh://")?.substringBefore('/')
+        assumeTrue("No made-up rex", args.getString("sshFake") != null && login != null)
+        val pem = String(java.util.Base64.getDecoder().decode(args.getString("sshKey")))
+        fun onServer(command: String) {
+            val at = dev.rexile.net.Address.parseSsh("ssh://$login")
+            val session = com.jcraft.jsch.JSch().apply { addIdentity("test", pem.encodeToByteArray(), null, null) }.getSession(at.user, at.host, at.port)
+            session.setConfig("StrictHostKeyChecking", "no")
+            session.connect(10_000)
+            (session.openChannel("exec") as com.jcraft.jsch.ChannelExec).run {
+                setCommand("sh -lc '$command'")
+                val out = inputStream
+                connect(10_000)
+                out.readBytes()
+            }
+            session.disconnect()
+        }
+        store.readKeys()
+        val key = store.importKey("Test", pem, "")
+        onServer("rm -f \"\$HOME/run/server.sock\"; echo slow > \"\$HOME/mode\"")
+        try {
+            val studio = dev.rexile.data.Host(name = "Studio", addresses = listOf("ssh://$login"), ssh = dev.rexile.data.SshOptions().signingWith(listOf(key.id)))
+            open()
+            val window = runBlocking { withTimeout(8_000) { context.graph.activeWindow.first { it != null }!! } }
+            store.putHost(studio)
+            find("This is the first connection to this server")
+            // The buttons don't take a tap right away.
+            SystemClock.sleep(900)
+            click("Trust")
+            find("Start Rex on Studio?")
+            captureWorkspace("start-question")
+            click("Not now")
+            find("Try again if you want Rexile to start it")
+            // The button is busy until the app has tried a few times by itself, which doesn't bring the question back.
+            val hub = checkNotNull(context.graph.hub(studio.id))
+            runBlocking { withTimeout(20_000) { hub.state.first { it.link == dev.rexile.core.LinkState.Failed } } }
+            captureWorkspace("start-refused")
+            click("Try again")
+            find("Start Rex on Studio?")
+            click("Always start it on this host")
+            SystemClock.sleep(900)
+            captureWorkspace("start-always")
+            click("Start")
+            find("Starting Rex on Studio")
+            captureWorkspace("start-waiting")
+            runBlocking { withTimeout(20_000) { hub.state.first { it.link == dev.rexile.core.LinkState.Online } } }
+            assertTrue(store.hosts.value.single().startServer)
+            instrumentation.runOnMainSync { window.push(dev.rexile.ui.Screen.HostEditor(studio.id)) }
+            find("Addresses")
+            scrollTo("Start Rex if it’s stopped")
+            val switch = generateSequence(find("Start Rex if it’s stopped")) { it.parent }.first { it.isCheckable }
+            assertTrue(switch.isChecked)
+            captureWorkspace("start-setting")
+            assertTrue(switch.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+            click("Save")
+            runBlocking { withTimeout(4_000) { store.hosts.flow.first { l -> !l.single().startServer } } }
+        } finally {
+            // The host goes first, with the server that it trusts. Without its key it would connect again, and ask again.
+            store.hosts.value.forEach { store.removeHost(it.id) }
+            SystemClock.sleep(400)
+            context.graph.sshPrompts.pending.value.forEach { it.answer.complete(false) }
+            store.removeKey(key.id)
+            onServer("rm -f \"\$HOME/mode\" \"\$HOME/starts\" \"\$HOME/run/server.sock\"")
+        }
+    }
+
     @Test fun themeTapAppliesWhileHoldingOnlyCompares() = fresh(
         Settings(onboardingComplete = true, opening = false, tipsRead = 100,
             colorScheme = dev.rexile.data.ColorSchemePref.Light, lightTheme = "Catppuccin Latte"),

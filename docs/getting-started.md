@@ -81,6 +81,10 @@ hosts sign in with it.
 
 After an update from a version with a single imported key, your hosts go on using it until you change that.
 
+If the login works but Rex isn't running, Rexile offers to run `rex server start` there. It never does that without
+asking, unless you tick **Always start it on this host** or turn on **Start Rex if it's stopped** in the host's settings,
+and only while the app is open. It doesn't install Rex.
+
 ### With an address
 
 Choose **Address** and type a URL or the name of the computer. Rexile tries HTTPS first, then Rex's own port, 7297.

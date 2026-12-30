@@ -69,7 +69,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `OnboardingTest` | Setup, permission refusal, switching SSH logins, choosing and removing SSH keys, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |
 | `PaneKeyboardTest` | The resizes that opening the keyboard sends, and the rows left in view, for panes that shrink and panes that keep their size. The split needs a window at least 600 dp wide. |
 | `ProgramIconTest` | That every program icon loads |
-| `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a server that stops answering and finding the Rex socket |
+| `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a server that stops answering, finding the Rex socket and starting a server that is stopped, slow, broken or out of bounds |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
 | `StorageTest` | Migrations, interrupted writes, retry, SSH keys that outlive a failed write, a lost list or a broken Keystore, insufficient space and cleanup of failed downloads |
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent, slow and [large](#large-histories) histories, saved layouts and recovery from partial and full network loss |
@@ -99,6 +99,11 @@ The screenshots go in the debug app’s cache. Use a test computer with syntheti
 
 `SshTest` is skipped unless you run `scripts/test-ssh.sh REX_SOCKET [PORT]` and pass the arguments it prints to the
 instrumentation. It also listens on the next port, as a second server with a key of its own.
+
+Its `rex` is made up. The file `mode` in its home says how it behaves, which the tests change over SSH, and `starts` counts
+the times it was told to start. The login sees no other `rex`, so a test can't reach or start your own server. Those
+tests are skipped if there's a `rex` in `/opt/homebrew/bin` or `/usr/local/bin`, where Rexile looks too.
+`OnboardingTest#asksBeforeStartingAStoppedServer` needs the same arguments.
 
 On a physical device, forward both ports with `adb reverse` and put `127.0.0.1` in the addresses. Both hops of
 `passesThroughAJumpHost` then have the same name, so that one fails there.

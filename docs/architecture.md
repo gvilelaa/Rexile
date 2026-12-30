@@ -113,6 +113,24 @@ The transport label describes what Rexile opens. Android can route the underlyin
 
 See [Tailscale setup](getting-started.md#with-tailscale) for the two device identities.
 
+### Starting a stopped server
+
+After an SSH login, [`lookForRex`](../app/src/main/java/dev/rexile/net/SocketDiscovery.kt) runs
+`rex --autostart=false whoami`. Without the flag, any `rex` command starts a temporary server by itself. Only "no Rex
+server is running", with exit status 4, counts as stopped. Anything else is an error to show, because `rex server start`
+next to a server whose socket can't be opened takes that socket away from it.
+
+[`RexStarts`](../app/src/main/java/dev/rexile/net/RexStarts.kt) decides what happens to a stopped one:
+
+- The question, or the host's `startServer`, has to allow it, with the app on screen. A test of an address never starts anything.
+- All logins to the same server take turns. The first one asks and starts, and the others look again when it's their turn.
+- A no, a failure or a timeout counts until someone taps **Try again** or a server turns up. Automatic reconnects only look.
+- An attempt has 45 seconds. If its login is lost, the next one waits for what's left of them instead of sending it again.
+- A host with `startServer` gets one start in ten minutes without a question, so a server that keeps ending doesn't loop.
+
+A path in the address is tried first and is the only one used. The login shell is only asked when nothing answers there,
+and the server is only started if that's where it would listen.
+
 ## Keeping work bounded
 
 | Resource | How Rexile controls it |
@@ -120,7 +138,7 @@ See [Tailscale setup](getting-started.md#with-tailscale) for the two device iden
 | Control events | A 256-event queue preserves order and slows the socket reader when full. Handle events without waiting for another control reply. |
 | Layout and pane reads | Up to 64 initial layouts at once, 16 concurrent layout refreshes and 24 metadata calls per host. Large hosts show the first 64 layouts before the rest finish. A full refresh has at most 12 pane workers. A repeated layout change during a read marks that layout for one more pass. |
 | Terminal and transfer data | Each socket queues 16 immutable chunks of up to 64 KiB plus the current WebSocket message. The native terminal accepts at most 512 KiB of unread input at a time. |
-| SSH socket search | One command per login, with at most 64 KiB of output read and 20 seconds in all. Its errors are discarded. The channels that carry data have none of these limits. |
+| SSH socket search | One command per login, or one at a time while a server starts, with at most 64 KiB of output read and 20 seconds in all. Its errors are discarded. The channels that carry data have none of these limits. |
 | Terminal history | Restored page by page behind the first screen, and compressed as it arrives. The server's own limit of about 64 MiB of pages applies here too. Each screen keeps its newest 48 MiB of images, and older ones are skipped without storing them. |
 | Session list | Keep one previous snapshot per displayed host. Rebuild a tab when it or any of its panes changes. Forget rows when their tabs leave the list. |
 | Cached resources | Eight terminal font families, 4 MiB of notification artwork and up to six warm terminals (two on low-RAM devices). Active panes stay open. Android trim callbacks release idle terminals and cached artwork. |

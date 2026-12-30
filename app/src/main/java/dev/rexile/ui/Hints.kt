@@ -47,6 +47,8 @@ internal object Hints {
         "refused the sign-in" in error -> listOf("Check the user name and the password.", "Or go back and send this phone’s key to the computer.")
         "host key" in error -> emptyList()
         "isn’t running" in error -> listOf("Run “rex server start” on the computer, and try again.")
+        "isn’t installed" in error -> listOf("Install Rex on the computer, and try again.")
+        "Signed in, but" in error -> listOf("The computer let you in, but its Rex server didn’t answer.")
         "Can’t find" in error -> listOf("Look for a typing mistake in the name.", if (tailnet) "See if the computer shows up in your tailnet." else "A name that only works at home needs the home network.")
         "too long" in error || "Nothing answered" in error -> listOfNotNull("See if the computer is awake.", if (ssh) "See if it lets people in over SSH." else "Run “rex server start” there if Rex isn’t running.", if (tailnet) "See if Tailscale is on there." else null)
         else -> listOf("See if the computer is awake, and that Rex is running there.")

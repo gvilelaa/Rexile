@@ -3,8 +3,9 @@ package dev.rexile
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.JSchException
 import dev.rexile.net.RemoteDns
+import dev.rexile.net.RexState
 import dev.rexile.net.StreamSocketFactory
-import dev.rexile.net.discoverSocket
+import dev.rexile.net.lookForRex
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.Dispatcher
@@ -59,7 +60,7 @@ class SocketDiscoveryTest {
         val isReleased get() = released.count == 0L
     }
 
-    private fun discover(c: Command, limitMs: Long = 10_000) = discoverSocket(limitMs) { c }
+    private fun discover(c: Command, limitMs: Long = 10_000) = lookForRex(limitMs) { c }?.let { (it.state as RexState.Running).socket }
     private fun failure(work: () -> Unit): Throwable = runCatching(work).exceptionOrNull() ?: throw AssertionError("It went through")
     private fun <T> Future<T>.soon(): T = get(5, TimeUnit.SECONDS)
 
@@ -142,8 +143,8 @@ class SocketDiscoveryTest {
 
     @Test fun aDroppedSessionSaysSo() {
         val dropped = "The SSH connection dropped."
-        assertEquals(dropped, failure { discoverSocket { null } }.message)
-        assertEquals(dropped, failure { discoverSocket { throw JSchException("session is down") } }.message)
+        assertEquals(dropped, failure { lookForRex { null } }.message)
+        assertEquals(dropped, failure { lookForRex { throw JSchException("session is down") } }.message)
     }
 
     @Test fun endsAtOnceWhenTheSessionCloses() {

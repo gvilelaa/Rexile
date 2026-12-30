@@ -9,16 +9,22 @@ import com.jcraft.jsch.KeyPair
 import dev.rexile.core.ClientInfo
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
+import dev.rexile.core.Probe
+import dev.rexile.core.probe
 import dev.rexile.data.AppStore
 import dev.rexile.data.Host
 import dev.rexile.data.SshOptions
 import dev.rexile.net.DeviceKey
 import dev.rexile.net.Router
 import dev.rexile.net.SshPrompts
+import dev.rexile.net.StartAnswer
+import dev.rexile.net.StartQuestion
 import dev.rexile.net.Tailscale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -45,7 +51,8 @@ class SshTest {
     private val otherKey = args.getString("sshOtherKey")?.let { String(Base64.getDecoder().decode(it)) }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val store = AppStore(context)
-    private val prompts = SshPrompts()
+    @Volatile private var there = true
+    private val prompts = SshPrompts { there }
     private var asked = 0
 
     @Before fun setUp() {
@@ -172,6 +179,206 @@ class SshTest {
         assertEquals(hub.state.value.error, LinkState.Failed, hub.state.value.link)
         assertEquals("The server refused the sign-in after too many tries. Choose fewer keys for this host.", hub.state.value.error)
         hub.stop(clean = true)
+    }
+
+    // ---- A server that isn't running ----
+
+    /** Where the throwaway SSH server keeps its made-up rex, which does as the file "mode" says. */
+    private val fake = args.getString("sshFake")
+    private val login get() = "ssh://" + address!!.removePrefix("ssh://").substringBefore('/')
+    private var questions = 0
+
+    private fun onServer(command: String): String {
+        val at = dev.rexile.net.Address.parseSsh(address!!)
+        val jsch = JSch().apply { addIdentity("test", key!!.encodeToByteArray(), null, null) }
+        val session = jsch.getSession(at.user, at.host, at.port).apply { setConfig("StrictHostKeyChecking", "no"); connect(10_000) }
+        try {
+            val channel = session.openChannel("exec") as com.jcraft.jsch.ChannelExec
+            channel.setCommand("sh -lc '$command' 2>&1")
+            val out = channel.inputStream
+            channel.connect(10_000)
+            return out.readBytes().decodeToString().substringAfter("Updates are waiting\n").trim()
+        } finally {
+            session.disconnect()
+        }
+    }
+
+    private fun starts() = onServer("[ -f \"\$HOME/starts\" ] && cat \"\$HOME/starts\"").lines().filter { it.isNotEmpty() }
+
+    /** Runs [test] with a rex that does [mode], and puts the working one back. */
+    private fun withRex(mode: String, answer: StartAnswer? = StartAnswer.Once, test: suspend CoroutineScope.() -> Unit) = runBlocking {
+        assumeTrue("No made-up rex", fake != null)
+        store.setSecret("ssh-key", key)
+        onServer("rm -f \"\$HOME/starts\" \"\$HOME/run/server.sock\"; echo $mode > \"\$HOME/mode\"")
+        val keys = scope.launch { prompts.pending.collect { l -> l.forEach { it.answer.complete(true) } } }
+        val asks = scope.launch {
+            var last: StartQuestion? = null
+            prompts.starts.questions.collect { l ->
+                val q = l.firstOrNull() ?: return@collect
+                if (q !== last) { last = q; questions++ }
+                if (answer != null) q.answer.complete(answer)
+            }
+        }
+        try {
+            test()
+        } finally {
+            hubs.forEach { it.stop(clean = true) }
+            store.hosts.update { emptyList() }
+            keys.cancel()
+            asks.cancel()
+            // A server on its way must not turn up in the next test.
+            if (mode in setOf("slow", "late", "drop")) kotlinx.coroutines.delay(4_500)
+            onServer("rm -f \"\$HOME/mode\" \"\$HOME/starts\" \"\$HOME/run/server.sock\"")
+        }
+    }
+
+    private val hubs = ArrayList<HostHub>()
+    private val router = Router(store, Tailscale(context), prompts)
+
+    private fun hub(to: String = login, always: Boolean = false): HostHub {
+        val host = Host(name = "Studio", addresses = listOf(to), ssh = SshOptions(), startServer = always)
+        store.hosts.update { it + host }
+        return HostHub(host, router, { ClientInfo("Rexile", "test", "ssh") }, scope).also { hubs += it; it.start() }
+    }
+
+    private suspend fun HostHub.comesUp(ms: Long = 25_000) {
+        withTimeoutOrNull(ms) { state.first { it.link == LinkState.Online } }
+        assertEquals(state.value.error, LinkState.Online, state.value.link)
+        assertTrue(call("server.status").isNotEmpty())
+    }
+
+    /** Waits for the hub to have tried a few times by itself. */
+    private suspend fun HostHub.fails(ms: Long = 25_000): String {
+        withTimeoutOrNull(ms) { state.first { it.link == LinkState.Failed && it.drops >= 3 } }
+        assertEquals(LinkState.Failed, state.value.link)
+        return state.value.error!!
+    }
+
+    @Test fun startsAStoppedServerOnceSomeoneAgrees() = withRex("stopped", StartAnswer.Always) {
+        val hub = hub()
+        hub.comesUp()
+        assertEquals(listOf("start"), starts())
+        assertTrue(store.hosts.value.single().startServer)
+        hub.restart()
+        hub.comesUp()
+        assertEquals("A running server is left alone", listOf("start"), starts())
+        assertEquals(1, questions)
+        hub.stop(clean = true)
+        // From now on it goes without a question, unless that was only just done.
+        onServer("rm -f \"\$HOME/run/server.sock\"")
+        hub.start()
+        hub.comesUp()
+        assertEquals(1, questions)
+        assertEquals(2, starts().size)
+    }
+
+    @Test fun aRefusalIsNotAskedAboutAgainUntilSomeoneTriesAgain() = withRex("stopped", StartAnswer.No) {
+        val hub = hub()
+        assertEquals("Rex isn’t running there. Try again if you want Rexile to start it.", hub.fails())
+        assertEquals(1, questions)
+        assertEquals(emptyList<String>(), starts())
+        hub.restart()
+        withTimeoutOrNull(10_000) { while (questions < 2) kotlinx.coroutines.delay(50) }
+        assertEquals(2, questions)
+        // Someone starts it on the computer, and the phone finds it by itself.
+        onServer("rex server start; echo own > \"\$HOME/starts\"")
+        hub.comesUp()
+        assertEquals(listOf("own"), starts())
+    }
+
+    @Test fun parallelConnectionsAndTestsStartItOnce() = withRex("slow", answer = null) {
+        val all = List(4) { hub() }
+        val q = withTimeoutOrNull(15_000) { prompts.starts.questions.first { it.isNotEmpty() } }!!.single()
+        val tests = List(3) { async(Dispatchers.IO) { probe(router, all[0].host.copy(id = "probe"), login, ClientInfo("Rexile", "test", "ssh")) } }.awaitAll()
+        for (t in tests) assertEquals("Signed in, but Rex isn’t running there. Rexile can start it when it connects.", (t as Probe.Fails).why)
+        assertEquals(1, questions)
+        assertEquals(emptyList<String>(), starts())
+        q.answer.complete(StartAnswer.Once)
+        all.forEach { it.comesUp() }
+        assertEquals(listOf("start"), starts())
+        assertEquals(1, questions)
+    }
+
+    @Test fun waitsForAServerThatTakesItsTime() = withRex("late") {
+        hub().comesUp()
+        assertEquals(listOf("start"), starts())
+    }
+
+    @Test fun aLoginLostDuringTheStartIsFollowedUpByTheNext() = withRex("drop") {
+        hub().comesUp()
+        assertEquals(listOf("start"), starts())
+        assertEquals(1, questions)
+    }
+
+    @Test fun someoneCanStopWaitingForAServer() = withRex("silent", answer = null) {
+        // An interrupted command ends in its own way at each stage.
+        for (ms in listOf(5L, 90L, 300L)) {
+            val other = hub()
+            val q = withTimeoutOrNull(15_000) { prompts.starts.questions.first { it.isNotEmpty() } }!!.single()
+            q.answer.complete(StartAnswer.Once)
+            kotlinx.coroutines.delay(ms)
+            q.stopped.complete(Unit)
+            other.fails()
+            other.stop(clean = true)
+            prompts.starts.runs(dev.rexile.net.SshLink.serverOf(dev.rexile.net.Address.parseSsh(login), other.host))
+        }
+        onServer("rm -f \"\$HOME/starts\"")
+        questions = 0
+        val hub = hub()
+        val q = withTimeoutOrNull(15_000) { prompts.starts.questions.first { it.isNotEmpty() } }!!.single()
+        q.answer.complete(StartAnswer.Once)
+        withTimeoutOrNull(10_000) { while (starts().isEmpty()) kotlinx.coroutines.delay(200) }
+        q.stopped.complete(Unit)
+        assertEquals("You stopped waiting for Rex to start there. Rexile connects if it still does.", hub.fails())
+        assertEquals(listOf("start"), starts())
+        assertEquals(1, questions)
+    }
+
+    @Test fun aFailedStartSaysWhyAndIsNotRepeated() = withRex("broken") {
+        assertEquals("Rex didn’t start there. It said: starting Rex server: the disk is full", hub(always = true).fails())
+        assertEquals(listOf("start"), starts())
+        assertEquals(0, questions)
+    }
+
+    @Test fun nothingStartsWhileTheAppIsAway() = withRex("stopped") {
+        there = false
+        val hub = hub(always = true)
+        hub.fails()
+        assertEquals(emptyList<String>(), starts())
+        there = true
+        hub.nudge()
+        hub.comesUp()
+        assertEquals(listOf("start"), starts())
+        assertEquals(0, questions)
+    }
+
+    @Test fun aServerOutOfBoundsIsLeftAlone() = withRex("denied") {
+        assertEquals("Signed in, but that user isn’t allowed to open $fake/run/server.sock. Check which user runs Rex there.", hub(always = true).fails())
+        assertEquals(emptyList<String>(), starts())
+        assertEquals(0, questions)
+    }
+
+    @Test fun saysWhenRexIsNotInstalled() = withRex("stopped") {
+        onServer("mv \"\$HOME/bin/rex\" \"\$HOME/bin/away\"")
+        try {
+            assertEquals("Signed in, but Rex isn’t installed for that user. If it is, add the socket’s path to the address.", hub(always = true).fails())
+            assertEquals(0, questions)
+        } finally {
+            onServer("mv \"\$HOME/bin/away\" \"\$HOME/bin/rex\"")
+        }
+        assertEquals(emptyList<String>(), starts())
+    }
+
+    @Test fun aTypedPathIsTheOnlyOneUsed() = withRex("stopped") {
+        assertEquals("Signed in, but there’s no socket at $fake/typo.sock. Check the path in the address, and that the server runs there.", hub("$login$fake/typo.sock", always = true).fails())
+        assertEquals("Signed in, but $fake/authorized isn’t a socket. Check the path in the address.", hub("$login$fake/authorized").fails())
+        assertEquals("Nothing is started for a wrong path", emptyList<String>(), starts())
+        assertEquals(0, questions)
+        hub("$login$fake/run/server.sock").comesUp()
+        assertEquals(listOf("start"), starts())
+        assertEquals(1, questions)
+        // Now that it runs, the wrong one still isn't replaced.
+        assertEquals("Signed in, but there’s no server at $fake/typo.sock. Rex runs at $fake/run/server.sock, so change the path in the address.", hub("$login$fake/typo.sock").fails())
     }
 
     private fun signWith(curve: DeviceKey.Curve) = runBlocking {

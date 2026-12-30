@@ -64,6 +64,9 @@ fun Dialogs(c: Controller) {
 
     val keys by c.graph.sshPrompts.pending.collectAsStateWithLifecycle()
     keys.firstOrNull()?.let { SshTrust(c, it) }
+
+    val stopped by c.graph.sshPrompts.starts.questions.collectAsStateWithLifecycle()
+    stopped.firstOrNull()?.let { StartRex(it) }
 }
 
 /** The questions come from all over the app, and what the button says is what they're about. */

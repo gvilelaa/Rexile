@@ -48,6 +48,22 @@ Rexile asks a login shell on the server, and gives up after 20 seconds or 64 KiB
 runs and prints, or skip the question by adding the socket's path to the address. `rex whoami` on the server shows it
 under `endpoint`, as in `ssh://you@host/run/user/1000/rex/server.sock`.
 
+### SSH signs in but Rex isn't running
+
+Rexile looks for `rex` on the login shell's PATH, in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
+
+| It says | What to do |
+| --- | --- |
+| Rex isn't running there | Tap **Try again** to be asked about starting it, or run `rex server start` on the computer. After a **Not now**, Rexile keeps looking for the server and doesn't ask again by itself. |
+| Rex isn't installed for that user | [Install it](https://www.superlogical.com/rex/docs/installation), or add the socket's path to the address if it's elsewhere. |
+| That user isn't allowed to open the socket | Another user runs the server, or its socket belongs to a group that you aren't in. Rexile doesn't start a second one. |
+| No socket, or no server, at the path in the address | Correct the path or leave it out. Rexile never uses another one instead. |
+| That server is set up to be started by hand | The computer sets `REX_SERVER` or `REX_AUTOSTART=0`. Start the server there the way it's meant to be. |
+| Rex was told to start, but doesn't answer yet | Rexile waited 45 seconds and keeps looking. `rex server logs` on the computer has the reason. |
+
+On Linux, a server that you started this way can end once you're signed out everywhere. `loginctl enable-linger` prevents
+that. See [Rex's notes on SSH](https://www.superlogical.com/rex/docs/linux/remote-access#ssh).
+
 ### The pairing code isn't supported
 
 Codes that start with `rex://pair?a=` use Rex's relay, which has no public device handshake. Pair with

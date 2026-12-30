@@ -21,7 +21,7 @@ internal suspend fun probe(router: Router, host: Host, address: String, me: Clie
         var route: Route? = null
         var conn: ControlConnection? = null
         try {
-            route = router.open(host, way)
+            route = router.open(host, way, mayStart = false)
             val at = System.nanoTime()
             conn = ControlConnection.dial(route, 12_000)
             conn.greet(me, null, 8_000)

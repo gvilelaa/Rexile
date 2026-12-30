@@ -35,6 +35,8 @@ import dev.rexile.PendingPrompt
 import dev.rexile.core.*
 import dev.rexile.net.HostKeyPrompt
 import dev.rexile.net.SshQuestion
+import dev.rexile.net.StartAnswer
+import dev.rexile.net.StartQuestion
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.serialization.json.JsonObject
@@ -251,6 +253,51 @@ private fun Trust(c: Controller, k: HostKeyPrompt) {
         if (type != null) {
             Text("On the server, this shows the same letters:", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
             Command(c, "ssh-keygen -lf /etc/ssh/ssh_host_${type}_key.pub")
+        }
+    }
+}
+
+/** Asks before Rexile starts a program on someone's computer, then waits with them until it's up. */
+@Composable
+internal fun StartRex(q: StartQuestion) {
+    key(q) { Start(q) }
+}
+
+@Composable
+private fun Start(q: StartQuestion) {
+    // Like the question about a key, it can come up under a finger.
+    var ready by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { delay(800); ready = true }
+    var always by remember { mutableStateOf(false) }
+    var starting by remember { mutableStateOf(q.answer.isCompleted) }
+    if (starting) {
+        var open by remember { mutableStateOf(!q.stopped.isCompleted) }
+        fun stop() { open = false; q.stopped.complete(Unit) }
+        if (open) RexDialog({}, "Starting Rex on ${q.host}", "This usually takes a few seconds.", dismiss = "Stop waiting", onDismiss = ::stop) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp), Alignment.Center) { Spinner(Modifier.size(28.dp), rx.accent, 2.5.dp) }
+        }
+        return
+    }
+    RexDialog(
+        { q.answer.complete(StartAnswer.No) }, "Start Rex on ${q.host}?", "You’re signed in as ${q.login}, but Rex isn’t running there. Rexile can run this command for you:", Glyphs.Power, "Start", enabled = ready, dismiss = "Not now",
+        onConfirm = { starting = true; q.answer.complete(if (always) StartAnswer.Always else StartAnswer.Once) },
+    ) {
+        Text(
+            "rex server start", Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(rx.well).padding(horizontal = 14.dp, vertical = 12.dp),
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMono.current),
+        )
+        if (!q.staysOn) Text(
+            "That computer can stop it once you’re signed out. To keep it running, use loginctl enable-linger there.",
+            Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary,
+        )
+        val source = remember { MutableInteractionSource() }
+        val feel = LocalFeel.current
+        Row(
+            Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).toggleable(always, source, LocalIndication.current, role = Role.Checkbox) { feel(if (it) Feel.On else Feel.Off); always = it }
+                .heightIn(min = 48.dp).padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TickBox(always)
+            Text("Always start it on this host", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

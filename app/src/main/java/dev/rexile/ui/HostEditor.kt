@@ -94,7 +94,8 @@ fun HostEditorScreen(c: Controller, at: Screen.HostEditor) {
         store.setSecret("proxy-password:$id", d.proxyPassword.takeIf { d.ssh && d.host.ssh.proxy != ProxyKind.None })
         // Whether it's on can change elsewhere while this is open, as can what the server runs on.
         val now = store.hosts.value.firstOrNull { it.id == id }
-        store.putHost(d.host.copy(name = d.host.name.trim().ifEmpty { RexLink.nameOf(d.addresses.first()) }, addresses = d.addresses, ssh = d.host.ssh.copy(jumps = d.host.ssh.jumps.filter { it.isNotBlank() }), enabled = now?.enabled ?: true, os = now?.os ?: d.host.os))
+        store.putHost(d.host.copy(name = d.host.name.trim().ifEmpty { RexLink.nameOf(d.addresses.first()) }, addresses = d.addresses, ssh = d.host.ssh.copy(jumps = d.host.ssh.jumps.filter { it.isNotBlank() }), enabled = now?.enabled ?: true, os = now?.os ?: d.host.os,
+            startServer = if (now != null && d.host.startServer == old?.startServer) now.startServer else d.host.startServer))
         feel(Feel.Confirm)
         c.desk.host = null
         leaveTo(c, id)
@@ -315,6 +316,9 @@ private fun SshPart(c: Controller, d: HostDraft) {
             RexField("Proxy user", ssh.proxyUser, { v -> edit { it.copy(proxyUser = v) } }, hint = "Optional", container = rx.control)
             RexField("Proxy password", d.proxyPassword, { d.proxyPassword = it }, hint = "Optional", secret = true, container = rx.control)
         }
+    }
+    Group(footer = "Rexile asks first unless this is on. It only starts Rex while the app is open, with rex server start.") {
+        ToggleRow("Start Rex if it’s stopped", d.host.startServer) { v -> d.host = d.host.copy(startServer = v) }
     }
 }
 

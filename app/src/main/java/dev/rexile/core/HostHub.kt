@@ -385,6 +385,7 @@ class HostHub(
 
     fun restart() {
         stop(clean = true)
+        router.tryAgain(host)
         mutable.update { it.copy(error = null) }
         start()
     }

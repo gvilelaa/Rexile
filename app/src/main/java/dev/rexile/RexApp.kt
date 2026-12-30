@@ -57,7 +57,7 @@ class Graph(private val app: Application) {
     private val errors = CoroutineExceptionHandler { _, e -> android.util.Log.w("Rexile", "Background task failed", e) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors)
     val store = AppStore(app)
-    val sshPrompts = SshPrompts()
+    val sshPrompts = SshPrompts { foreground.value }
     val tailscale = Tailscale(app)
     private val router = Router(store, tailscale, sshPrompts)
     private val alerts = lazy { Notifier(app) }

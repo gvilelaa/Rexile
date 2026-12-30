@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -28,6 +29,7 @@ import java.security.PrivateKey
 import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
+import java.util.concurrent.atomic.AtomicReference
 
 /** A question about an SSH server that a person has to answer before connecting. */
 class HostKeyPrompt(val host: String, val algorithm: String, val fingerprint: String) {
@@ -45,7 +47,9 @@ class SshQuestion(val host: String, val text: String, val fields: List<Pair<Stri
 /** The server or the person said no. Trying again would only ask, or be refused, again. */
 class SignInRefused(message: String, cause: Throwable) : IOException(message, cause)
 
-class SshPrompts {
+/** Questions for the person. [someoneThere] says whether the app is on screen, without which no server is ever started. */
+class SshPrompts(someoneThere: () -> Boolean = { false }) {
+    val starts = RexStarts(someoneThere = someoneThere)
     val message = MutableStateFlow<SshMessage?>(null)
     val questions = MutableStateFlow<List<SshQuestion>>(emptyList())
 
@@ -168,7 +172,10 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
     @Volatile private var sessions = emptyList<Session>()
     @Volatile private var socketPath: String? = address.socket
 
-    private val main: Session get() = sessions.lastOrNull()?.takeIf { it.isConnected } ?: throw IOException("The SSH connection dropped.")
+    /** The channel that showed that a typed path works, which the first connection then takes. */
+    private val first = AtomicReference<StreamSocketFactory.Streams?>()
+
+    private val main: Session get() = sessions.lastOrNull()?.takeIf { it.isConnected } ?: throw IOException(DROPPED)
 
     /** What the server gets to see, and whether one of the host's keys couldn't be used here. */
     private val offered = ArrayList<String>()
@@ -303,17 +310,67 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         }
     }
 
-    private fun findSocket(): String {
-        socketPath?.let { return it }
-        val session = main
-        val path = discoverSocket { session.openChannel("exec") }
-            ?: throw IOException(if (session.isConnected) "Rex isn’t running for that user. Start it with: rex server start" else "The SSH connection dropped.")
-        socketPath = path
-        return path
+    /**
+     * Gets as far as the Rex socket, which can mean asking someone whether to start the server. A path in the address is
+     * the only one that's used. [mayStart] is false for a mere test. Call it off the main thread.
+     */
+    suspend fun findRex(mayStart: Boolean) {
+        val server = serverOf(address, host)
+        val typed = address.socket
+        val looked = if (typed == null) look() ?: throw IOException(if (connected) UNCLEAR else DROPPED) else try {
+            first.set(channel(typed, 15_000))
+            return prompts.starts.runs(server)
+        } catch (e: NotOpened) {
+            // Only now is there a reason to ask what's wrong. Not every login has a shell to ask.
+            runCatching { look(typed) }.getOrNull() ?: throw if (connected) e else IOException(DROPPED)
+        }
+        var state = looked.state
+        if (state is RexState.Running) prompts.starts.runs(server)
+        if (typed != null) explain(typed, looked)?.let { throw IOException(it) }
+        if (state is RexState.Stopped) {
+            if (!mayStart) throw IOException("Signed in, but Rex isn’t running there. Rexile can start it when it connects.")
+            state = prompts.starts.start(
+                server, state, host.name.ifEmpty { address.host }, "${address.user}@${address.host}", saved()?.startServer == true,
+                { store.hosts.update { l -> l.map { if (it.id == host.id) it.copy(startServer = true) else it } } }, login,
+            )
+        }
+        socketPath = when (state) {
+            is RexState.Running -> typed ?: state.socket
+            is RexState.Stopped -> throw IOException(RexStarts.STOPPED)
+            is RexState.Reserved -> throw IOException("Rex isn’t running at ${state.socket}, and that server is set up to be started by hand. Start it there, then try again.")
+            is RexState.Denied -> throw IOException("Signed in, but that user isn’t allowed to ${if (state.program) "run" else "open"} ${state.path}. Check which user runs Rex there.")
+            RexState.Missing -> throw IOException("Signed in, but Rex isn’t installed for that user. If it is, add the socket’s path to the address.")
+            is RexState.Unclear -> throw IOException(if (state.said.isEmpty()) UNCLEAR else "Signed in, but Rex didn’t say where its socket is. It said: ${state.said}")
+        }
     }
 
-    fun openSocket(timeoutMs: Int): StreamSocketFactory.Streams {
-        val path = findSocket()
+    private val connected get() = sessions.lastOrNull()?.isConnected == true
+    private fun saved() = store.hosts.value.firstOrNull { it.id == host.id }
+
+    private fun look(typed: String? = null) = main.let { session -> lookForRex(typed = typed) { session.openChannel("exec") } }
+
+    private val login = object : RexLogin {
+        override suspend fun look() = runInterruptible { this@SshLink.look() ?: throw IOException(DROPPED) }.state
+        override suspend fun start(limitMs: Long) = runInterruptible { main.let { session -> startRex(limitMs) { session.openChannel("exec") } } }
+    }
+
+    /** What's wrong with a path that someone typed, or null if starting the server would make it right. */
+    private fun explain(typed: String, looked: Look): String? {
+        val state = looked.state
+        return when {
+            looked.typed == PathState.Denied -> "Signed in, but that user isn’t allowed to open $typed. Check the socket’s path and which user runs Rex there."
+            looked.typed == PathState.Other -> "Signed in, but $typed isn’t a socket. Check the path in the address."
+            state is RexState.Running && state.socket != typed -> "Signed in, but there’s no server at $typed. Rex runs at ${state.socket}, so change the path in the address."
+            state is RexState.Stopped && state.socket == typed -> null
+            looked.typed == PathState.Nothing -> "Signed in, but there’s no socket at $typed. Check the path in the address, and that the server runs there."
+            else -> notOpened(typed)
+        }
+    }
+
+    fun openSocket(timeoutMs: Int): StreamSocketFactory.Streams =
+        first.getAndSet(null) ?: channel(socketPath ?: throw IOException(DROPPED), timeoutMs)
+
+    private fun channel(path: String, timeoutMs: Int): StreamSocketFactory.Streams {
         val session = main
         val pipe = Pipe()
         var channel: Channel? = null
@@ -323,20 +380,22 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         }
         try {
             // JSch has no channel to give while the session shuts down.
-            val ch = session.openChannel("direct-streamlocal@openssh.com") as? ChannelDirectStreamLocal ?: throw IOException("The SSH connection dropped.")
+            val ch = session.openChannel("direct-streamlocal@openssh.com") as? ChannelDirectStreamLocal ?: throw IOException(DROPPED)
             channel = ch
             ch.setSocketPath(path)
             ch.setOutputStream(pipe.output)
             val output = ch.outputStream
             ch.connect(timeoutMs)
             // JSch swallows a network error here and returns as if the channel had opened.
-            if (!ch.isConnected) throw IOException("The SSH connection dropped.")
+            if (!ch.isConnected) throw IOException(DROPPED)
             return StreamSocketFactory.Streams(pipe.input, output, release)
         } catch (e: Exception) {
             release()
-            throw e as? IOException ?: IOException("Signed in, but couldn’t open the Rex socket at $path. Check that the server runs there.", e)
+            throw e as? IOException ?: NotOpened(path, e)
         }
     }
+
+    private class NotOpened(path: String, cause: Throwable) : IOException(notOpened(path), cause)
 
     fun close() {
         val open = sessions
@@ -425,6 +484,13 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
     companion object {
         /** What OpenSSH says as it hangs up, once more keys or passwords failed than it allows. */
         private const val TOO_MANY = "Too many authentication failures"
+        private const val DROPPED = "The SSH connection dropped."
+        private const val UNCLEAR = "Signed in, but Rex didn’t say where its socket is. Run rex whoami there to see why."
+
+        private fun notOpened(path: String) = "Signed in, but couldn’t open the Rex socket at $path. Check that the server runs there."
+
+        /** What makes two logins lead to the same server, whichever hosts they belong to. */
+        internal fun serverOf(a: Address.Ssh, host: Host) = listOf("${a.user}@${a.host}:${a.port}", host.ssh.jumps.filter { it.isNotBlank() }, host.ssh.proxyAddress.takeIf { host.ssh.proxy != ProxyKind.None }).toString()
 
         init {
             // Android's own providers lack Ed25519 and X25519 on older versions.

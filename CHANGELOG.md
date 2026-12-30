@@ -29,6 +29,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Turn on **Return Starts a New Line** in **Settings > Keyboard** to write several lines to Codex, Claude Code, OpenCode and Pi. The key bar gets a key that sends.
 - Choose in **Pane details** whether a pane keeps its size when the keyboard opens. The view then moves to the prompt, and the program isn’t resized.
 - Import several SSH keys and choose which ones each host gets. Removing a key says which hosts sign in with it. Existing logins keep working.
+- When an SSH login works but Rex isn’t running, Rexile offers to start it, once or always for that host. It no longer starts a temporary server without asking, and it says when Rex is missing, out of bounds or not at the path in the address.
 - **Connection History** in Diagnostics lists each host’s network changes, time in the background, drops and how each terminal came back. You can copy it without names or addresses, or clear it.
 
 ### Fixes
