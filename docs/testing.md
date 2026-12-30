@@ -65,7 +65,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `TerminalInputTest` | Keyboards, corrections and drops |
 | `OnboardingTest` | Setup, permission refusal, switching SSH logins, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |
 | `ProgramIconTest` | That every program icon loads |
-| `SshTest` | Keys, jump hosts and host key refusal |
+| `SshTest` | Keys, jump hosts, host key refusal and finding the Rex socket |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
 | `StorageTest` | Migrations, interrupted writes, retry, insufficient space and cleanup of failed downloads |
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent and slow histories, saved layouts and recovery from partial and full network loss |

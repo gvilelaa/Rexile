@@ -33,6 +33,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - A terminal that reconnects while it is still loading no longer shows its old screen as live, and one whose program has ended no longer looks active.
 - What you type while the connection is away is sent only if the terminal is still as you left it. Otherwise nothing is sent, and your text waits in the composer. Answers to questions no longer wait for the connection.
 - A terminal with a long history no longer starts over again and again on a slow connection.
+- Finding the Rex socket over SSH no longer crashes or hangs the app when the server refuses the command, prints without end or never answers. The error says what to do.
 
 ## [0.9.1] - 2026-12-29
 

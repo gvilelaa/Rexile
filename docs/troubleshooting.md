@@ -32,6 +32,12 @@ Compare the fingerprint with the server administrator over a trusted channel. If
 rotation explains the change, remove the old entry in **Settings > Remote Hosts > SSH Key** and
 reconnect. Stop if you cannot verify the new fingerprint.
 
+### SSH signs in but can't find the Rex socket
+
+Rexile asks a login shell on the server, and gives up after 20 seconds or 64 KiB of output. Check what the login shell
+runs and prints, or skip the question by adding the socket's path to the address. `rex whoami` on the server shows it
+under `endpoint`, as in `ssh://you@host/run/user/1000/rex/server.sock`.
+
 ### The pairing code isn't supported
 
 Codes that start with `rex://pair?a=` use Rex's relay, which has no public device handshake. Pair with

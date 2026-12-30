@@ -14,6 +14,9 @@ internal class Pipe(size: Int = 128 * 1024) {
         override fun close() = pipe.cancel()
     }
 
+    /** From this [System.nanoTime] on, a read that would have to wait fails with an [java.io.InterruptedIOException]. */
+    fun readUntil(nanoTime: Long) { pipe.source.timeout().deadlineNanoTime(nanoTime) }
+
     val output = object : OutputStream() {
         private val buffer = Buffer()
 

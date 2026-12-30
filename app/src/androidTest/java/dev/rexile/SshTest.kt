@@ -77,6 +77,13 @@ class SshTest {
         again.stop(clean = true)
     }
 
+    @Test fun findsTheSocketPastLoginMessages() = runBlocking {
+        store.setSecret("ssh-key", key)
+        val hub = connect(to = "ssh://" + address!!.removePrefix("ssh://").substringBefore('/'))
+        assertEquals(hub.state.value.error, LinkState.Online, hub.state.value.link)
+        hub.stop(clean = true)
+    }
+
     @Test fun passesThroughAJumpHost() = runBlocking {
         store.setSecret("ssh-key", key)
         // From the jump host, the target is the computer itself. The phone can't reach that name.

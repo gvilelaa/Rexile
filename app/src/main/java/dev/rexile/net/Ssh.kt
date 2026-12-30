@@ -259,26 +259,11 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
         }
     }
 
-    private fun exec(command: String): String {
-        val ch = main.openChannel("exec") as ChannelExec
-        ch.setCommand(command)
-        ch.setErrStream(ByteArrayOutputStream(), true)
-        val input = ch.inputStream
-        ch.connect(10_000)
-        return try {
-            input.readBytes().decodeToString()
-        } finally {
-            ch.disconnect()
-        }
-    }
-
-    /** Asks the server where its Rex socket is. A login shell finds rex outside the default PATH. */
     private fun findSocket(): String {
         socketPath?.let { return it }
-        val script = "for r in rex \"\$HOME/.local/bin/rex\" /opt/homebrew/bin/rex /usr/local/bin/rex; do o=\$(\$r whoami 2>/dev/null) && echo \"\$o\" && exit 0; done; echo \"endpoint: unix:///run/user/\$(id -u)/rex/server.sock\""
-        val out = exec("sh -lc '" + script.replace("'", "'\\''") + "'")
-        val path = Regex("""endpoint:\s*unix://(\S+)""").find(out)?.groupValues?.get(1)
-            ?: throw IOException("Rex isn’t running for that user. Start it with: rex server start")
+        val session = main
+        val path = discoverSocket { session.openChannel("exec") }
+            ?: throw IOException(if (session.isConnected) "Rex isn’t running for that user. Start it with: rex server start" else "The SSH connection dropped.")
         socketPath = path
         return path
     }
