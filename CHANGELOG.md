@@ -25,6 +25,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Explore an interactive demo, then connect over SSH with clearer setup guidance.
 - Recover drafts, navigate terminal matches and use touch controls on small screens. Wider screens get an adaptive sidebar.
 - Select files across folders and review the quoted paths before inserting them. Transitions respect reduced motion.
+- Turn on **Hide Keyboard After Sending** in **Settings > Keyboard** to make room for the reply when you send a message or run a command. Shift on the key bar now also works with the keyboard’s own Enter.
 
 ### Fixes
 

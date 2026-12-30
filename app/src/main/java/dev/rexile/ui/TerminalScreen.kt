@@ -250,7 +250,9 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             val draft = composer
             if (draft != null) key(draft) {
                 Composer(c, hub, at.sessionId, at.blockId, draft, editing, onEditing = { editing = it }, onSent = {
-                    if (up) active?.showKeyboard() else active?.requestFocus()
+                    val hide = settings.hideKeyboardAfterSend && draft.enter
+                    if (up && !hide) active?.showKeyboard() else active?.requestFocus()
+                    if (hide) active?.hideKeyboard()
                 }, onClose = ::closeComposer)
                 if (editing) {
                     ComposerKeys(draft.field, ink, { c.say(it) }, ::closeComposer)

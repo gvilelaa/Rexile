@@ -155,6 +155,29 @@ A plain program doesn't say when it asks something else. If the same words come 
 the same process, nothing tells the two apart. Keys typed before the app notices a dead connection are lost. They
 aren't sent again, because some may have arrived.
 
+## What counts as sending
+
+An Enter from the key bar or Android's keyboard can send a message, start a line, answer a question or do something else.
+[`EnterRole`](../app/src/main/java/dev/rexile/core/EnterRole.kt) is the one place that tells them apart. The first row
+that fits applies.
+
+| Enter | Role | Why |
+| --- | --- | --- |
+| With Shift, Alt, Ctrl or Super, held or latched on the bar | `NewLine` | Agents start a line with it. A chord never counts as a send, even where a program sends with one. |
+| At a reported or numbered question, a `[y/N]` or a hidden password | `Answer` | Another question often follows. These are the same prompts that [never wait](#typing-through-an-outage). |
+| In a full-screen program that isn't a known agent, or before there's a screen | `Program` | vim breaks the line and less scrolls. |
+| Anywhere else: an agent, a shell or a program that reads lines | `Send` | The message or the line is done. |
+
+**Hide Keyboard After Sending** acts on `Send` alone, and only if the key went out at once. One that waits for the
+connection may come back as a draft, so the keyboard stays, and it doesn't fold later either. The composer's send button
+counts too, unless it leaves out Return. Hardware keyboards, pastes, remote control and keys that a binding takes don't.
+
+Keyboards press Enter in three ways: as an editor action, as a key event or as a typed line break, which is what Gboard
+does. All three become the same key, with the bar's latched modifiers. Text with a line break inside it is a paste.
+
+Some things can't be told apart. A menu without numbers, a plain question such as `Name:` and a shell line that goes on
+after `\` look like any other line, and so does an agent inside tmux look like any full-screen program.
+
 ## From bytes to pixels
 
 1. The data connection hands over bytes. Its queue is limited, so a slow phone slows the server down instead of filling

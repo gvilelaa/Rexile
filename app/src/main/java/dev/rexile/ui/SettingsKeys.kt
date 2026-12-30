@@ -80,6 +80,8 @@ internal fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go
         ToggleRow("Keep Keyboard Open", s.keepKeyboardOpen, "Open it again after the composer") { v -> set { it.copy(keepKeyboardOpen = v) } }
         RowDivider()
         ToggleRow("Open Keyboard Manually", s.manualKeyboard, "Tapping a terminal leaves the keyboard closed") { v -> set { it.copy(manualKeyboard = v) } }
+        RowDivider()
+        ToggleRow("Hide Keyboard After Sending", s.hideKeyboardAfterSend, "When you send a message or run a command") { v -> set { it.copy(hideKeyboardAfterSend = v) } }
     }
     Group("Hardware keyboard") {
         SettingRow("Keyboard Shortcuts", "Find actions and key combinations from Rex and init.lua", onClick = { go("shortcuts") })

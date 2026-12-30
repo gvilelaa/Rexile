@@ -1,5 +1,6 @@
 package dev.rexile.term
 
+import android.text.Editable
 import android.text.Selection
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
@@ -16,12 +17,14 @@ internal open class TerminalInput(
     private val erase: (String) -> Unit,
     private val composing: (String) -> Unit,
     private val selection: (Int, Int, Int, Int) -> Unit,
+    private val enter: () -> Unit = { type("\n") },
 ) : BaseInputConnection(view, true) {
     private var sent = ""
     private var depth = 0
     private var active = true
     private var extraBackspaces = 0
     private var deletes = 0
+    private var entered = false
 
     override fun getCursorCapsMode(reqModes: Int) = 0
 
@@ -37,6 +40,12 @@ internal open class TerminalInput(
 
     private fun sync() {
         val e = editable ?: return
+        // Last, because the key clears what's remembered here.
+        if (mirror(e)) enter()
+    }
+
+    /** Sends what changed. True if Enter comes after it. */
+    private fun mirror(e: Editable): Boolean {
         val start = getComposingSpanStart(e)
         val end = getComposingSpanEnd(e)
         // A composing suffix stays local until accepted. Reopening an existing
@@ -48,11 +57,14 @@ internal open class TerminalInput(
         repeat(deletes) { erase("delete") }
         extraBackspaces = 0
         deletes = 0
-        val added = next.substring(common)
+        var added = next.substring(common)
+        val enters = entered && added.endsWith('\n')
+        entered = false
+        if (enters) added = added.dropLast(1)
         sent = next
         if (added.isNotEmpty()) type(added)
         composing(e.substring(pending))
-        if (!active) return
+        if (!active) return enters
         if (start < 0) {
             val cut = if (!rememberText) e.length else maxOf(e.length - 512, e.lastIndexOf('\n') + 1)
             if (cut > 0) {
@@ -62,10 +74,14 @@ internal open class TerminalInput(
             }
         }
         selection(Selection.getSelectionStart(e), Selection.getSelectionEnd(e), start, end)
+        return enters
     }
 
     override fun commitText(text: CharSequence, newCursorPosition: Int): Boolean {
         val e = editable ?: return false
+        // Many keyboards press Enter by typing it, alone or after the word they were composing. Other text with a line
+        // break in it was pasted from the keyboard's clipboard.
+        entered = text.isNotEmpty() && text.indexOf('\n') == text.length - 1 && (text.length == 1 || getComposingSpanStart(e) >= 0)
         // Some keyboards title-case the first word on acceptance despite
         // caps mode being off. Preserve explicitly typed lowercase commands.
         val word = text.toString().trimEnd()
@@ -111,6 +127,7 @@ internal open class TerminalInput(
         sent = ""
         extraBackspaces = 0
         deletes = 0
+        entered = false
         editable?.let {
             removeComposingSpans(it)
             it.clear()

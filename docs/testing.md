@@ -61,6 +61,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `LiveServerTest` | Streams, input order, layouts, files, forwards, undo, reported and inferred agent status, reconnects during submission, terminal states while a stream resumes, alerts and actions |
 | `AlertActionsTest` | An alert answers only its own question. Its timeout leaves the next question available, including on Android 10. |
 | `TypeAheadTest` | What was typed during an outage arrives once and in order, or not at all when the prompt, the program or the pane has changed |
+| `HideKeyboardTest` | Which keys from the bar and the keyboard count as sending, that each arrives once, and that the keyboard folds only then. The device's keyboard has to open. |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
 | `OnboardingTest` | Setup, permission refusal, switching SSH logins, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |

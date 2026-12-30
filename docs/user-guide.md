@@ -88,6 +88,8 @@ it. Leave the terminal or put Rexile in the background to give the computer cont
   onto a shell.
 - **Autocorrect** can fix recently typed text on the same line. For that, Rexile keeps up to 512 UTF-16 units in memory.
   It forgets them when you send a separate terminal key, and turns suggestions off at password prompts it detects.
+- **Hide Keyboard After Sending**, in **Settings > Keyboard**, makes room for the reply when you send a message or run a
+  command. New lines, pastes, answers to prompts and full-screen programs such as vim leave the keyboard open.
 
 ## Tabs, panes and windows
 

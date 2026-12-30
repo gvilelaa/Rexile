@@ -180,6 +180,7 @@ data class Settings(
     val incognito: Boolean = false,
     val keepKeyboardOpen: Boolean = true,
     val manualKeyboard: Boolean = false,
+    val hideKeyboardAfterSend: Boolean = false,
     val keyRepeat: Boolean = true,
     val keyRepeatDelay: Int = 400,
     val keyRepeatInterval: Int = 40,

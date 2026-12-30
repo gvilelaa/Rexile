@@ -550,15 +550,20 @@ class TerminalSession(
 
     // ---- Input ----
 
-    /** [prefix] holds the keys before this one, when it ends a sequence that a Lua function is bound to. */
-    fun key(e: KeyInput, prefix: List<String> = emptyList()) {
-        hub.type(Typed.key(sessionId, blockId, e, prefix), ::shown)
-    }
+    /**
+     * [prefix] holds the keys before this one, when it ends a sequence that a Lua function is bound to. False if the key
+     * waits for the connection or isn't sent at all.
+     */
+    fun key(e: KeyInput, prefix: List<String> = emptyList()): Boolean = hub.type(Typed.key(sessionId, blockId, e, prefix), ::shown)
 
     private fun shown(): Shown? {
         for (w in watchers) w.shown()?.let { return it }
         if (watchers.isNotEmpty()) return null
-        // Between two views there's no frame to go by. The next view has to draw all of it again.
+        return screen()
+    }
+
+    /** Reads the screen when no view has a frame to go by. The next one has to draw all of it again. */
+    internal fun screen(): Shown? {
         val term = terminal.value ?: return null
         val frame = NativeTerminal.Frame()
         term.invalidate()

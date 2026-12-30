@@ -69,6 +69,46 @@ class TerminalInputTest {
         assertEquals("codex READMEclaude", line.toString())
     }
 
+    @Test fun enterIsPressedOnceAndAPasteNeverPressesIt() {
+        val sent = ArrayList<String>()
+        for (remember in listOf(true, false)) {
+            val ime = TerminalInput(
+                View(ApplicationProvider.getApplicationContext()), remember, { sent += it }, { sent += it }, {}, { _, _, _, _ -> }, { sent += "ENTER" },
+            )
+            fun expect(vararg all: String) { assertEquals(all.toList(), sent); sent.clear() }
+            ime.commitText("ls", 1)
+            ime.commitText("\n", 1)
+            expect("ls", "ENTER")
+            ime.setComposingText("olá", 1)
+            ime.commitText("olá\n", 1)
+            expect("olá", "ENTER")
+            // The word and the key as one edit, with a correction on the way.
+            ime.setComposingText("teh", 1)
+            ime.beginBatchEdit()
+            ime.commitText("the", 1)
+            ime.commitText("\n", 1)
+            ime.endBatchEdit()
+            expect("the", "ENTER")
+            // Gboard on Android 10.
+            ime.setComposingText("ola", 1)
+            ime.beginBatchEdit()
+            ime.commitText("Olá\n", 1)
+            ime.setComposingText("", 1)
+            ime.endBatchEdit()
+            expect("Olá", "ENTER")
+            ime.setComposingText("a", 1)
+            ime.finishComposingText()
+            ime.commitText("\n", 1)
+            ime.commitText("\n", 1)
+            expect("a", "ENTER", "ENTER")
+            ime.commitText("echo 1\n", 1)
+            ime.commitText("echo 2\necho 3", 1)
+            expect("echo 1\n", "echo 2\necho 3")
+            ime.commitText("", 1)
+            expect()
+        }
+    }
+
     @Test fun noContextForSecrets() {
         val ime = input(false)
         ime.commitText("secret", 1)

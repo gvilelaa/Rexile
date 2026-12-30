@@ -42,6 +42,7 @@ import android.widget.Magnifier
 import android.widget.OverScroller
 import androidx.collection.MutableLongObjectMap
 import androidx.core.widget.EdgeEffectCompat
+import dev.rexile.core.EnterRole
 import dev.rexile.core.GridSize
 import dev.rexile.core.KeyInput
 import dev.rexile.core.Shown
@@ -1617,9 +1618,21 @@ class TerminalView(context: Context) : View(context) {
         val (c, a, s) = mods.take()
         val key = if (c || a || s) k.copy(ctrl = k.ctrl || c, alt = k.alt || a, shift = k.shift || s) else k
         if (host?.onKey(key) == true) return
-        jumpIfScrolled()
-        session?.key(key)
+        press(key)
     }
+
+    /** Sends a key that doesn't come from a hardware keyboard, and folds the one on the screen if that sent a message. */
+    private fun press(k: KeyInput) {
+        jumpIfScrolled()
+        val s = session ?: return
+        // Finding out reads the whole screen, so other keys don't.
+        val sends = settings.hideKeyboardAfterSend && k.key == "enter" && enterRole(s, k) == EnterRole.Send
+        // Typing that waits for the connection can still come back as a draft, and there's no reply to read yet.
+        if (s.key(k) && sends) hideKeyboard()
+    }
+
+    private fun enterRole(s: TerminalSession, k: KeyInput) =
+        EnterRole.of(k, s.hub.state.value.blocks[s.blockId], watcher.shown() ?: s.screen(), frame.altScreen)
 
     private fun typeText(text: String) {
         if (text.isEmpty()) return
@@ -1681,6 +1694,7 @@ class TerminalView(context: Context) : View(context) {
                 if (mods.any || host?.inSequence == true) commitTyping()
             },
             { a, b, start, end -> inputMethods.updateSelection(this, a, b, start, end) },
+            { send(KeyInput("enter")) },
         ) {
             override fun commitContent(content: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
                 if (flags and INPUT_CONTENT_GRANT_READ_URI_PERMISSION != 0 && runCatching { content.requestPermission() }.isFailure) return false
@@ -1750,8 +1764,10 @@ class TerminalView(context: Context) : View(context) {
         if (host?.onKey(sent) == true) {
             again = if (host?.repeats == true) ({ host?.onKey(held) }) else null
         } else {
-            jumpIfScrolled()
-            session?.key(sent)
+            if (hardware) {
+                jumpIfScrolled()
+                session?.key(sent)
+            } else press(sent)
             val letter = !sent.ctrl && !sent.alt && !sent.meta && sent.text.singleOrNull()?.isLetter() == true
             again = if (letter && !settings.repeatLetters) null else ({ session?.key(held) })
         }

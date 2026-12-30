@@ -1193,24 +1193,26 @@ class HostHub(
     /**
      * Sends what someone typed. During a short outage it waits for the connection, as it would in an SSH session, and
      * [settle] checks that the terminal is still what [screen] showed. An answer never waits: the next question could get it.
+     * True if it went out right away.
      */
-    internal fun type(t: Typed, screen: () -> Shown?) {
+    internal fun type(t: Typed, screen: () -> Shown?): Boolean {
         val tell = synchronized(outbox) {
             val queue = outbox[t.blockId]
             if (queue == null) {
-                if (live.value?.conn?.type(t) == true) return
-                if (state.value.link != LinkState.Reconnecting && state.value.link != LinkState.Online) return
+                if (live.value?.conn?.type(t) == true) return true
+                if (state.value.link != LinkState.Reconnecting && state.value.link != LinkState.Online) return false
             }
             val info = state.value.blocks[t.blockId]
             val seen = screen()
             if (!TypeAhead.asks(info, seen)) {
                 (queue ?: TypeAhead(info).also { outbox[t.blockId] = it }).add(t, seen, android.os.SystemClock.elapsedRealtimeNanos())
-                return
+                return false
             }
             queue?.spoil()
             refused.add(t.blockId)
         }
         if (tell) signalFlow.tryEmit(HubSignal.Unsent(t.sessionId, t.blockId, null, Unsent.Asked))
+        return false
     }
 
     /** Asks the server what runs in a block and what it shows, and then sends what waits for it or says why not. */
