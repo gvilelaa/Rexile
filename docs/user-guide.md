@@ -61,6 +61,10 @@ inline images and animations (Kitty graphics).
 - **Links to `localhost`** open on the phone, through a port forward.
 - **With a mouse or trackpad**, drag to select, double-click a word, triple-click a line, hold Alt for a rectangle and
   Shift to extend, and right-click for a menu. Programs that use the mouse get it.
+- **Keep size with the keyboard open**, in **Pane details**, leaves a terminal its rows when the keyboard comes up, and
+  moves the view to the prompt instead. Full-screen programs aren't drawn again and a long answer keeps its place. Drag
+  to see the rows that don't fit. The choice is for one pane on one device, until the pane closes. It never takes the
+  size from another device.
 - **Smooth Terminal Resizing**, in **Settings > Terminal**, previews how text will wrap while the server resizes an
   ordinary shell.
 

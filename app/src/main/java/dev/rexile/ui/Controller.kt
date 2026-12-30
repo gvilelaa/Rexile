@@ -554,6 +554,9 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         toast(if (pinned) "Pinned to Sessions" else "Tab unpinned")
     }
 
+    /** Whether the keyboard leaves this pane's grid alone. It's this device's choice, so the server isn't told. */
+    fun keepSize(hub: HostHub, blockId: String, on: Boolean) = graph.store.updateSettings { it.steady(hub.host.id, blockId, on) }
+
     /** Start with the oldest request, then cycle instead of bouncing between the first two. */
     fun nextWaiting(only: HostHub? = null) {
         val waiting = graph.hubs.value.filter { only == null || it === only }.flatMap { h ->
@@ -921,6 +924,11 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("client.pane.details", "Pane Details…", "Pane", "program resume records activity subagents status size process directory", inTerminal) {
                 details = current as? Screen.Terminal
             }
+            add("client.pane.keep_size", "Keep Pane Size with Keyboard", "Pane", "resize shrink grid rows stable shift soft", inTerminal, run = at { p ->
+                val on = !graph.settings.value.isSteady(p.hub.host.id, p.pane.blockId)
+                keepSize(p.hub, p.pane.blockId, on)
+                toast(if (on) "This pane keeps its size" else "This pane shrinks for the keyboard")
+            })
             add("pane.handoff", "Hand Off to Another Device…", "Pane", "mac move send", inTerminal) { handoff = current as? Screen.Terminal }
             add("pane.copy_id", "Copy Block ID", "Pane", "identifier target agent", inTerminal, run = at { copy(it.pane.blockId) })
             add("pane.close", "Close Pane", "Pane", "kill", inTerminal, run = at { closePane(it.hub, it.session.id, it.pane.blockId) })

@@ -163,6 +163,11 @@ fun PaneDetails(c: Controller, at: Screen.Terminal) {
                 SettingRow("Arrange panes", icon = { Icon(Glyphs.Panels, null, Modifier.size(20.dp), tint = rx.secondary) }, onClick = { show(pane, arrange = true) })
             }
         }
+        if (pane.isTerminal) Group("Keyboard", "Only for this pane on this device, until the pane closes.") {
+            val settings by c.graph.settings.collectAsStateWithLifecycle()
+            ToggleRow("Keep size with the keyboard open", settings.isSteady(hub.host.id, at.blockId),
+                "The view moves to the prompt. When off, the terminal shrinks to fit.") { c.keepSize(hub, at.blockId, it) }
+        }
         val ports = info?.ports.orEmpty()
         if (ports.isNotEmpty()) Group("Listening ports") {
             ports.forEachIndexed { i, p ->

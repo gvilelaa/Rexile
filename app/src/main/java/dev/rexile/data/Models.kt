@@ -237,6 +237,8 @@ data class Settings(
     val collapsed: Set<String> = emptySet(),
     /** Newest first, scoped to the host. No terminal titles, paths or output are persisted. */
     val pinnedTabs: List<String> = emptyList(),
+    /** Panes that keep their size while the keyboard is open, newest first, scoped to the host. */
+    val steadyPanes: List<String> = emptyList(),
     val sidebar: Boolean = true,
     /** Actions run from the palette, newest first. */
     val recentActions: List<String> = emptyList(),
@@ -248,6 +250,15 @@ data class Settings(
         val id = "$hostId/$tabId"
         val rest = pinnedTabs.filterNot { it == id }
         return copy(pinnedTabs = if (on) (listOf(id) + rest).take(100) else rest)
+    }
+
+    fun isSteady(hostId: String, blockId: String) = steadyPanes.isNotEmpty() && "$hostId/$blockId" in steadyPanes
+
+    /** Panes also close elsewhere, and undo brings them back, so old IDs only leave when there are too many. */
+    fun steady(hostId: String, blockId: String, on: Boolean): Settings {
+        val id = "$hostId/$blockId"
+        val rest = steadyPanes.filterNot { it == id }
+        return copy(steadyPanes = if (on) (listOf(id) + rest).take(200) else rest)
     }
 
     fun notifies(state: ActivityState) = notifyActivity && when (state) {

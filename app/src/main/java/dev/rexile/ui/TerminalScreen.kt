@@ -20,6 +20,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -213,15 +214,22 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     // A phone on its side has no height to spare, so the dock joins the header.
     val low = roomHeight() < 480.dp
     val slot = !low && (!keyboardUp || settings.suggestedKeys)
-    covered.counted = with(LocalDensity.current) { (KEY_ROW + if (slot) SLOT else 0).dp.roundToPx() }
+    val density = LocalDensity.current
+    val header = remember(density) { intArrayOf(with(density) { 55.dp.roundToPx() }) }
+    with(density) {
+        covered.counted = (KEY_ROW + if (slot) SLOT else 0).dp.roundToPx()
+        covered.folded = (KEY_ROW + if (low) 0 else SLOT).dp.roundToPx() - covered.counted + if (low && keyboardUp) header[0] else 0
+    }
     val info = st.blocks[at.blockId]
     val dock: (@Composable () -> Unit)? = if (session == null) null else { { Dock(c, hub, st, session, at.blockId, ink, settings.generatedTitles, low) } }
     Column(Modifier.fillMaxSize().background(ink.back).statusBarsPadding().windowInsetsPadding(bottom).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
         // With a keyboard as well, there's room for a few lines of text and the keys.
-        if (!low || !keyboardUp) TerminalHeader(c, hub, st, at, session, tab, found?.third, ink, embedded, dock.takeIf { low })
+        if (!low || !keyboardUp) Box(Modifier.onSizeChanged { header[0] = it.height }) {
+            TerminalHeader(c, hub, st, at, session, tab, found?.third, ink, embedded, dock.takeIf { low })
+        }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val wide = maxWidth >= 600.dp && (tab?.panes?.size ?: 1) > 1 && tab?.zoomedBlock == null
-            CompositionLocalProvider(LocalCovered provides covered.takeUnless { wide }, LocalFootTaken provides (composer != null || finding)) {
+            CompositionLocalProvider(LocalCovered provides covered, LocalFootTaken provides (composer != null || finding)) {
                 val still = !animated()
                 AnimatedContent(
                     Triple(at.hostId, at.sessionId, wide),

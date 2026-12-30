@@ -80,6 +80,12 @@ class NativeTerminal {
     /** Searches a little further. [out] gets the matches so far, then the chosen one, or -1. True while there's more. */
     fun findMore(out: IntArray): Boolean = alive(false) { nFindMore(it, out) }
     fun findStep(older: Boolean): Boolean = alive(false) { nFindStep(it, older) }
+
+    /** The chosen match's row, counted from the top of the screen, or -1. */
+    fun findRow(): Int = alive(-1) { nFindRow(it) }
+
+    /** The nearest row with a shell prompt on screen, from [row] on, looking up when [step] is negative. -1 if there's none. */
+    fun promptRow(row: Int, step: Int): Int = alive(-1) { nPromptRow(it, row, step) }
     fun invalidate() = alive(Unit) { nInvalidate(it) }
 
     fun selectWord(x: Int, y: Int) = alive(false) { nSelect(it, 0, x, y) }
@@ -248,6 +254,8 @@ class NativeTerminal {
     private external fun nFind(h: Long, needle: ByteArray)
     private external fun nFindMore(h: Long, out: IntArray): Boolean
     private external fun nFindStep(h: Long, older: Boolean): Boolean
+    private external fun nFindRow(h: Long): Int
+    private external fun nPromptRow(h: Long, row: Int, step: Int): Int
     private external fun nInvalidate(h: Long)
     private external fun nSelect(h: Long, kind: Int, x: Int, y: Int): Boolean
     private external fun nSelectDrag(h: Long, which: Int, x: Int, y: Int)

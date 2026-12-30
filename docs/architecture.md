@@ -202,6 +202,21 @@ The view is a classic Android `View` inside Compose, because it needs control ov
 It reuses row recordings, sizes row metadata by height and releases offscreen image references. PNG decoding
 copies Android bitmap rows into Ghostty's storage without an intermediate Java array of all the pixels.
 
+### Room for the keyboard
+
+The keyboard makes `TerminalView` shorter. By default the grid follows once: `planHeight` tells the view where the slide
+ends, so a terminal that shrinks waits for the end and one that grows asks at the start. What's laid over a terminal,
+such as the composer, counts as `covered` and never changes the grid.
+
+A pane that keeps its size (`Settings.steadyPanes`) counts the keyboard as covered too, along with the height that the
+header and the row over the keys give up for it. The sum stays the same through the slide, so `setGrid` sees nothing new
+and no resize goes out. In a split, each pane counts its share. [`KeptView`](../app/src/main/java/dev/rexile/term/KeptView.kt)
+decides which rows show: down to the end of the output in a shell, around the cursor in a full-screen program, or
+wherever a finger moved them until someone types.
+
+The choice only changes the size this screen would ask for. Ownership is separate: `hold` claims a block, and
+`setGrid` sends nothing for a block that this app doesn't own.
+
 Battery Saver and severe thermal pressure pause decorative motion, double the interval for overview
 previews and target about 30 frames per second for continuous output. The view reserves the next
 redraw before accepting another notification from the decoder. Touch and keyboard input still request

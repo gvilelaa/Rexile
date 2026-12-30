@@ -65,6 +65,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
 | `OnboardingTest` | Setup, permission refusal, switching SSH logins, choosing and removing SSH keys, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |
+| `PaneKeyboardTest` | The resizes that opening the keyboard sends, and the rows left in view, for panes that shrink and panes that keep their size. The split needs a window at least 600 dp wide. |
 | `ProgramIconTest` | That every program icon loads |
 | `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a server that stops answering and finding the Rex socket |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |

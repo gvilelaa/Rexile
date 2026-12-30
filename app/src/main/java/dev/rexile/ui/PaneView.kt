@@ -66,6 +66,9 @@ internal class Covered {
     var taken = 0
     var counted = 0
     val height get() = taken - counted
+
+    /** Height that the header and the row over the keys give up while the keyboard is open. */
+    var folded = 0
 }
 
 internal val LocalCovered = compositionLocalOf<Covered?> { null }
@@ -159,11 +162,14 @@ internal fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: Sessio
 /** The little that a pane needs to know about its host, so that it isn't drawn again for the rest. */
 private data class HubLink(val link: LinkState, val error: String?, val owner: String?, val asking: BlockInfo?, val gone: Boolean, val connectedAt: Long)
 
-/** One terminal, with what its program asks under it, and whatever covers it while it isn't live. With [holding], this screen decides its size. */
+/**
+ * One terminal, with what its program asks under it, and whatever covers it while it isn't live. With [holding], this
+ * screen decides its size. [share] tells how much of the height that the whole tab loses is this pane's.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PaneView(
-    c: Controller, hub: HostHub, sessionId: String, blockId: String, focused: Boolean, modifier: Modifier = Modifier, holding: Boolean = true, small: Boolean = false, hooks: PaneHooks, onFocus: () -> Unit = {},
+    c: Controller, hub: HostHub, sessionId: String, blockId: String, focused: Boolean, modifier: Modifier = Modifier, holding: Boolean = true, small: Boolean = false, share: (Int) -> Int = { it }, hooks: PaneHooks, onFocus: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val settings by c.graph.settings.collectAsStateWithLifecycle()
@@ -193,6 +199,7 @@ fun PaneView(
     val owner = st.owner
     val elsewhere = owner != null && owner != hub.clientId && !(fit && holding)
     val view = remember(blockId) { TerminalView(context) }
+    val steady = settings.isSteady(hub.host.id, blockId)
     val covered = LocalCovered.current
     var latest by remember(blockId) { mutableStateOf(true) }
     // Only the server knows that echo is off, so it's asked whenever that may have changed while the keyboard could be learning
@@ -277,12 +284,22 @@ fun PaneView(
                     v.configure(settings, theme, fonts)
                     v.attach(session)
                     v.fitted = !elsewhere
+                    v.steady = steady
                 },
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = "Terminal" }.layout { m, limits ->
                     // Read in the same pass that applies the padding, so both always describe the same frame.
                     fun over(i: WindowInsets) = maxOf(i.getBottom(this), nav.getBottom(this))
-                    view.covered = (covered?.height ?: 0) + foot[0]
-                    view.planHeight(over(ime) - over(target))
+                    if (steady) {
+                        val lost = over(ime) - nav.getBottom(this) + (covered?.run { height - folded } ?: 0)
+                        view.covered = share(lost) + foot[0]
+                        view.planHeight(0)
+                    } else {
+                        // The panes of a split make room for the composer.
+                        view.covered = (covered?.height?.takeUnless { small } ?: 0) + foot[0]
+                        val slide = over(ime) - over(target)
+                        // A pane of a split gets back only its share. Counting on all of it would ask for a wrong size first.
+                        view.planHeight(if (slide > 0) share(slide).coerceAtLeast(1) else slide)
+                    }
                     val p = m.measure(limits)
                     // Without a layer while it's live, which is nearly always.
                     layout(p.width, p.height) { if (pale.value == 1f) p.place(0, 0) else p.placeWithLayer(0, 0) { alpha = pale.value } }

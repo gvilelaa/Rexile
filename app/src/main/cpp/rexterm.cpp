@@ -1129,6 +1129,23 @@ JNI(void, nScroll)(JNIEnv*, jobject, jlong h, jint kind, jint value) {
   ghostty_terminal_scroll_viewport(t->term, v);
 }
 
+// The nearest viewport row with a prompt, from y on in steps of 1 or -1.
+JNI(jint, nPromptRow)(JNIEnv*, jobject, jlong h, jint y, jint step) {
+  auto* t = T(h);
+  Hold l(t);
+  if (step == 0) return -1;
+  GhosttyGridRef ref{};
+  for (; y >= 0 && t->refAt(0, y, &ref); y += step) {
+    GhosttyRow row{};
+    GhosttyRowSemanticPrompt prompt = GHOSTTY_ROW_SEMANTIC_NONE;
+    if (ghostty_grid_ref_row(&ref, &row) == GHOSTTY_SUCCESS &&
+        ghostty_row_get(row, GHOSTTY_ROW_DATA_SEMANTIC_PROMPT, &prompt) == GHOSTTY_SUCCESS &&
+        prompt == GHOSTTY_ROW_SEMANTIC_PROMPT)
+      return y;
+  }
+  return -1;
+}
+
 // Looks for text, or stops looking when it's empty.
 JNI(void, nFind)(JNIEnv* env, jobject, jlong h, jbyteArray needle) {
   auto* t = T(h);
@@ -1172,6 +1189,21 @@ JNI(jboolean, nFindMore)(JNIEnv* env, jobject, jlong h, jintArray out) {
   }
   env->SetIntArrayRegion(out, 0, 2, v);
   return more;
+}
+
+// The viewport row that the selected match starts on.
+JNI(jint, nFindRow)(JNIEnv*, jobject, jlong h) {
+  auto* t = T(h);
+  Hold l(t);
+  if (!t->search || !t->term || t->restoring) return -1;
+  GhosttySelection sel{};
+  GhosttyPointCoordinate p{};
+  if (ghostty_search_get(t->search, GHOSTTY_SEARCH_DATA_SELECTED_MATCH, &sel) != GHOSTTY_SUCCESS ||
+      ghostty_terminal_point_from_grid_ref(t->term, &sel.start, GHOSTTY_POINT_TAG_SCREEN, &p) != GHOSTTY_SUCCESS)
+    return -1;
+  GhosttyTerminalScrollbar bar{};
+  ghostty_terminal_get(t->term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, &bar);
+  return jint(int64_t(p.y) - int64_t(bar.offset));
 }
 
 // Chooses the next match toward older output, or toward newer, and scrolls to it.

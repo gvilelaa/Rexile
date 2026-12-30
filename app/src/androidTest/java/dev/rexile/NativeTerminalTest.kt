@@ -259,6 +259,7 @@ class NativeTerminalTest {
         t.update(f)
         assertTrue("needle 307" in Links.screenText(f))
         val y = Links.screenText(f).lines().indexOfFirst { it.startsWith("needle 307") }
+        assertEquals(y, t.findRow())
         assertNotEquals("The match is painted", 0, f.cells.get(f.index(0, y) + 2))
         assertEquals(0, f.cells.get(f.index(8, y) + 2))
         t.findStep(older = true)
@@ -320,6 +321,8 @@ class NativeTerminalTest {
         t.scrollPrompts(-2)
         t.update(f)
         assertTrue(Links.screenText(f), Links.screenText(f).startsWith("$ cmd 4"))
+        assertEquals(0, t.promptRow(4, -1))
+        assertEquals(-1, t.promptRow(-1, -1))
         t.free()
     }
 

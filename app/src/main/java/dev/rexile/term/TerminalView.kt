@@ -49,12 +49,14 @@ import dev.rexile.core.Shown
 import dev.rexile.core.TerminalSession
 import dev.rexile.data.*
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.round
+import kotlin.math.sign
 
 /** Modifier keys tapped on the key bar. One tap applies to the next key, and a locked one to every key. */
 class StickyMods {
@@ -202,6 +204,22 @@ class TerminalView(context: Context) : View(context) {
         defaultFocusHighlightEnabled = false
     }
 
+    /** Whether the terminal keeps its size while the keyboard is open. The picture then moves to what matters. */
+    var steady = false
+        set(v) {
+            if (field == v) return
+            field = v
+            kept.reset()
+            removeCallbacks(gridUpdate)
+            post(gridUpdate)
+            invalidate()
+        }
+    private val kept = KeptView()
+
+    /** A row to show with the next frame, once that says how far it has to move. */
+    private var bring: Int? = null
+    private var bringToTop = false
+
     // ---- Setup ----
 
     private val watcher = object : TerminalSession.Watcher {
@@ -246,6 +264,7 @@ class TerminalView(context: Context) : View(context) {
         compose = ""
         finishSelection()
         s?.watch(watcher)
+        kept.reset()
         painter = null
         changed = true
         updateGrid()
@@ -303,7 +322,8 @@ class TerminalView(context: Context) : View(context) {
 
     /**
      * Height that something laid over the terminal has taken from this view. The grid keeps that height, so that
-     * opening the composer reflows nothing, and the last line stays in view just above it.
+     * opening the composer reflows nothing, and the last line stays in view just above it. For a [steady] terminal
+     * that includes the keyboard.
      */
     var covered = 0
         set(v) {
@@ -324,11 +344,19 @@ class TerminalView(context: Context) : View(context) {
 
     private val gridUpdate = Runnable { updateGrid() }
 
+    /** The room that the current grid was made for. */
+    private var gridWidth = 0
+    private var gridHeight = 0
+
     private fun updateGrid() {
         val m = metrics ?: return
         if (width == 0 || height == 0 || preview != null) return
         if (ahead < 0) return
-        val grid = GridSize(max(2, (width - 2 * pad) / m.cellW), max(2, (height + ahead + covered) / m.cellH), m.cellW, m.cellH)
+        val tall = height + ahead + covered
+        // A split shares the keyboard's height out in fractions. A pixel lost to rounding mustn't cost a row.
+        if (!steady || width != gridWidth || abs(tall - gridHeight) > 2) gridHeight = tall
+        gridWidth = width
+        val grid = GridSize(max(2, (width - 2 * pad) / m.cellW), max(2, gridHeight / m.cellH), m.cellW, m.cellH)
         val stream = session ?: return
         stream.setGrid(grid)
         if (settings.smoothResize && fitted && ahead == 0 && frame.atBottom && !frame.altScreen &&
@@ -434,11 +462,15 @@ class TerminalView(context: Context) : View(context) {
         scale = when {
             preview != null -> room / gridW
             fitted -> min(1f, room / gridW)
-            else -> min(1f, min(room / gridW, height.toFloat() / gridH))
+            else -> min(1f, min(room / gridW, (if (steady) height + covered else height).toFloat() / gridH))
         }
+        if (steady && preview == null) kept.update(
+            f.rows, m.cellH * scale, height, f.altScreen, f.atBottom, f.used(), f.cursorX, if (f.cursorVisible) f.cursorY else -1,
+        )
         gridTop = restTop(f, m)
         // What was scrolled down into view goes back once the view is tall enough for all of it.
         if (f.overscanAbove == 0 && shift > hiddenAbove(m)) shift = hiddenAbove(m)
+        bring?.let { bringIntoView(m, it) }
         canvas.save()
         if (zoom != 1f) canvas.scale(zoom, zoom, 0f, zoomY)
         canvas.translate(pad.toFloat(), gridTop)
@@ -514,13 +546,26 @@ class TerminalView(context: Context) : View(context) {
      * slides. Ghostty takes rows away and gives them back at the top, so the resize that follows moves nothing.
      */
     private fun restTop(f: NativeTerminal.Frame, m: CellMetrics): Float {
-        if (preview != null || !fitted || scale < 0.99f) return 0f
         val grid = f.rows * m.cellH
+        if (steady && preview == null && height < grid * scale) return -kept.hidden
+        if (preview != null || !fitted || scale < 0.99f) return 0f
         return when {
             height < grid -> min(0, height - f.used() * m.cellH).toFloat()
             f.altScreen || f.used() >= f.rows -> (height - grid).toFloat()
             else -> 0f
         }
+    }
+
+    /** Moves [row] out from above or below the view, or to its top. History moves with the next frame. */
+    private fun bringIntoView(m: CellMetrics, row: Int) {
+        bring = null
+        if (!steady) return
+        val cell = m.cellH * scale
+        val above = kept.hidden - row * cell
+        val below = (row + 2) * cell - kept.hidden - height
+        val by = if (bringToTop) above else if (above > 0) above + cell else if (below > 0) -below else return
+        if (frame.altScreen) kept.pan(by) else pending += sign(by) * ceil(abs(by) / cell) * m.cellH
+        postInvalidateOnAnimation()
     }
 
     /** Height of the rows that [restTop] puts above the view, in the grid's own pixels. */
@@ -1098,7 +1143,11 @@ class TerminalView(context: Context) : View(context) {
     fun findMore(out: IntArray): Boolean = (term?.findMore(out) ?: false).also { refresh() }
 
     fun findStep(older: Boolean) {
-        page { it.findStep(older) }
+        page {
+            it.findStep(older)
+            // What the engine has on screen can still be out of view here.
+            if (steady) bringRow(it.findRow(), toTop = false)
+        }
         // A hardware shortcut or Rex action can move the selection without going through the search field.
         if (searching) searchUpdates.trySend(Unit)
     }
@@ -1464,7 +1513,10 @@ class TerminalView(context: Context) : View(context) {
         val m = metrics ?: return
         if (term == null || dy == 0f) return
         if (frame.mouseTracking || frame.altScreen) {
-            wheelRest += dy / scale
+            // The rows that don't fit have no other way into view, so they come before the program's own scrolling.
+            val rest = if (steady) kept.pan(dy) else dy
+            if (rest != dy) invalidate()
+            wheelRest += rest / scale
             val steps = (wheelRest / m.cellH).toInt().coerceIn(-40, 40)
             if (steps == 0) return
             wheelRest -= steps * m.cellH
@@ -1548,12 +1600,41 @@ class TerminalView(context: Context) : View(context) {
         refresh()
     }
 
-    fun jumpToStart() = page { it.scrollToTop() }
+    fun jumpToStart() = page {
+        it.scrollToTop()
+        if (steady) bringRow(0, toTop = true)
+    }
     fun scrollLines(lines: Int) = page { it.scroll(lines) }
-    fun scrollPages(pages: Float) = page { it.scroll((pages * frame.rows).toInt()) }
+    fun scrollPages(pages: Float) = page { it.scroll((pages * rowsInView()).toInt()) }
+
+    private fun rowsInView(): Int {
+        val m = metrics?.takeIf { steady } ?: return frame.rows
+        return (height / (m.cellH * scale)).toInt().coerceIn(1, max(1, frame.rows))
+    }
 
     /** Scrolls to an earlier or later shell prompt. */
-    fun scrollPrompts(by: Int) = page { it.scrollPrompts(by) }
+    fun scrollPrompts(by: Int) = page { t ->
+        val m = metrics
+        if (!steady || m == null || kept.hidden <= 0f || abs(by) != 1) {
+            t.scrollPrompts(by)
+            return@page
+        }
+        // The engine counts from the top of the grid, which is out of view.
+        val top = ceil(kept.hidden / (m.cellH * scale)).toInt()
+        val near = t.promptRow(top + by, by)
+        if (near >= 0) bringRow(near, toTop = true)
+        else {
+            if (by > 0) t.scroll(top)
+            t.scrollPrompts(by)
+            if (t.promptRow(0, -1) == 0) bringRow(0, toTop = true)
+        }
+    }
+
+    private fun bringRow(row: Int, toTop: Boolean) {
+        if (row < 0) return
+        bring = row
+        bringToTop = toTop
+    }
 
     private inline fun page(f: (NativeTerminal) -> Unit) {
         val t = term ?: return
@@ -1655,6 +1736,7 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private fun jumpIfScrolled() {
+        if (kept.follow()) invalidate()
         if (!frame.atBottom || shift != 0f) jumpToEnd()
     }
 
@@ -1734,6 +1816,7 @@ class TerminalView(context: Context) : View(context) {
     private fun setCompose(s: String) {
         if (compose == s) return
         compose = s
+        kept.follow()
         invalidate()
     }
 
@@ -1862,11 +1945,11 @@ class TerminalView(context: Context) : View(context) {
             AccessibilityNodeInfo.ACTION_CLICK -> { showKeyboard(); return true }
             AccessibilityNodeInfo.ACTION_COPY -> return copySelection()
             AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> if (!frame.altScreen && frame.scrollOffset > 0) {
-                scrollLines(-max(1, frame.rows - 1))
+                scrollLines(-max(1, rowsInView() - 1))
                 return true
             }
             AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> if (!frame.altScreen && !frame.atBottom) {
-                scrollLines(max(1, frame.rows - 1))
+                scrollLines(max(1, rowsInView() - 1))
                 return true
             }
         }

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -42,6 +43,7 @@ import dev.rexile.core.Layouts.at
 import dev.rexile.data.EdgeColor
 import dev.rexile.data.EdgeMotion
 import dev.rexile.data.PaneMotion
+import kotlin.math.roundToInt
 
 /** The desktop and touch positions both start at the left. Text and controls keep the device's direction. */
 internal val paneOrigin = AbsoluteAlignment.TopLeft
@@ -234,7 +236,8 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
                     val tapped = remember { LongArray(1) }
                     val feel = LocalFeel.current
                     // A short split above the keyboard needs room for its program. Pane options remain in the dock.
-                    if (h * r.h >= 96.dp || p.floating) Row(
+                    val titled = h * r.h >= 96.dp || p.floating
+                    if (titled) Row(
                         Modifier.fillMaxWidth().height(44.dp).combinedClickable(source, null, onClickLabel = "Focus", onLongClickLabel = "Pane options", onLongClick = { feel(Feel.Lift); menu = true }) {
                             // The first of two taps counts at once, because focus shouldn't wait to see if there's a second.
                             val t = System.currentTimeMillis()
@@ -279,7 +282,14 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
                         if (paneWidth >= 220.dp) IconTap(Glyphs.Zoom, "Zoom $name", { c.toggleZoom(place) }, tint = tint, size = 16.dp)
                         if (paneWidth >= 336.dp) IconTap(Glyphs.Close, "Close $name", { c.closePane(hub, s.id, p.blockId) }, tint = tint, size = 17.dp)
                     }
-                    PaneView(c, hub, s.id, p.blockId, on, Modifier.weight(1f), small = true, hooks = hooks, onFocus = ::show)
+                    val density = LocalDensity.current
+                    PaneView(c, hub, s.id, p.blockId, on, Modifier.weight(1f), small = true, share = { lost ->
+                        with(density) {
+                            // With all of its height back, the pane may have its title again.
+                            val title = if (!titled && (h.toPx() + lost) * r.h >= 96.dp.toPx()) 44.dp.toPx() else 0f
+                            (lost * r.h - title).roundToInt()
+                        }
+                    }, hooks = hooks, onFocus = ::show)
                 }
                 if (p.floating) Box(
                     Modifier.absoluteOffset(w * (r.x + r.w) - 40.dp, h * (r.y + r.h) - 40.dp).size(44.dp).semantics { contentDescription = "Resize window" }.drawBehind {

@@ -234,7 +234,7 @@ class AppStore(context: Context) {
     fun removeHost(id: String) {
         val gone = hosts.value.firstOrNull { it.id == id }
         hosts.update { l -> l.filterNot { it.id == id } }
-        updateSettings { s -> s.copy(pinnedTabs = s.pinnedTabs.filterNot { it.startsWith("$id/") }) }
+        updateSettings { s -> s.copy(pinnedTabs = s.pinnedTabs.filterNot { it.startsWith("$id/") }, steadyPanes = s.steadyPanes.filterNot { it.startsWith("$id/") }) }
         // Its trusted SSH keys go too, unless another host leads to the same computer.
         val kept = hosts.value.flatMap(::sshNames).toSet()
         gone?.let(::sshNames)?.filter { it !in kept }?.let { names -> if (names.isNotEmpty()) knownHosts.update { it - names.toSet() } }
