@@ -69,6 +69,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `HiddenKeyBarTest` | With **Hide Key Bar** on, that the bar follows a keyboard that connects, folds, flickers or shares the screen with Android's, with one resize each time and nothing typed lost. The keyboard is a configuration handed to the window, or a device made by `uinput` with `realKeyboard=true`, which needs an emulator whose own keyboard is unbound. Restart Gboard afterwards, or it stays closed for the next tests. The split needs a window at least 600 dp wide. `captureKeys=true` takes screenshots. |
 | `FollowFocusTest` | Following another client’s focus: when it goes, waits and pauses, and that owners, sizes and the focus stay as they were. Pass a second server as `otherServer` for the test with two hosts. |
 | `HoldToInterruptTest` | With **Hold to Send Ctrl+C** on, how many interrupts reach a prompt, a script and an agent from whole, short and stray presses, through pane switches, lost connections and accessibility actions. The device's keyboard has to open. `captureHold=true` takes screenshots. |
+| `TypingDelayTest` | That an echo doesn't wait behind other output, and that a key is sent before the phone vibrates |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
 | `LiteralInputTest` | What each choice of **Autocorrect** asks of the keyboard, that a word survives a change between them, and password prompts in all three. The device's keyboard has to open. `captureLiteral=true` takes screenshots. |
@@ -85,7 +86,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `BackgroundTrafficTest` | What each host costs in bytes off screen, on opening, after drops and on coming back. [Skipped](#background-traffic) without `traffic`. |
 | `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |
 | `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
-| `JourneyCostTest` | Frames, waits and memory of [everyday use](#everyday-use-on-a-device) on a real screen. Skipped without `journeys`. |
+| `JourneyCostTest` | Frames, waits and memory of [everyday use](#everyday-use-on-a-device) on a real screen, and the way [from a key to its echo](#from-a-key-to-its-echo). Skipped without `journeys` or `typing`. |
 | `LargeTextTest` | That an agent's question can be answered by touch with large text and on 320 dp, upright and on its side, with and without the keyboard |
 | `RenderedRowsTest` | Compare the hardware-rendered pixels of a reused terminal view with a fresh drawing after edits and scrolling |
 
@@ -320,6 +321,64 @@ For cold starts, leave a host with sessions behind and start the app from the sh
 adb shell am start -S -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -n dev.rexile.debug/dev.rexile.IconFern
 # Then again with -e starts clear
 ```
+
+### From a key to its echo
+
+`JourneyCostTest#typing` splits the time between a key and the first frame with its echo. A program on the server answers
+each key with how many bytes it has read and their checksum, so every line also says whether the keys arrived once and in
+order. It needs `python3` on the computer. The build, the server and the log are those of the journeys above.
+
+```sh
+adb shell am instrument -r -w --no-hidden-api-checks -e rexServer http://127.0.0.1:7399 -e typing all -e keys 60 \
+  -e class dev.rexile.JourneyCostTest#typing dev.rexile.debug.test/androidx.test.runner.AndroidJUnitRunner
+```
+
+| Argument | What it changes |
+| --- | --- |
+| `typing` | `all`, or some of the ways in: `keyboard,composed,hardware,bar,held-bar,held-key,ime,ime-word` |
+| `trips` | Round trips in ms that a relay on the device adds, `0,80,250,80~60` by default. `80~60` adds up to 60 more each way, unevenly. |
+| `output` | `rest,busy` by default: nothing else, or a screen of colors 30 times a second. `flood` prints up to 10,000 lines a second. |
+| `keys` | How many keys each line has, 100 by default. All of it takes about 20 minutes with 60. |
+
+`keyboard` commits letters as Android's keyboard does, and `composed` goes through a syllable first. `ime` and `ime-word`
+touch the real keyboard, with corrections off and on. `hardware` sends key events through the system, and `bar` touches the
+key bar. The `held-` ones repeat an arrow. The keyboard stays open for all of them, so the terminal has one size.
+
+Each part is `median/95th percentile` in ms:
+
+| Part | From | To |
+| --- | --- | --- |
+| `arrive` | The touch or key is handed to Android | The app's window gets it. For a key that includes a visit to the keyboard app. Part of `accept` when it's missing. |
+| `accept` | The window, the keyboard's call, or for `ime` the finger | The terminal takes the key |
+| `send` | | It has left the app's socket |
+| `network` | | The echo is in the app's socket: the round trip, the server and the program |
+| `apply` | | The terminal's state has it |
+| `wait` | | The frame that shows it begins |
+| `frame` | | That frame is done. The screen shows it one or two refreshes later, which nothing here can see. |
+| `local` | All of it without `network` | |
+| `total` | All of it. For a held key it starts at the socket, because the app makes the repeats itself. | |
+| `composing` | The finger or the call | The letter shows in the word that's still on the phone. It never adds to the others. |
+
+Compare `local` for the same device, build, way, `output` and `still`, and look at the part that moved. `network` belongs to
+the machine and the Wi-Fi. A regression is a median of `local` that grows by more than 10 ms (one refresh is 16.7) or a 95th
+percentile that grows by more than 20 in two runs, or any line without `all once in order`.
+
+These are from 2026-12-30 with 60 keys a line, not compiled by Android yet: the range of the medians of `local` over the
+four `trips`, and the highest 95th percentile.
+
+| | Moto G7 Plus, `rest` | `busy` | Galaxy S20 FE with Battery Saver, `rest` | `busy` |
+| --- | --- | --- | --- | --- |
+| `keyboard` | 26–36, 46 | 36–40, 62 | 28–31, 43 | 20–25, 37 |
+| `hardware` | 40–45, 59 | 45–48, 65 | 39–44, 55 | 36–45, 60 |
+| `bar` | 24–38, 56 | 26–43, 62 | 22–29, 41 | 24–29, 41 |
+| `held-key` | 17–21, 30 | 28–36, 50 | 16–20, 30 | 17–21, 45 |
+
+`ime` gives one key for a whole word where the keyboard holds words back even without corrections, as the Moto's does. Read
+`composing` there.
+
+A relay on the device acknowledges everything at once, so it can't show a key that TCP holds back until the one before it
+is acknowledged. `LiveServerTest#aKeyDoesNotWaitForTheOneBefore` checks the socket's setting instead. To see the effect on
+Linux, run a server and an OkHttp client in `unshare -Urn` after `ip link set lo up` and `tc qdisc add dev lo root netem delay 125ms`.
 
 ### One emulator, one class
 

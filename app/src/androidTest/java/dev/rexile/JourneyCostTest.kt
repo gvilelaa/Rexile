@@ -2,6 +2,7 @@ package dev.rexile
 
 import android.app.ActivityManager
 import android.content.Intent
+import android.graphics.Rect
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Debug
@@ -12,16 +13,23 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Choreographer
 import android.view.FrameMetrics
+import android.view.InputDevice
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputMethodManager
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.rexile.TypingProbe.Companion.at
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.data.Host
@@ -31,6 +39,7 @@ import dev.rexile.term.TerminalView
 import dev.rexile.ui.Controller
 import dev.rexile.ui.Screen
 import kotlin.math.roundToInt
+import kotlin.random.Random
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,6 +47,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -149,7 +159,7 @@ class JourneyCostTest {
             fun send(action: Int, k: Float, at: Long) {
                 SystemClock.sleep((at - SystemClock.uptimeMillis()).coerceAtLeast(0))
                 val e = MotionEvent.obtain(down, at, action, (x0 + (x1 - x0) * k) * wide, (y0 + (y1 - y0) * k) * tall, 0)
-                e.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+                e.source = InputDevice.SOURCE_TOUCHSCREEN
                 assertTrue("The system refused a touch", instrumentation.uiAutomation.injectInputEvent(e, false))
                 e.recycle()
             }
@@ -235,14 +245,13 @@ class JourneyCostTest {
         delay(1_500)
     }
 
-    @Test fun journeys() = runBlocking {
-        val chosen = arguments.getString("journeys").orEmpty().split(',')
-        assumeTrue("Pass -e journeys all", chosen != listOf(""))
+    /** Opens the app with one computer and nothing else, and puts everything back afterwards. */
+    private suspend fun onDesk(url: String = server, settings: (Settings) -> Settings = { it }, work: suspend Desk.() -> Unit) {
         assumeTrue("Needs an app without hosts", store.hosts.value.isEmpty())
         if (still) stillness()
         val before = store.settings.value
-        store.updateSettings { Settings(onboardingComplete = true, setupFinished = true, opening = false, tipsRead = 100, defaults = before.defaults, manualKeyboard = true) }
-        val host = Host(name = "Journeys", addresses = listOf(server))
+        store.updateSettings { Settings(onboardingComplete = true, setupFinished = true, opening = false, tipsRead = 100, defaults = before.defaults, manualKeyboard = true).let(settings) }
+        val host = Host(name = "Journeys", addresses = listOf(url))
         store.putHost(host)
         val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val display = @Suppress("DEPRECATION") activity.windowManager.defaultDisplay
@@ -266,111 +275,7 @@ class JourneyCostTest {
             withTimeout(15_000) { hub.state.first { it.link == LinkState.Online } }
             val desk = Desk(activity, c, hub, frames)
             try {
-                desk.run {
-                    val list = List(sessions) { make("project $it", "for i in $(seq 300); do printf '\\033[3%dmline %d of session $it \\033[0m and some plain text\\n' $((i % 8)) \$i; done") }
-                    val long = make("history", "for i in $(seq 6000); do printf '\\033[3%dmline %d \\033[1mbold words\\033[22m and \\033[38;2;%d;120;200mtrue color\\033[0m then plain text to the end\\n' $((i % 8)) \$i $((i % 255)); done")
-                    val busy = make("busy")
-                    val typing = make("typing", "PS1='$ '; clear")
-                    val images = make("images")
-                    delay(4_000)
-                    cost("memory at the start: ${memory()}")
-
-                    suspend fun journey(name: String, work: suspend () -> String) {
-                        if ("all" !in chosen && name !in chosen) return
-                        // The first one fills caches and lets ART compile. It's logged as round 0 and left out of comparisons.
-                        for (round in 0..rounds) {
-                            frames.reset()
-                            val at = SystemClock.elapsedRealtime()
-                            val more = work()
-                            val took = (SystemClock.elapsedRealtime() - at) / 1000.0
-                            delay(300)
-                            cost("$name round=$round ${frames.report(took)} $more ${condition()}")
-                        }
-                        cost("memory after $name: ${memory()}")
-                    }
-
-                    journey("list") { fling(4, down = false); fling(4, down = true); "" }
-                    journey("open") {
-                        val waits = list.take(8).map { at -> open(at).also { delay(500); back() } }
-                        "first text ${waits.spread()}"
-                    }
-                    journey("sessions") {
-                        open(list[0])
-                        val waits = list.drop(1).map { at -> open(at) { c.switchTo(at.second, at.first) }.also { delay(350) } }
-                        val held = memory()
-                        back()
-                        "next session ${waits.spread()} held $held"
-                    }
-                    journey("overview") {
-                        withContext(Dispatchers.Main) { c.push(Screen.Overview(hub.host.id, list[0].first)) }
-                        delay(1_000)
-                        repeat(8) { swipe(0.85f, 0.45f, 0.15f, 0.45f, 120); delay(600) }
-                        back()
-                        ""
-                    }
-                    journey("history") {
-                        open(long); delay(800); frames.reset()
-                        fling(8, down = true); fling(8, down = false)
-                        ""
-                    }
-                    back()
-                    journey("busy") {
-                        open(busy); delay(500)
-                        // A full screen of changing colors about 30 times a second, as from an agent or a monitor.
-                        run("clear; for n in $(seq 240); do printf '\\033[H'; for y in $(seq 30); do printf '\\033[4%dm\\033[3%dm row %3d of frame %4d %s\\033[0m\\n' $(((n + y) % 8)) $(((n + y + 4) % 8)) \$y \$n 'some text here'; done; sleep 0.03; done", busy)
-                        delay(500); frames.reset(); delay(6_000)
-                        val seen = frames.report(6.0)
-                        delay(5_000)
-                        "during the output: $seen"
-                    }
-                    journey("flood") {
-                        frames.reset()
-                        run("timeout 5 awk 'BEGIN{for(;;){n++;printf \"\\033[3%dmflood %d and the rest of a line of output\\033[0m\\n\",n%8,n}}'", busy)
-                        delay(4_500)
-                        val seen = frames.report(4.5)
-                        delay(2_500)
-                        "during the output: $seen"
-                    }
-                    back()
-                    journey("keyboard") {
-                        open(typing); delay(600); frames.reset()
-                        repeat(4) {
-                            for (up in listOf(true, false)) {
-                                withContext(Dispatchers.Main) { terminal(typing.second)!!.run { if (up) showKeyboard() else hideKeyboard() } }
-                                delay(900)
-                                assertTrue("The keyboard didn't ${if (up) "open" else "close"}", withContext(Dispatchers.Main) { keyboard() > 0 } == up)
-                            }
-                        }
-                        ""
-                    }
-                    journey("typing") {
-                        open(typing); delay(500)
-                        withContext(Dispatchers.Main) { terminal(typing.second)!!.showKeyboard() }
-                        run("\u0015clear", typing); delay(1_200); frames.reset()
-                        val waits = echoes(typing.second, 40)
-                        withContext(Dispatchers.Main) { terminal(typing.second)!!.hideKeyboard() }
-                        delay(500)
-                        "echo ${waits.spread()} p95=${waits.sorted()[(waits.size * 95) / 100].round()}"
-                    }
-                    back()
-                    if ("all" in chosen || "images" in chosen) {
-                        // Eight pictures of 1024 x 480, each between ten lines of text.
-                        run(
-                            "LC_ALL=C awk 'BEGIN{A=\"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\";x=1;for(p=0;p<16;p++){s=\"\";for(i=0;i<4096;i++){x=x*16807%2147483647;s=s substr(A,int(x/65536)%64+1,1)};c[p]=s};" +
-                                "for(n=1;n<=8;n++){for(j=0;j<480;j++)printf \"\\033_G%sm=%d;%s\\033\\\\\",j?\"\":\"a=T,q=2,f=24,s=1024,v=480,c=40,r=10,i=\" n \",\",j<479,c[(n*7+j)%16];for(j=0;j<10;j++)printf \"\\npicture %d\",n}}'",
-                            images,
-                        )
-                        delay(6_000)
-                    }
-                    journey("images") {
-                        val first = open(images); delay(1_500); frames.reset()
-                        fling(6, down = true); fling(6, down = false)
-                        back()
-                        "first text ${first.round()}ms"
-                    }
-                    delay(13_000)
-                    cost("memory at the end: ${memory()}")
-                }
+                desk.work()
             } finally {
                 desk.made.forEach { runCatching { hub.closeSession(it.first) } }
             }
@@ -383,6 +288,315 @@ class JourneyCostTest {
             store.removeHost(host.id)
             store.updateSettings { before }
             delay(400)
+        }
+    }
+
+    @Test fun journeys() = runBlocking {
+        val chosen = arguments.getString("journeys").orEmpty().split(',')
+        assumeTrue("Pass -e journeys all", chosen != listOf(""))
+        onDesk {
+            val list = List(sessions) { make("project $it", "for i in $(seq 300); do printf '\\033[3%dmline %d of session $it \\033[0m and some plain text\\n' $((i % 8)) \$i; done") }
+            val long = make("history", "for i in $(seq 6000); do printf '\\033[3%dmline %d \\033[1mbold words\\033[22m and \\033[38;2;%d;120;200mtrue color\\033[0m then plain text to the end\\n' $((i % 8)) \$i $((i % 255)); done")
+            val busy = make("busy")
+            val typing = make("typing", "PS1='$ '; clear")
+            val images = make("images")
+            delay(4_000)
+            cost("memory at the start: ${memory()}")
+
+            suspend fun journey(name: String, work: suspend () -> String) {
+                if ("all" !in chosen && name !in chosen) return
+                // The first one fills caches and lets ART compile. It's logged as round 0 and left out of comparisons.
+                for (round in 0..rounds) {
+                    frames.reset()
+                    val at = SystemClock.elapsedRealtime()
+                    val more = work()
+                    val took = (SystemClock.elapsedRealtime() - at) / 1000.0
+                    delay(300)
+                    cost("$name round=$round ${frames.report(took)} $more ${condition()}")
+                }
+                cost("memory after $name: ${memory()}")
+            }
+
+            journey("list") { fling(4, down = false); fling(4, down = true); "" }
+            journey("open") {
+                val waits = list.take(8).map { at -> open(at).also { delay(500); back() } }
+                "first text ${waits.spread()}"
+            }
+            journey("sessions") {
+                open(list[0])
+                val waits = list.drop(1).map { at -> open(at) { c.switchTo(at.second, at.first) }.also { delay(350) } }
+                val held = memory()
+                back()
+                "next session ${waits.spread()} held $held"
+            }
+            journey("overview") {
+                withContext(Dispatchers.Main) { c.push(Screen.Overview(hub.host.id, list[0].first)) }
+                delay(1_000)
+                repeat(8) { swipe(0.85f, 0.45f, 0.15f, 0.45f, 120); delay(600) }
+                back()
+                ""
+            }
+            journey("history") {
+                open(long); delay(800); frames.reset()
+                fling(8, down = true); fling(8, down = false)
+                ""
+            }
+            back()
+            journey("busy") {
+                open(busy); delay(500)
+                // A full screen of changing colors about 30 times a second, as from an agent or a monitor.
+                run("clear; for n in $(seq 240); do printf '\\033[H'; for y in $(seq 30); do printf '\\033[4%dm\\033[3%dm row %3d of frame %4d %s\\033[0m\\n' $(((n + y) % 8)) $(((n + y + 4) % 8)) \$y \$n 'some text here'; done; sleep 0.03; done", busy)
+                delay(500); frames.reset(); delay(6_000)
+                val seen = frames.report(6.0)
+                delay(5_000)
+                "during the output: $seen"
+            }
+            journey("flood") {
+                frames.reset()
+                run("timeout 5 awk 'BEGIN{for(;;){n++;printf \"\\033[3%dmflood %d and the rest of a line of output\\033[0m\\n\",n%8,n}}'", busy)
+                delay(4_500)
+                val seen = frames.report(4.5)
+                delay(2_500)
+                "during the output: $seen"
+            }
+            back()
+            journey("keyboard") {
+                open(typing); delay(600); frames.reset()
+                repeat(4) {
+                    for (up in listOf(true, false)) {
+                        withContext(Dispatchers.Main) { terminal(typing.second)!!.run { if (up) showKeyboard() else hideKeyboard() } }
+                        delay(900)
+                        assertTrue("The keyboard didn't ${if (up) "open" else "close"}", withContext(Dispatchers.Main) { keyboard() > 0 } == up)
+                    }
+                }
+                ""
+            }
+            journey("typing") {
+                open(typing); delay(500)
+                withContext(Dispatchers.Main) { terminal(typing.second)!!.showKeyboard() }
+                run("\u0015clear", typing); delay(1_200); frames.reset()
+                val waits = echoes(typing.second, 40)
+                withContext(Dispatchers.Main) { terminal(typing.second)!!.hideKeyboard() }
+                delay(500)
+                "echo ${waits.spread()} p95=${waits.sorted()[(waits.size * 95) / 100].round()}"
+            }
+            back()
+            if ("all" in chosen || "images" in chosen) {
+                // Eight pictures of 1024 x 480, each between ten lines of text.
+                run(
+                    "LC_ALL=C awk 'BEGIN{A=\"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/\";x=1;for(p=0;p<16;p++){s=\"\";for(i=0;i<4096;i++){x=x*16807%2147483647;s=s substr(A,int(x/65536)%64+1,1)};c[p]=s};" +
+                        "for(n=1;n<=8;n++){for(j=0;j<480;j++)printf \"\\033_G%sm=%d;%s\\033\\\\\",j?\"\":\"a=T,q=2,f=24,s=1024,v=480,c=40,r=10,i=\" n \",\",j<479,c[(n*7+j)%16];for(j=0;j<10;j++)printf \"\\npicture %d\",n}}'",
+                    images,
+                )
+                delay(6_000)
+            }
+            journey("images") {
+                val first = open(images); delay(1_500); frames.reset()
+                fling(6, down = true); fling(6, down = false)
+                back()
+                "first text ${first.round()}ms"
+            }
+            delay(13_000)
+            cost("memory at the end: ${memory()}")
+        }
+    }
+    /**
+     * What each part of the way from a key to its echo takes. A relay on the device adds the network's round trip, so
+     * that the rest is what the app and the device add. See docs/testing.md.
+     */
+    @Test fun typing() = runBlocking {
+        val chosen = arguments.getString("typing").orEmpty().split(',')
+        assumeTrue("Pass -e typing all", chosen != listOf(""))
+        val count = arguments.getString("keys")?.toInt() ?: 100
+        // A round trip, or one with up to that much more after a ~.
+        val trips = (arguments.getString("trips") ?: "0,80,250,80~60").split(',')
+        val outputs = (arguments.getString("output") ?: "rest,busy").split(',')
+        val net = java.net.URI(server).let { BadNetwork(it.host, it.port) }
+        val thread = HandlerThread("typing").apply { start() }
+        // One screen for all of it: Android's keyboard is open, and the bar has an arrow that repeats.
+        try {
+            onDesk(net.url, { it.copy(barKeys = listOf("down", "up", "esc"), incognito = true) }) { compare(net, Handler(thread.looper), chosen, trips, outputs, count) }
+        } finally {
+            net.close()
+            thread.quitSafely()
+        }
+    }
+
+    /** Presses keys at uneven times, so that they fall anywhere between two frames, and remembers which and when. */
+    private class Presses(val probe: TypingProbe) {
+        private val random = Random(40)
+        val keys = ArrayList<ByteArray>()
+        val events = ArrayList<Long>()
+
+        /** How long each step took that never left the phone. */
+        val local = ArrayList<Double>()
+
+        suspend fun press(bytes: ByteArray, f: () -> Unit) {
+            delay(random.nextLong(110, 190))
+            keys += bytes
+            events += System.nanoTime()
+            f()
+        }
+    }
+
+    private suspend fun Desk.compare(net: BadNetwork, clock: Handler, chosen: List<String>, trips: List<String>, outputs: List<String>, count: Int) {
+        val at = make("typing", "PS1='$ '; clear")
+        open(at)
+        delay(1_500)
+        suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
+        suspend fun view() = ui { terminal(at.second)!! }
+        ui { terminal(at.second)!!.showKeyboard() }
+        delay(1_500)
+        val ime = ui { keyboard() }
+        assertTrue("Android's keyboard didn't open", ime > 0)
+        val physical = InputDevice.getDeviceIds().firstOrNull { InputDevice.getDevice(it)?.isVirtual == false } ?: 0
+        val arrow = "\u001b[B".toByteArray()
+
+        /** Runs the program, lets [type] press the keys and logs what each part took. */
+        suspend fun measure(name: String, output: String, log: Boolean = true, type: suspend Presses.() -> Unit) {
+            val view = view()
+            val probe = ui { TypingProbe(view, activity.window, net, clock).also { it.start() } }
+            val done = Presses(probe)
+            try {
+                run(EchoProgram.line(output), at)
+                withTimeout(15_000) { while (ui { probe.answer() } != 0 to 0L) delay(50) }
+                delay(400)
+                frames.reset()
+                val began = SystemClock.elapsedRealtime()
+                done.type()
+                val size = done.keys.sumOf { it.size }
+                withTimeoutOrNull(20_000) { while ((ui { probe.answer() }?.first ?: 0) < size) delay(50) }
+                val seconds = (SystemClock.elapsedRealtime() - began) / 1000.0
+                delay(400)
+                val more = if (done.local.isEmpty()) "" else " composing=${done.local.at(0.5)}/${done.local.at(0.95)}"
+                if (log) cost("typing $name $output ${ui { probe.report(done.keys, done.events) }}$more ${frames.report(seconds)} ${condition()}")
+            } finally {
+                ui { probe.stop() }
+                run(EchoProgram.END, at)
+                delay(500 + net.delayMs * 2)
+            }
+        }
+
+        val letters = "abcdefghijklmnopqrstuvwxyz"
+        /** Types as Android's keyboard does. That one is open as well, and would finish the words of another if they shared a connection. */
+        suspend fun asKeyboard(type: suspend (InputConnection) -> Unit) {
+            type(ui { terminal(at.second)!!.onCreateInputConnection(EditorInfo())!! })
+            ui { context.getSystemService(InputMethodManager::class.java).restartInput(terminal(at.second)!!) }
+            delay(500)
+        }
+        fun touch(action: Int, x: Float, y: Float, down: Long) {
+            val e = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).apply { source = InputDevice.SOURCE_TOUCHSCREEN }
+            assertTrue("The system refused a touch", instrumentation.uiAutomation.injectInputEvent(e, false))
+            e.recycle()
+        }
+        fun find(n: AccessibilityNodeInfo?, name: String): AccessibilityNodeInfo? =
+            if (n == null || n.isVisibleToUser && n.contentDescription?.toString() == name) n else (0 until n.childCount).firstNotNullOfOrNull { find(n.getChild(it), name) }
+
+        suspend fun corrections(on: Boolean) {
+            store.updateSettings { it.copy(autocorrect = on) }
+            // Android's keyboard starts over.
+            delay(1_200)
+        }
+
+        suspend fun ways(output: String, trip: String) {
+            suspend fun way(name: String, type: suspend Presses.() -> Unit) {
+                if ("all" in chosen || name in chosen) measure("$name trip=$trip", output, type = type)
+            }
+
+            way("keyboard") {
+                asKeyboard { to -> repeat(count) { i -> letters[i % 26].toString().let { press(it.toByteArray()) { instrumentation.runOnMainSync { to.commitText(it, 1) } } } } }
+            }
+            // A character that takes two steps. The first one stays on the phone.
+            way("composed") {
+                val steps = ArrayList<Long>()
+                asKeyboard { to ->
+                    repeat(count) { i ->
+                        val (first, then) = if (i % 2 == 0) "a" to "ã" else "ni" to "你"
+                        delay(100)
+                        ui { steps += System.nanoTime(); to.setComposingText(first, 1) }
+                        press(then.toByteArray()) { instrumentation.runOnMainSync { to.commitText(then, 1) } }
+                    }
+                }
+                ui { steps.mapNotNullTo(local) { s -> probe.frameAfter(s)?.let { (it - s) / 1e6 } } }
+            }
+            way("hardware") {
+                repeat(count) { i ->
+                    press(byteArrayOf(letters[i % 26].code.toByte())) {
+                        val now = SystemClock.uptimeMillis()
+                        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                            val e = KeyEvent(now, now, action, KeyEvent.KEYCODE_A + i % 26, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, InputDevice.SOURCE_KEYBOARD)
+                            assertTrue("The system refused a key", instrumentation.uiAutomation.injectInputEvent(e, false))
+                        }
+                    }
+                }
+            }
+            if (listOf("all", "bar", "held-bar").any { it in chosen }) {
+                val key = Rect()
+                // Android needs a moment before it describes the window for the first time.
+                withTimeout(10_000) { while (find(instrumentation.uiAutomation.rootInActiveWindow, "Down")?.getBoundsInScreen(key) == null) delay(200) }
+                val (x, y) = key.exactCenterX() to key.exactCenterY()
+                way("bar") {
+                    repeat(count) {
+                        val down = SystemClock.uptimeMillis()
+                        touch(MotionEvent.ACTION_DOWN, x, y, down)
+                        // The bar sends when the finger leaves.
+                        press(arrow) { touch(MotionEvent.ACTION_UP, x, y, down) }
+                    }
+                }
+                way("held-bar") {
+                    repeat(2) {
+                        val down = SystemClock.uptimeMillis()
+                        touch(MotionEvent.ACTION_DOWN, x, y, down)
+                        delay(360L + 50 * count / 2)
+                        touch(MotionEvent.ACTION_UP, x, y, down)
+                        delay(300)
+                    }
+                    repeat(probe.sentKeys) { keys += arrow }
+                }
+            }
+            // The app repeats keys itself, and only for a keyboard that isn't made up.
+            way("held-key") {
+                val view = view()
+                suspend fun hold(action: Int) = ui { val now = SystemClock.uptimeMillis(); view.dispatchKeyEvent(KeyEvent(now, now, action, KeyEvent.KEYCODE_DPAD_DOWN, 0, 0, physical, 0)) }
+                hold(KeyEvent.ACTION_DOWN)
+                delay(400L + 40 * count)
+                hold(KeyEvent.ACTION_UP)
+                delay(300)
+                repeat(probe.sentKeys) { keys += arrow }
+            }
+            // Touches on the middle of the letters of Android's keyboard. Whatever it types is the right answer.
+            for (corrects in listOf(false, true)) way(if (corrects) "ime-word" else "ime") {
+                corrections(corrects)
+                val (x, y) = activity.window.decorView.run { width * 0.5f to height - ime * 0.55f }
+                repeat(count) {
+                    val down = SystemClock.uptimeMillis()
+                    touch(MotionEvent.ACTION_DOWN, x, y, down)
+                    press(ByteArray(0)) { touch(MotionEvent.ACTION_UP, x, y, down) }
+                }
+                delay(500 + net.delayMs * 2 + net.jitterMs)
+                // A word that the keyboard still works on stays on the phone, so this goes from the finger to the letter in the view.
+                val direct = probe.sentKeys
+                ui {
+                    val steps = probe.composedAt
+                    if (direct < count) events.mapNotNullTo(local) { e -> steps.firstOrNull { it > e }?.let(probe::frameAfter)?.let { (it - e) / 1e6 } }
+                    terminal(at.second)!!.commitTyping()
+                }
+                delay(500 + net.delayMs * 2 + net.jitterMs)
+                val (size, sum) = ui { probe.answer() }!!
+                val letter = letters.map { it.toString() }.firstOrNull { EchoProgram.answer(it.repeat(size).toByteArray()).second == sum }
+                keys.clear()
+                if (direct < count) events.clear()
+                if (size == count && letter != null) if (direct == count) repeat(count) { keys += letter.toByteArray() } else keys += letter.repeat(count).toByteArray()
+                corrections(true)
+            }
+        }
+
+        measure("warm-up", "busy", log = false) { asKeyboard { to -> repeat(30) { press("x".toByteArray()) { instrumentation.runOnMainSync { to.commitText("x", 1) } } } } }
+        for (trip in trips) {
+            net.delayMs = trip.substringBefore('~').toLong() / 2
+            net.jitterMs = trip.substringAfter('~', "0").toLong()
+            delay(300)
+            for (output in outputs) ways(output, trip)
         }
     }
 }
