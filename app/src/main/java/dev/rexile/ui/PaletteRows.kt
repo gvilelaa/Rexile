@@ -303,7 +303,7 @@ internal fun EntryRow(e: PaletteEntry, hit: PaletteHit?, on: Boolean, caps: Bool
         Row(
             Modifier.fillMaxWidth().combinedClickable(
                 source, LocalIndication.current, role = Role.Button, onLongClickLabel = if (onOpen != null) "More actions" else null, onLongClick = onOpen?.let { { feel(Feel.Lift); it() } }, onClick = onClick,
-            ).semantics { selected = on; if (e.extras.isNotEmpty()) customActions = e.extras.filter { it.enabled }.map { x -> CustomAccessibilityAction(x.title) { onExtra(x); true } } }
+            ).semantics { if (on) selected = true; if (e.extras.isNotEmpty()) customActions = e.extras.filter { it.enabled }.map { x -> CustomAccessibilityAction(x.title) { onExtra(x); true } } }
                 .heightIn(min = 50.dp).padding(start = 9.dp, end = if (onOpen != null) 2.dp else 12.dp).padding(vertical = if (onOpen != null && e.note == null) 3.dp else 7.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -371,7 +371,7 @@ internal fun TabTile(e: PaletteEntry, on: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier.width(148.dp * LocalDensity.current.fontScale.coerceIn(1f, 1.5f)).springy(source, 0.95f).clip(shape).background(if (waits) rx.warningSoft else rx.control).border(1.5.dp, edge, shape)
-            .clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick).semantics { selected = on }.padding(12.dp),
+            .clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick).semantics { if (on) selected = true }.padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             e.program?.let { ProgramTile(it, 28.dp, e.others, behind = rx.control) }
@@ -391,7 +391,7 @@ internal fun ActionSquare(e: PaletteEntry, on: Boolean, modifier: Modifier, onCl
     val ink by animateColorAsState(if (on) rx.accent else rx.content, moving(Motion.tint()), label = "square ink")
     Column(
         modifier.springy(source, 0.92f).clip(RoundedCornerShape(18.dp)).background(back).clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick)
-            .semantics(mergeDescendants = true) { selected = on; contentDescription = e.title }.heightIn(min = 68.dp).padding(horizontal = 4.dp, vertical = 11.dp),
+            .semantics(mergeDescendants = true) { if (on) selected = true; contentDescription = e.title }.heightIn(min = 68.dp).padding(horizontal = 4.dp, vertical = 11.dp),
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         e.icon?.let { SignIcon(it, ink, 20.dp) }

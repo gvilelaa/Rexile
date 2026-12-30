@@ -390,6 +390,25 @@ The view is a classic Android `View` inside Compose, because it needs control ov
 It reuses row recordings, sizes row metadata by height and releases offscreen image references. PNG decoding
 copies Android bitmap rows into Ghostty's storage without an intermediate Java array of all the pixels.
 
+### For a screen reader
+
+[`ScreenReader`](../app/src/main/java/dev/rexile/term/ScreenReader.kt) hands each row with something on it to Android as an
+item inside the terminal, from the last frame that was drawn. Nothing is computed until a service asks.
+
+With touch exploration on, which TalkBack does, it also says that the lines changed, at most every 400 ms. With
+**Read New Output** on, it compares the screen each time output has paused for 600 ms, and at most every three seconds:
+
+| What changed | Read out |
+| --- | --- |
+| Up to 8 lines and 500 characters | All of it |
+| More | How many lines, and the last one |
+| Output that doesn't pause | Nothing until it does |
+| Only the line with the cursor, or the rest of a command on it | Nothing. That's typing, and a pasted command can hold a secret. |
+| The size of the terminal, as when the keyboard opens | Nothing |
+| A working agent, a full-screen program, a hidden prompt, earlier output in view or a terminal that isn't in use | Nothing, also not later |
+
+A line that a program wraps is two items, and a selection can't be adjusted without touch.
+
 ### Room for the keyboard
 
 The keyboard makes `TerminalView` shorter. By default the grid follows once: `planHeight` tells the view where the slide

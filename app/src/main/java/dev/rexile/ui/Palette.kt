@@ -435,12 +435,11 @@ private fun PaletteFrame(
     }
 
     // ---- Where it all goes ----
-    val clear = Modifier.clickable(interactionSource = null, indication = null) {}
     val sheet = Modifier.onSizeChanged { height = it.height }.semantics { paneTitle = title ?: "Command palette" }
-    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = 0.55f * rise.value.coerceIn(0f, 1f) * (1f - pull / height).coerceIn(0f, 1f)) }.clickable(interactionSource = null, indication = null) { leave(then = onClose) }.clearAndSetSemantics {})
+    Box(Modifier.fillMaxSize().drawBehind { drawRect(Color.Black, alpha = 0.55f * rise.value.coerceIn(0f, 1f) * (1f - pull / height).coerceIn(0f, 1f)) }.taps { leave(then = onClose) })
     Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding().padding(horizontal = margin, vertical = if (short) 4.dp else if (wide) 20.dp else 10.dp), contentAlignment = Alignment.TopCenter) {
         Floating(
-            Modifier.padding(top = if (!wide || short) 0.dp else 16.dp).widthIn(max = 620.dp).fillMaxWidth().graphicsLayer { val k = 0.95f + 0.05f * rise.value; scaleX = k; scaleY = k; alpha = rise.value.coerceIn(0f, 1f); transformOrigin = TransformOrigin(0.5f, 0f); translationY = pull }.then(sheet).then(clear),
+            Modifier.padding(top = if (!wide || short) 0.dp else 16.dp).widthIn(max = 620.dp).fillMaxWidth().graphicsLayer { val k = 0.95f + 0.05f * rise.value; scaleX = k; scaleY = k; alpha = rise.value.coerceIn(0f, 1f); transformOrigin = TransformOrigin(0.5f, 0f); translationY = pull }.then(sheet).taps(),
             RoundedCornerShape(28.dp), elevation = 24.dp,
         ) {
             Column {

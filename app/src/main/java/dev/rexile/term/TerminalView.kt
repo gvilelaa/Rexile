@@ -272,6 +272,7 @@ class TerminalView(context: Context) : View(context) {
         endReflow()
         session?.unwatch(watcher)
         session = s
+        reader.reset()
         shift = 0f
         pending = 0f
         input?.retire()
@@ -300,6 +301,8 @@ class TerminalView(context: Context) : View(context) {
         val rebuild = metrics == null || s.font != settings.font || s.fontSize != settings.fontSize || s.lineHeight != settings.lineHeight || metrics?.faces !== faces
         val imeChanged = s.textInput != settings.textInput || s.incognito != settings.incognito
         if (!s.smoothResize) endReflow()
+        // Whatever is on screen by now isn't new output.
+        if (s.speakOutput && !settings.speakOutput) changed = true
         settings = s
         if (rebuild) metrics = CellMetrics(faces, s.fontSize * resources.displayMetrics.scaledDensity, s.lineHeight)
         if (rebuild || t != theme) {
@@ -460,6 +463,7 @@ class TerminalView(context: Context) : View(context) {
             }
             rowsChanged = resized || f.meta[2] != 0
             watchState()
+            if (preview == null && t === term) reader.drawn()
         }
         if (lines != null) limitScroll(m, lines, f.scrollOffset - before)
         val edge = edgeColor()
@@ -1020,10 +1024,12 @@ class TerminalView(context: Context) : View(context) {
     fun copySelection(): Boolean {
         val s = term?.selectionText().orEmpty()
         if (s.isEmpty()) return false
-        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Rexile", s))
+        copyText(s)
         finishSelection()
         return true
     }
+
+    private fun copyText(s: String) = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Rexile", s))
 
     fun pasteClipboard() {
         commitTyping()
@@ -1967,23 +1973,58 @@ class TerminalView(context: Context) : View(context) {
         session?.unwatch(watcher)
         input?.retire()
         session = null
+        reader.reset()
         drawn.clear()
         shown.clear()
     }
 
+    // ---- Screen readers ----
+
+    private val reader = ScreenReader(this, object : ScreenReader.Screen {
+        override val rows get() = if (painterFor === term) frame.rows else 0
+        override val cursor get() = if (frame.cursorVisible) frame.cursorY else -1
+        override val cols get() = frame.cols
+        override val total get() = frame.scrollTotal - frame.rows + frame.used()
+        override fun text(row: Int) = Links.lineText(frame, row, painterFor)
+        override fun link(row: Int) = Links.first(frame, row)
+        override fun place(row: Int, out: Rect) {
+            val cell = (metrics?.cellH ?: 0) * scale
+            val top = gridTop + slide * scale + row * cell
+            out.set(0, top.toInt(), width, (top + cell).toInt())
+        }
+        override fun copy(text: String) = copyText(text)
+        override fun open(row: Int, column: Int) { openLinkAt(column, row) }
+        override val reads get() = settings.speakOutput
+        // A full-screen program redraws what it likes, and a working agent goes on for minutes.
+        override val speaks get() = !hidden && !frame.passwordInput && !frame.altScreen && !frame.restoring && frame.atBottom && isFocused && hasWindowFocus() &&
+            session?.let { it.hub.state.value.blocks[it.blockId]?.working } != true
+    })
+
+    override fun getAccessibilityNodeProvider(): android.view.accessibility.AccessibilityNodeProvider? = if (preview == null && session != null) reader else null
+
+    override fun dispatchHoverEvent(e: MotionEvent) = preview == null && session != null && reader.hover(e) || super.dispatchHoverEvent(e)
+
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
         info.contentDescription = "Terminal"
-        info.text = Links.screenText(frame, painterFor)
+        // Its lines are items of their own.
         if (preview != null || session == null) return
         info.className = "android.widget.EditText"
         info.isClickable = true
         info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_CLICK, "Show keyboard"))
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction(COPY_SCREEN, "Copy what’s on screen"))
         if (frame.hasSelection) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_COPY)
         if (!frame.altScreen && frame.scrollTotal > frame.scrollLen) {
             info.isScrollable = true
-            if (frame.scrollOffset > 0) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
-            if (!frame.atBottom) info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+            // The names are for people, and the others for the gestures of a screen reader.
+            if (frame.scrollOffset > 0) {
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD)
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(EARLIER, "Show earlier output"))
+            }
+            if (!frame.atBottom) {
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD)
+                info.addAction(AccessibilityNodeInfo.AccessibilityAction(LATER, "Show later output"))
+            }
         }
     }
 
@@ -1991,11 +2032,17 @@ class TerminalView(context: Context) : View(context) {
         if (preview == null && session != null) when (action) {
             AccessibilityNodeInfo.ACTION_CLICK -> { showKeyboard(); return true }
             AccessibilityNodeInfo.ACTION_COPY -> return copySelection()
-            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD -> if (!frame.altScreen && frame.scrollOffset > 0) {
+            COPY_SCREEN -> {
+                copyText(Links.screenText(frame, painterFor))
+                return true
+            }
+            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, EARLIER -> if (!frame.altScreen && frame.scrollOffset > 0) {
+                reader.scrolls()
                 scrollLines(-max(1, rowsInView() - 1))
                 return true
             }
-            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD -> if (!frame.altScreen && !frame.atBottom) {
+            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, LATER -> if (!frame.altScreen && !frame.atBottom) {
+                reader.scrolls()
                 scrollLines(max(1, rowsInView() - 1))
                 return true
             }
@@ -2004,6 +2051,10 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private companion object {
+        val COPY_SCREEN = androidx.core.R.id.accessibility_custom_action_2
+        val EARLIER = androidx.core.R.id.accessibility_custom_action_3
+        val LATER = androidx.core.R.id.accessibility_custom_action_4
+
         // The engine's layers for images.
         const val BELOW_BACKGROUND = 0
         const val BELOW_TEXT = 1

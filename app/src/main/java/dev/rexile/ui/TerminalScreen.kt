@@ -240,7 +240,8 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         covered.leaving = if (bare && !up && composer == null && !finding) covered.height.coerceAtLeast(0) else 0
     }
     val info = st.blocks[at.blockId]
-    val bar = if (spare && !keyboardUp) BarSwitch(c.keyBarAsked) { c.keyBarAsked = !c.keyBarAsked; active?.requestFocus() } else null
+    val hasDraft = composer == null && c.drafts[draftKey]?.let { it.field.text.isNotEmpty() || it.files.isNotEmpty() } == true
+    val bar = if (spare && !keyboardUp) BarSwitch(c.keyBarAsked, hasDraft) { c.keyBarAsked = !c.keyBarAsked; active?.requestFocus() } else null
     val dock: (@Composable () -> Unit)? = if (session == null) null else { { Dock(c, hub, st, session, at.blockId, ink, settings.generatedTitles, low, bar) } }
     Column(Modifier.fillMaxSize().background(ink.back).statusBarsPadding().windowInsetsPadding(bottom).windowInsetsPadding(sides)) {
         // With a keyboard as well, there's room for a few lines of text and the keys.
@@ -318,7 +319,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                         onBlockActions = { c.run("client.block.shortcuts") },
                         onComposer = { if (composer == null) compose() else closeComposer() }, onPalette = { c.palette = PalettePage.Commands },
                         onOwnKeys = { ownKeys = Suggestions.id(info) to Programs.find(info).name.ifEmpty { "this program" } }, low = low, dock = dock.takeIf { !low },
-                        hasDraft = draft == null && c.drafts[draftKey]?.let { it.field.text.isNotEmpty() || it.files.isNotEmpty() } == true,
+                        hasDraft = hasDraft,
                         shortcuts = shortcuts, startsLine = settings.returnStartsLine && EnterRole.lineKey(info) != null, hidden = barHidden, onTell = c::toast, onSend = { if (view != null && shortcuts) it.send(c, view, info, connectedAt) },
                     ) }
                 }

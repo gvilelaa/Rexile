@@ -60,6 +60,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | --- | --- |
 | `LiveServerTest` | Streams, input order, layouts, files, forwards, undo, reported and inferred agent status, reconnects during submission, terminal states while a stream resumes, alerts and actions |
 | `AlertActionsTest` | An alert answers only its own question. Its timeout leaves the next question available, including on Android 10. |
+| `AccessibilityTest` | What a screen reader gets: the lines of a terminal, their actions, new output, secrets, the names and sizes of keys, and other ways than gestures. It runs with TalkBack on or off. What's read out by itself is skipped without TalkBack, unless you pass `explore=true` on an emulator. |
 | `TypeAheadTest` | What was typed during an outage arrives once and in order, or not at all when the prompt, the program or the pane has changed |
 | `HideKeyboardTest` | Which keys from the bar and the keyboard count as sending, that each arrives once, and that the keyboard folds only then. The device's keyboard has to open. |
 | `ReconnectionHistoryTest` | The history of two hosts through resumes, refusals, drops and trips to the background, and what Diagnostics shows, copies and clears. `captureHistory=true` takes screenshots. |

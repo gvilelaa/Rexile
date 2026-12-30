@@ -76,6 +76,7 @@ internal val index = listOf(
     Found("Follow the Computer’s Focus", "terminal", "watch view mirror observe pane active viewer"),
     Found("Follow Tabs and Sessions Too", "terminal", "focus computer watch mirror switch"),
     Found("Prefer Generated Titles", "terminal", "tab names program folder shell"),
+    Found("Read New Output", "terminal", "talkback screen reader accessibility speak announce voice blind"),
     Found("Keep Screen On While Working", "terminal", "awake sleep display timeout lock dim battery agent"),
     Found("Screen Time Limit", "terminal", "awake sleep display timeout minutes", "Time Limit"),
 

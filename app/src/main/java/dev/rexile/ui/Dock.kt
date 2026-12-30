@@ -37,8 +37,8 @@ internal const val SLOT = 48
 private const val PLACE = 44
 
 /** Brings the key bar back next to a hardware keyboard, or puts it away again if it's [shown]. */
-internal class BarSwitch(val shown: Boolean, val flip: () -> Unit) {
-    val label get() = if (shown) "Hide key bar" else "Show key bar"
+internal class BarSwitch(val shown: Boolean, private val hasDraft: Boolean = false, val flip: () -> Unit) {
+    val label get() = if (shown) "Hide key bar" else if (hasDraft) "Show key bar, unfinished draft" else "Show key bar"
     val icon get() = if (shown) Glyphs.ChevronDown else Glyphs.Keyboard
 }
 
@@ -72,7 +72,7 @@ internal fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, cu
             Row(Modifier.clip(CircleShape).background(ink.chip).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     var add by remember { mutableStateOf(false) }
-                    DockButton(Glyphs.Plus, "New tab. Hold for more", ink, { add = true }) { c.run("client.tab.new") }
+                    DockButton(Glyphs.Plus, "New tab", ink, { add = true }) { c.run("client.tab.new") }
                     Menu(add, { add = false }) {
                         tiles {
                             tile("Split right", Glyphs.SplitRight) { c.run("pane.split.right") }
@@ -97,7 +97,7 @@ private fun DockButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     val source = remember { MutableInteractionSource() }
     val feel = LocalFeel.current
     Box(
-        Modifier.size(45.dp, 44.dp).clip(CircleShape).combinedClickable(source, LocalIndication.current, role = Role.Button, onLongClick = onHold?.let { { feel(Feel.Lift); it() } }, onClick = onClick).semantics { contentDescription = label },
+        Modifier.size(45.dp, 44.dp).clip(CircleShape).combinedClickable(source, LocalIndication.current, role = Role.Button, onLongClickLabel = "More to open".takeIf { onHold != null }, onLongClick = onHold?.let { { feel(Feel.Lift); it() } }, onClick = onClick).semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) { Icon(icon, null, Modifier.springy(source, 0.8f).size(19.dp), tint = ink.text) }
 }

@@ -98,6 +98,11 @@ object KeySpec {
         }
         return spec.substring(0, cut).split('+').filter { it.isNotEmpty() }.map { if (it == "cmd") meta else shown[it] ?: it } + key
     }
+
+    private val said = mapOf("⌘" to "Command", "←" to "Left", "→" to "Right", "↑" to "Up", "↓" to "Down", "⌫" to "Backspace", "Esc" to "Escape", "PgUp" to "Page Up", "PgDn" to "Page Down", "Del" to "Delete")
+
+    /** The same as [label] in words, such as Shift+Tab, because a screen reader skips most symbols. */
+    fun spoken(spec: String, os: ServerOs = ServerOs.Mac): String = label(normalize(spec) ?: spec, os).joinToString("+") { said[it] ?: it }
 }
 
 data class Binding(val keys: List<String>, val action: String, val args: JsonObject? = null, val mode: String? = null, val source: String? = null)

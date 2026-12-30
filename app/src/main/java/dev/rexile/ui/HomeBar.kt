@@ -314,7 +314,7 @@ private fun Views(c: Controller, activity: Boolean, needs: Int, states: List<Ses
             },
         ) {
             ViewTab("Sessions", if (compact) Glyphs.Panels else null, !activity, Modifier.weight(1f), { to(false) }, { options = true })
-            ViewTab("Agents", if (compact) Glyphs.Bot else null, activity, Modifier.weight(1f).semantics { stateDescription = listOfNotNull(if (needs > 0) "$needs waiting on you" else null, "Unread".takeIf { unread }).joinToString() }, { to(true) }, { options = true }) {
+            ViewTab("Agents", if (compact) Glyphs.Bot else null, activity, Modifier.weight(1f).semantics { listOfNotNull(if (needs > 0) "$needs waiting on you" else null, "Unread".takeIf { unread }).joinToString().let { if (it.isNotEmpty()) stateDescription = it } }, { to(true) }, { options = true }) {
                 if (needs > 0) Box(Modifier.padding(start = 5.dp).popIn().height(18.dp).widthIn(min = 18.dp).clip(CircleShape).background(rx.warning).padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
                     Rolling(if (needs > 99) "99+" else "$needs", needs) { Text(it, style = MaterialTheme.typography.labelSmall, color = rx.onWarning, maxLines = 1) }
                 } else if (unread) Box(Modifier.padding(start = 7.dp).popIn().size(7.dp).clip(CircleShape).background(rx.accent))

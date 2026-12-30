@@ -151,6 +151,7 @@ internal class SettingActions(private val get: () -> Settings, private val set: 
         toggle("terminal.following.focus", "Follow the Computer’s Focus", "watch mirror pane viewer", { it.followFocus }) { s, v -> s.copy(followFocus = v) }
         toggle("terminal.following.tabs", "Follow Tabs and Sessions Too", "watch mirror computer focus", { it.followTabs }) { s, v -> s.copy(followTabs = v) }
         toggle("terminal.titles.prefer_generated", "Prefer Generated Titles", "tab names program", { it.generatedTitles }) { s, v -> s.copy(generatedTitles = v) }
+        toggle("terminal.accessibility.speak_output", "Read New Output", "talkback screen reader accessibility speak announce", { it.speakOutput }) { s, v -> s.copy(speakOutput = v) }
         toggle("developer.mode.enabled", "Developer Mode", "debug", { it.developerMode }) { s, v -> s.copy(developerMode = v) }
         toggle("keyboard.on_screen.autocorrect", "Autocorrect", "keyboard predict", { it.autocorrect }) { s, v -> if (v == s.autocorrect) s else s.withTextInput(if (v) TextInput.Autocorrect else TextInput.NoSuggestions) }
         choice("keyboard.on_screen.text_input", "Keyboard Text Input", "autocorrect literal raw suggestions predict", named<TextInput>(), { it.textInput }) { s, v -> s.withTextInput(v) }

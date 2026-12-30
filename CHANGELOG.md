@@ -34,6 +34,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Choose in **Pane details** whether a pane keeps its size when the keyboard opens. The view then moves to the prompt, and the program isn’t resized.
 - Follow the pane in focus on your computer, without taking over its size. Turn it on in **Settings > Terminal**, and choose there whether it may also change tabs and sessions.
 - **Keep Screen On While Working** in **Settings > Terminal** keeps the screen on while an agent or program in view is busy, for up to 5, 15 or 30 minutes after your last touch. Off by default.
+- TalkBack can read a terminal line by line, copy a line or the screen, and use every key by name. **Read New Output** in **Settings > Terminal** also reads short output aloud.
 - Import several SSH keys and choose which ones each host gets. Removing a key says which hosts sign in with it. Existing logins keep working.
 - When an SSH login works but Rex isn’t running, Rexile offers to start it, once or always for that host. It no longer starts a temporary server without asking, and it says when Rex is missing, out of bounds or not at the path in the address.
 - **Connection History** in Diagnostics lists each host’s network changes, time in the background, drops and how each terminal came back. You can copy it without names or addresses, or clear it.
@@ -59,7 +60,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Alerts and previews of terminals with a long history use less data.
 - On Android 17, Rexile says when Android is keeping it off your local network, instead of saying that the server took too long to answer.
 - In the session search, pressing an arrow or Enter right after typing opens the intended tab.
-- The terminal no longer disappears at times after you turn an older phone with the keyboard open, and three-button navigation no longer covers buttons on a phone on its side.
+- The terminal no longer disappears at times after you turn an older phone with the keyboard open, and three-button navigation no longer covers buttons or the session list on a phone on its side.
 
 ## [0.9.1] - 2026-12-29
 

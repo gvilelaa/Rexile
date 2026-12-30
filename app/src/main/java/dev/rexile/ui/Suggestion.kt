@@ -4,6 +4,8 @@ import dev.rexile.core.ActivityState
 import dev.rexile.core.BlockInfo
 import dev.rexile.core.Interrupt
 import dev.rexile.core.KeyInput
+import dev.rexile.core.KeySpec
+import dev.rexile.core.ServerOs
 import dev.rexile.data.ShortcutItem
 import dev.rexile.term.TerminalView
 
@@ -12,11 +14,17 @@ data class Suggestion(val label: String, val steps: List<Step>, val note: String
     /** Whether one of the keys is Ctrl+C. */
     val interrupts by lazy(LazyThreadSafetyMode.NONE) { steps.any { it is Press && KeyInput.parse(it.key)?.let(Interrupt::isOne) == true } }
 
+    /** The label in words where it's drawn with symbols, for a screen reader. */
+    fun spoken(os: ServerOs): String = if (steps.isEmpty() || steps.any { it !is Press } || label.none { it in SYMBOLS } && !label.startsWith("M-")) label
+        else steps.joinToString(", ") { KeySpec.spoken((it as Press).key, os) }
+
     sealed interface Step
     data class Press(val key: String) : Step
     data class Type(val text: String) : Step
 
     companion object {
+        private const val SYMBOLS = "^⌃⌥⌘⇧⇥⇤↑↓←→↵⏎⌫"
+
         fun of(i: ShortcutItem) = Suggestion(
             i.label,
             if (i.text) listOfNotNull(Type(i.send), Press("enter").takeIf { i.enter }) else i.send.split(' ').filter { it.isNotEmpty() }.map(::Press),

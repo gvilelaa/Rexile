@@ -1,8 +1,9 @@
 # User guide
 
 [Sessions and agents](#sessions-and-agents) · [Terminal](#the-terminal) · [Typing](#typing-on-a-phone) ·
-[Windows and panes](#tabs-panes-and-windows) · [Files](#files) · [Alerts](#alerts) · [Connections](#connections) ·
-[Themes](#themes-and-looks) · [Command palette](#key-bindings-the-palette-and-remote-control)
+[Screen readers](#with-a-screen-reader) · [Windows and panes](#tabs-panes-and-windows) · [Files](#files) ·
+[Alerts](#alerts) · [Connections](#connections) · [Themes](#themes-and-looks) ·
+[Command palette](#key-bindings-the-palette-and-remote-control)
 
 New to Rexile? [Connect your first host](getting-started.md). A **host** is a saved connection to a Rex server.
 Each **session** contains tabs. A tab can split into several **panes**, each showing a shell or another program.
@@ -139,6 +140,29 @@ With **Follow Tabs and Sessions Too** the phone may also leave that tab. Termina
   connected. The keyboard button next to **Arrange panes** brings the bar back until that keyboard disconnects or folds
   away. Paste, photos, files, the composer and the palette are in the terminal's menu meanwhile. The bar always comes with
   the on-screen keyboard.
+
+## With a screen reader
+
+Rexile works with TalkBack. What's drawn with symbols or done with a gesture has a name or an action as well.
+
+- **Each line of a terminal is an item.** Touch the screen to hear the line under your finger, or swipe right through the
+  lines. Frames, bars and spinners are left out. The actions of a line copy it or open its link. Of TalkBack's reading
+  controls, **Characters** and **Words** spell a line, and **Controls** skips the lines.
+- **The terminal itself** comes before its first line. Double-tap it to open the keyboard. Its actions show earlier output a
+  page at a time and copy what's on screen.
+- **New output can be read out** once it pauses, if you turn on **Settings > Terminal > Read New Output**. You hear up to
+  eight short lines, or how many came and the last one. Nothing is read while output keeps coming, an agent works or a
+  full-screen program is open, nor is the line you type on.
+- **Keys** that do something else when you slide up have that as an action, such as **Send Ctrl+C** on Escape. Double-tap
+  the joystick for a row of arrow and navigation keys.
+- **To go to another pane** without swiping, use the row of panes under the terminal. Double-tap and hold one for its
+  options. **Arrange panes** moves and resizes them. A floating pane can only be docked there.
+- **To change the text size** without pinching, use **Settings > Terminal > Font Size**.
+- **To select a part of the output**, copy lines one by one or use **Select All** in the command palette. There's no other
+  way yet with TalkBack on.
+
+A password that a program doesn't show isn't read out either. TalkBack may say the keys of Android's keyboard as you touch
+them, which you can change in its own settings.
 
 ## Tabs, panes and windows
 

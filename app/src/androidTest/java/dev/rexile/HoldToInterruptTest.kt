@@ -266,25 +266,25 @@ class HoldToInterruptTest {
     @Test fun suggestedAndOwnKeysAreHeldToo() = runBlocking {
         writes("echo half a line")
         keyboard(true)
-        tap("^C")
+        tap("Ctrl+C")
         tells("Hold the key")
-        touch("^C").let { delay(200); it.to(0f, -80f); delay(900); it.lift() }
+        touch("Ctrl+C").let { delay(200); it.to(0f, -80f); delay(900); it.lift() }
         arrives(0)
-        touch("^C").let { delay(2_000); it.lift() }
+        touch("Ctrl+C").let { delay(2_000); it.lift() }
         arrives(1)
         keyboard(false)
         // The same key in a group of shortcuts.
         tap("Shortcut groups")
         delay(700)
-        tap("^C")
+        tap("Ctrl+C")
         tells("Hold the key")
         arrives(1)
-        touch("^C").let { delay(2_000); it.lift() }
+        touch("Ctrl+C").let { delay(2_000); it.lift() }
         arrives(2)
         // Its neighbours are as quick as ever.
         type("cat\n")
         delay(500)
-        tap("^D")
+        tap("Ctrl+D")
         sees("$")
     }
 
@@ -312,7 +312,7 @@ class HoldToInterruptTest {
         arrives(2)
         tap("Shortcut groups")
         delay(700)
-        tap("^C")
+        tap("Ctrl+C")
         arrives(3)
         assertTrue("$told", told.isEmpty())
     }
@@ -338,7 +338,7 @@ class HoldToInterruptTest {
         tap("Stop Grok")
         arrives(2)
         keyboard(true)
-        tap("Stop, ^C")
+        tap("Stop, Ctrl+C")
         arrives(3)
         assertTrue("$told", told.isEmpty())
     }
@@ -364,7 +364,7 @@ class HoldToInterruptTest {
         // And the other way around, with a key that's pressed rather than slid.
         tap("Shortcut groups")
         delay(700)
-        val other = touch("^C")
+        val other = touch("Ctrl+C")
         delay(200)
         ui { c.switchTo(first) }
         delay(1_500)
@@ -456,10 +456,10 @@ class HoldToInterruptTest {
         tap("Shortcut groups")
         delay(700)
         // Activating the key is a tap, which doesn't clear a prompt.
-        assertTrue(find("^C").performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        assertTrue(find("Ctrl+C").performAction(AccessibilityNodeInfo.ACTION_CLICK))
         tells("Send Ctrl+C")
         arrives(1)
-        act("^C")
+        act("Ctrl+C")
         arrives(2)
     }
 
@@ -496,9 +496,9 @@ class HoldToInterruptTest {
         arrives(3)
         tap("Shortcut groups")
         delay(700)
-        tap("^C")
+        tap("Ctrl+C")
         arrives(4)
-        assertTrue(find("Escape").actionList.any { it.label == "Slide up for ^C" })
+        assertTrue(find("Escape").actionList.any { it.label == "Send Ctrl+C" })
         assertTrue("$told", told.isEmpty())
     }
 
@@ -516,10 +516,10 @@ class HoldToInterruptTest {
             delay(1_200)
             shot("rest-$scheme")
             slide().let { delay(250); shot("half-esc-$scheme"); it.to(0f, 0f); it.lift() }
-            touch("^C").let { delay(300); shot("half-key-$scheme"); it.to(0f, -90f); it.lift() }
+            touch("Ctrl+C").let { delay(300); shot("half-key-$scheme"); it.to(0f, -90f); it.lift() }
             slide().let { delay(1_000); shot("sent-$scheme"); it.lift() }
             writes("git commit -m \"Say why")
-            tap("^C")
+            tap("Ctrl+C")
             delay(600)
             shot("told-$scheme")
             keyboard(false)

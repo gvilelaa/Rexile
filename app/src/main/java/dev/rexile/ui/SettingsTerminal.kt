@@ -133,6 +133,9 @@ private fun TerminalRows(c: Controller, s: Settings, set: ((Settings) -> Setting
             Note(Glyphs.Info, "Counts from your last touch or key. Battery Saver turns this off.", Modifier.padding(bottom = 8.dp))
         }
     }
+    Group("Screen readers") {
+        ToggleRow("Read New Output", s.speakOutput, "Aloud, once it pauses, while a screen reader is on. Long output is only counted.") { v -> set { it.copy(speakOutput = v) } }
+    }
 }
 
 // ---- Fonts ----

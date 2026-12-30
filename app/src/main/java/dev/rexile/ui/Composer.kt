@@ -318,7 +318,11 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
     ) {
         Column(Modifier.animateContentSize(moving(Motion.size())).padding(4.dp)) {
             if (spread) Box(
-                Modifier.fillMaxWidth().height(18.dp).semantics { contentDescription = "Drag down to close the composer, or up to make it taller" }
+                Modifier.fillMaxWidth().height(18.dp).semantics {
+                    contentDescription = "Composer size"
+                    stateDescription = if (tall) "Tall" else "Small"
+                    onClick(if (tall) "make it smaller" else "make it taller") { tall = !tall; true }
+                }
                     .pointerInput(Unit) {
                         val far = 24.dp.toPx()
                         var pull = 0f

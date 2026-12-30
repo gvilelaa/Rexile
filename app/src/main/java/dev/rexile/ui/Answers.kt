@@ -23,7 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.rexile.core.*
@@ -274,7 +274,10 @@ internal fun AnswerButtons(q: Question, given: Choice?, modifier: Modifier = Mod
             else (fadeIn(tween(160, 40)) + scaleIn(spring(0.62f, 520f), 0.9f)) togetherWith fadeOut(tween(90))
         },
     ) { done ->
-        if (done != null) return@AnimatedContent Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(CircleShape).background(rx.successSoft).padding(horizontal = 18.dp), Arrangement.Center, Alignment.CenterVertically) {
+        if (done != null) return@AnimatedContent Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(CircleShape).background(rx.successSoft).padding(horizontal = 18.dp).semantics(mergeDescendants = true) {
+            liveRegion = LiveRegionMode.Polite
+            contentDescription = "Answered ${done.label}"
+        }, Arrangement.Center, Alignment.CenterVertically) {
             var drawn by remember { mutableStateOf(false) }
             LaunchedEffect(Unit) { drawn = true }
             Tick(drawn, 17.dp, rx.success)

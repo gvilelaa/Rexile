@@ -265,13 +265,13 @@ internal fun KeyGroup(ink: Ink, content: @Composable RowScope.() -> Unit) =
 internal enum class Held { No, Once, Locked, Open }
 
 /**
- * A key of the bar. A slide up sends [onUp], which its corner names as [hint]. One in a [cap] stands by itself, and the
- * others share the background of their group. A [tone] marks one that does more than type. A [guard] is for the slide up, or
- * for the tap where there's none.
+ * A key of the bar. A slide up sends [onUp], which its corner names as [hint] and a screen reader as [upName]. One in a
+ * [cap] stands by itself, and the others share the background of their group. A [tone] marks one that does more than
+ * type. A [guard] is for the slide up, or for the tap where there's none.
  */
 @Composable
 internal fun Key(
-    label: String, description: String, ink: Ink, echo: KeyEcho?, modifier: Modifier = Modifier, held: Held = Held.No, repeats: Boolean = false, icon: ImageVector? = null, hint: String? = null, onUp: (() -> Unit)? = null, cap: Boolean = false, badge: Boolean = false, tone: Color? = null, guard: InterruptGuard? = null, onTap: () -> Unit,
+    label: String, description: String, ink: Ink, echo: KeyEcho?, modifier: Modifier = Modifier, held: Held = Held.No, repeats: Boolean = false, icon: ImageVector? = null, hint: String? = null, onUp: (() -> Unit)? = null, cap: Boolean = false, badge: Boolean = false, tone: Color? = null, guard: InterruptGuard? = null, upName: String? = null, onTap: () -> Unit,
 ) {
     val act by rememberUpdatedState(onTap)
     var down by remember { mutableStateOf(false) }
@@ -296,7 +296,8 @@ internal fun Key(
     Box(
         modifier.squeezed(down).pop(held, held == Held.Locked).defaultMinSize(minWidth = KEY.dp, minHeight = KEY.dp).clip(shape).background(eased(back, down || held != Held.No))
             .then(if (held == Held.Once) Modifier.border(1.5.dp, accent, shape) else Modifier).onPlaced { place[0] = it }
-            .semantics {
+            // One item, whatever is drawn on it.
+            .clearAndSetSemantics {
                 role = Role.Button
                 contentDescription = description
                 when (held) {
@@ -307,7 +308,7 @@ internal fun Key(
                 }
                 if (guard != null && onUp == null) interrupts(guard) { act() }
                 else onClick { act(); true }
-                if (onUp != null) customActions = listOf(CustomAccessibilityAction(if (guard != null) InterruptGuard.ACTION else "Slide up for $hint") { onUp(); true })
+                if (onUp != null) customActions = listOf(CustomAccessibilityAction(if (guard != null) InterruptGuard.ACTION else upName ?: "Slide up for $hint") { onUp(); true })
             }
             .keyPress(repeats, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, onUp, guard, { echo?.hold(it) }) { echo?.lift(it) },
         contentAlignment = Alignment.Center,
@@ -323,7 +324,7 @@ internal fun Key(
             )
         }
         // What a slide up sends, small enough not to be taken for the key.
-        if (hint != null && held == Held.No) Text(hint, Modifier.align(Alignment.TopCenter).padding(top = 2.dp).clearAndSetSemantics {}, color = ink.soft, fontSize = 9.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
+        if (hint != null && held == Held.No) Text(hint, Modifier.align(Alignment.TopCenter).padding(top = 2.dp), color = ink.soft, fontSize = 9.sp, lineHeight = 12.sp, maxLines = 1, softWrap = false)
         if (badge) Box(Modifier.align(Alignment.TopEnd).padding(top = 7.dp, end = 7.dp).popIn().size(8.dp).clip(CircleShape).background(accent))
         if (held == Held.Locked) Icon(Glyphs.Lock, null, Modifier.align(Alignment.TopEnd).padding(top = 4.dp, end = 6.dp).popIn().size(9.dp), tint = color)
     }
@@ -343,9 +344,10 @@ internal fun SmallKey(s: Suggestion, ink: Ink, echo: KeyEcho? = null, descriptio
     val place = remember { arrayOfNulls<LayoutCoordinates>(1) }
     val face by rememberUpdatedState(Face(s.label, note = s.note))
     val rest = tone?.copy(alpha = if (ink.dark) 0.2f else 0.13f) ?: ink.chip
+    val os = LocalServerOs.current
     Row(
         Modifier.squeezed(down).height(KEY.dp).widthIn(min = KEY.dp).onPlaced { place[0] = it }
-            .semantics { role = Role.Button; contentDescription = description ?: listOfNotNull(s.label, s.note).joinToString(", "); if (guard != null) interrupts(guard) { act() } else onClick { act(); true } }
+            .clearAndSetSemantics { role = Role.Button; contentDescription = description ?: listOfNotNull(s.spoken(os), s.note).joinToString(", "); if (guard != null) interrupts(guard) { act() } else onClick { act(); true } }
             .keyPress(false, { down = it; if (it) echo?.press(face, place[0]) else echo?.release() }, { act() }, null, guard, { echo?.hold(it) }) {}
             .padding(vertical = 3.dp).clip(CircleShape).background(eased(if (down) tone?.copy(alpha = 0.4f) ?: ink.pressed else rest, down)).padding(horizontal = 13.dp),
         Arrangement.Center, Alignment.CenterVertically,

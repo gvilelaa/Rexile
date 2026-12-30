@@ -32,25 +32,29 @@ object Links {
         if (at in m.range.first until m.range.first + t.length) (if ("://" in t || t.startsWith("mailto:")) t else "http://$t") else null
     }
 
-    /** Screen readers need the actual text, without the spacer cells after a wide character. */
+    /** The column where the first link that starts in a row does. */
+    fun first(f: NativeTerminal.Frame, y: Int): Int? = (0 until f.cols).firstOrNull { f.cells.get(f.index(it, y) + 3) and NativeTerminal.LINK != 0 }
+        ?: url.find(String(CharArray(f.cols) { char(f, it, y) }))?.range?.first
+
+    /** The actual text of the screen, without the spacer cells after a wide character. */
     fun screenText(f: NativeTerminal.Frame, term: NativeTerminal? = null): String = buildString {
-        for (r in 0 until f.rows) {
-            val start = length
-            for (c in 0 until f.cols) {
-                val i = f.index(c, r)
-                val cp = f.cells.get(i)
-                val flags = f.cells.get(i + 3)
-                when {
-                    flags and NativeTerminal.SPACER != 0 -> continue
-                    flags and NativeTerminal.GRAPHEME != 0 -> append(term?.grapheme(cp) ?: " ")
-                    cp in 0x20..Character.MAX_CODE_POINT -> appendCodePoint(cp)
-                    else -> append(' ')
-                }
-            }
-            while (length > start && last().isWhitespace()) setLength(length - 1)
-            append('\n')
-        }
+        for (r in 0 until f.rows) append(lineText(f, r, term)).append('\n')
     }.trimEnd()
+
+    fun lineText(f: NativeTerminal.Frame, r: Int, term: NativeTerminal? = null): String = buildString {
+        for (c in 0 until f.cols) {
+            val i = f.index(c, r)
+            val cp = f.cells.get(i)
+            val flags = f.cells.get(i + 3)
+            when {
+                flags and NativeTerminal.SPACER != 0 -> continue
+                flags and NativeTerminal.GRAPHEME != 0 -> append(term?.grapheme(cp) ?: " ")
+                cp in 0x20..Character.MAX_CODE_POINT -> appendCodePoint(cp)
+                else -> append(' ')
+            }
+        }
+        while (isNotEmpty() && last().isWhitespace()) setLength(length - 1)
+    }
 
     private fun filled(f: NativeTerminal.Frame, y: Int) = f.cells.get(f.index(f.cols - 1, y)) > 0x20
 

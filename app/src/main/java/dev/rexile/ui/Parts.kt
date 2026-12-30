@@ -6,6 +6,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -85,6 +86,13 @@ internal fun RexSheet(
     } } }
 }
 
+/** Takes taps where there's nothing to press. Unlike something clickable, it isn't a button without a name to a screen reader. */
+@Composable
+internal fun Modifier.taps(onTap: () -> Unit = {}): Modifier {
+    val act by rememberUpdatedState(onTap)
+    return pointerInput(Unit) { detectTapGestures { act() } }
+}
+
 /** A question in the middle of the screen. The main answer is a solid button, and a dangerous one is red. */
 @Composable
 internal fun RexDialog(
@@ -94,7 +102,7 @@ internal fun RexDialog(
     // Keep actions reachable even when the keyboard leaves only a strip of the window.
     val scroll = rememberScrollState()
     BoxWithConstraints(
-        Modifier.fillMaxSize().clickable(null, null, onClick = onClose).safeDrawingPadding().imePadding().padding(horizontal = 18.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().taps(onClose).safeDrawingPadding().imePadding().padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         val tight = maxHeight < 360.dp * LocalDensity.current.fontScale
@@ -102,7 +110,7 @@ internal fun RexDialog(
             maxOf(confirm.orEmpty().length, dismiss.orEmpty().length) > 15
         Floating(
             Modifier.play(Unit, spring(0.84f, 600f), first = true) { k -> scaleX = 0.94f + 0.06f * k; scaleY = scaleX; alpha = (k * 1.8f).coerceIn(0f, 1f) }
-                .widthIn(max = 420.dp).fillMaxWidth().clickable(null, null) {},
+                .widthIn(max = 420.dp).fillMaxWidth().taps(),
             RoundedCornerShape(30.dp), elevation = 24.dp,
         ) {
             Column(Modifier.then(if (tight) Modifier.verticalScroll(scroll) else Modifier)

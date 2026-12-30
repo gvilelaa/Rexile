@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.rexile.core.KeyInput
+import dev.rexile.core.KeySpec
 import dev.rexile.core.ServerOs
 import dev.rexile.data.Settings
 import dev.rexile.data.ShortcutItem
@@ -256,6 +257,7 @@ private fun PlainKey(k: BarKey, view: TerminalView?, settings: Settings, ink: In
         val symbol = if (startsLine) Glyphs.WrapText else Glyphs.Return
         Key(
             if (startsLine) "line" else k.labelOn(os), if (startsLine) "Return, new line" else k.title, ink, echo, modifier, icon = symbol.takeIf { settings.keySymbols }, hint = if (startsLine) "send" else k.hintOn(os), cap = cap,
+            upName = if (startsLine) "Send" else "Send ${KeySpec.spoken(k.upOn(os)!!, os)}",
             onUp = { feel(Feel.Lift); view?.send(if (startsLine) KeyInput("enter") else KeyInput.parse(k.up!!)!!) },
             onTap = { feel(Feel.Key); view?.pressReturn() },
         )
@@ -264,6 +266,11 @@ private fun PlainKey(k: BarKey, view: TerminalView?, settings: Settings, ink: In
     val guard = LocalInterruptGuard.current.takeIf { view != null && k == BarKey.Esc }
     Key(
         if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, ink, echo, modifier, icon = k.icon(settings, os), repeats = k.repeats, hint = k.hintOn(os), cap = cap, guard = guard,
+        upName = when (k) {
+            BarKey.Left -> "Back one word"
+            BarKey.Right -> "Forward one word"
+            else -> k.upOn(os)?.let { "Send ${KeySpec.spoken(it, os)}" }
+        },
         onUp = k.upOn(os)?.let { up -> { feel(Feel.Lift); KeyInput.parse(up)?.let { if (guard != null) guard.send(it) else view?.send(it) } } },
         onTap = { feel(Feel.Key); KeyInput.parse(k.key!!)?.let { view?.send(it) } },
     )
@@ -304,7 +311,7 @@ private fun ProgramKeys(all: List<Suggestion>, stop: Suggestion?, ink: Ink, echo
         val row = remember(all) { ScrollState(0) }
         Row(Modifier.fillMaxWidth().height(SLOT.dp), Arrangement.Center, Alignment.CenterVertically) {
             if (stop != null) {
-                Box(Modifier.padding(start = 10.dp, end = 2.dp)) { SmallKey(stop.copy(label = "Stop", note = null), ink, null, "Stop, ${stop.label}", Glyphs.CircleStop, ink.tone(rx.danger)) { if (enabled) send(stop) } }
+                Box(Modifier.padding(start = 10.dp, end = 2.dp)) { SmallKey(stop.copy(label = "Stop", note = null), ink, null, "Stop, ${stop.spoken(LocalServerOs.current)}", Glyphs.CircleStop, ink.tone(rx.danger)) { if (enabled) send(stop) } }
             }
             Row(
                 Modifier.weight(1f, fill = false).fadeOverflow(row).horizontalScroll(row).padding(start = if (stop != null) 6.dp else 10.dp, end = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -362,7 +369,7 @@ private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho,
             // Long names need wide keys, and there are fewer of them on a line.
             val longest = items.maxOfOrNull { it.label.length } ?: 1
             val guard = LocalInterruptGuard.current.takeIf { view != null }
-            key(group) { KeyGrid(items, (width / (if (longest <= 3) 60 else 92).dp).toInt().coerceIn(1, 12)) { i, m -> Key(i.label, i.label, ink, echo, m, cap = true, guard = guard.takeIf { Suggestion.of(i).interrupts }, onTap = { onSend(i) }) } }
+            key(group) { KeyGrid(items, (width / (if (longest <= 3) 60 else 92).dp).toInt().coerceIn(1, 12)) { i, m -> Key(i.label, Suggestion.of(i).spoken(LocalServerOs.current), ink, echo, m, cap = true, guard = guard.takeIf { Suggestion.of(i).interrupts }, onTap = { onSend(i) }) } }
             if (items.isEmpty()) Text("This group is empty. Fill it in Settings, under Keyboard.", Modifier.padding(horizontal = 8.dp, vertical = 14.dp), color = ink.soft, style = MaterialTheme.typography.bodyMedium)
         }
     }

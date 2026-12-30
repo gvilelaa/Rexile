@@ -400,6 +400,18 @@ class HiddenKeyBarTest {
         assertEquals(tall, size())
     }
 
+    /** The dot of an unfinished draft goes away with the bar, so the button that brings the bar back tells of it. */
+    @Test fun theButtonTellsOfADraft() = runBlocking {
+        ui { c.terminal!!.openComposer("half a thought") }
+        tap("Close composer and keep draft")
+        settle()
+        keyboard(false)
+        plug(true)
+        settle()
+        assertFalse(bar())
+        assertNotNull(find("Show key bar, unfinished draft"))
+    }
+
     /** Some keyboards leave a row of tools on the screen while a hardware one types. */
     @Test fun aStripOfToolsIsNoKeyboard() = runBlocking {
         plug(true)

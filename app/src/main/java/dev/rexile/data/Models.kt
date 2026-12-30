@@ -211,6 +211,8 @@ data class Settings(
     /** Keep the screen on while a program in view works, for at most [screenOnMinutes] since the last touch. */
     val keepScreenOn: Boolean = false,
     val screenOnMinutes: Int = 15,
+    /** With a screen reader on, short output is read out once it pauses. */
+    val speakOutput: Boolean = false,
     // Keyboard
     val autocorrect: Boolean = true,
     /** Counts while [autocorrect] is off. [textInput] reads both. */

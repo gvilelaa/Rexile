@@ -184,7 +184,7 @@ class ReturnKeyTest {
 
     private suspend fun slideUp(name: String) {
         val n = find(name) ?: return fail("No “$name” on screen")
-        assertTrue(n.performAction(n.actionList.first { it.label?.startsWith("Slide up") == true }.id))
+        assertTrue(n.performAction(n.actionList.first { it.label == "Send" }.id))
     }
 
     private suspend fun folds(what: String) {

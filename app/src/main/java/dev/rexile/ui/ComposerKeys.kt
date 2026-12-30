@@ -47,7 +47,7 @@ internal fun ComposerKeys(field: TextFieldState, ink: Ink, onNotice: (String) ->
                     for (forward in listOf(false, true)) {
                         Key(
                             "", if (forward) "Move right" else "Move left", ink, echo, repeats = true,
-                            icon = if (forward) Glyphs.ArrowRight else Glyphs.ArrowLeft, hint = if (forward) "end" else "start",
+                            icon = if (forward) Glyphs.ArrowRight else Glyphs.ArrowLeft, hint = if (forward) "end" else "start", upName = if (forward) "Move to the end" else "Move to the start",
                             onUp = { feel(Feel.Lift); field.edit { selection = TextRange(if (forward) length else 0) } },
                         ) { feel(Feel.Tick); field.moveCursor(forward) }
                     }
