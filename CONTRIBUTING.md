@@ -59,8 +59,8 @@ A `!` after the type marks a breaking change. The body says why, when the title 
 
 ## Open a pull request
 
-Fill in the template. CI has to pass: it runs the unit tests, Android lint, the Go tests and `shellcheck`, and builds the
-app. The connected tests need a Rex server, so CI can't run them. Say in the pull request which ones you ran.
+Fill in the template. CI must pass the [checks for the files you changed](docs/testing.md).
+The connected tests need a Rex server, so CI can't run them. Say in the pull request which ones you ran.
 
 Show anything visible with screenshots in light and dark mode, taken with a throwaway server.
 

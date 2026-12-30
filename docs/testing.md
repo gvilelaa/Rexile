@@ -6,7 +6,17 @@
 | Go | `tsbridge` | Go |
 | Connected | `app/src/androidTest` | A device or emulator, and a Rex server |
 
-CI runs the first two, with Android lint and `shellcheck`. It also builds the instrumentation APK.
+CI runs `shellcheck` and selects the other checks from the changed files. Android changes run unit tests,
+lint and both the debug and instrumentation builds. Changes to the Go bridge run those checks plus
+`go vet` and both sets of Go tests. Changes confined to Go tests only run the Go checks and `shellcheck`.
+Run the CI workflow manually to check everything.
+
+CI caches Ghostty and the Tailscale AAR separately before starting Gradle. With the AAR cached, lint
+runs alongside the Android build. Otherwise a single job builds the AAR once and runs all Android checks.
+Both jobs restore the last debug compilation so Gradle can recompile only the affected Kotlin files.
+Only the assembly job saves the next snapshot, including the DEX files. Changes to the Gradle wrapper
+properties, version catalog or `gradle.properties` start a fresh snapshot.
+
 Run the connected tests by hand on a disposable device.
 
 ## Unit tests
