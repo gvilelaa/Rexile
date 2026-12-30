@@ -1204,6 +1204,39 @@ class NetworkCostTest {
         h.stop(clean = true)
     }
 
+    /** The server starts a long read at the oldest line. Only its end is wanted, so little else may come along. */
+    @Test fun theEndOfAHistoryIsReadOnce() = runBlocking {
+        val tally = WireTally()
+        val counted = java.net.URI(server).let { BadNetwork(it.host, it.port, tally = tally) }
+        val phone = hub(counted.url)
+        phone.start()
+        try {
+            withTimeout(10_000) { phone.state.first { it.link == LinkState.Online && made.all { (_, b) -> it.findBlock(b) != null } } }
+            // Shorter than the first read, than the end that's asked for, and longer than both. Characters of three bytes
+            // fall on every cut, and random text doesn't compress away.
+            listOf(60, 300, 2_000).forEachIndexed { i, lines ->
+                val (sid, bid) = made[i]
+                setup.ensureAttached(sid)
+                val script = "for n in \$(seq $lines); do echo \"\$n ─→ \$(head -c 24 /dev/urandom | base64)\"; done; echo written-$i; sleep 60"
+                setup.terminal(sid, bid, "write") { put("data", "exec bash -c '${script.replace("'", "'\\''")}'\r") }
+                withTimeout(20_000) { while (setup.previewEnd(sid, bid, 9_000, "text")?.contains("\nwritten-$i") != true) delay(100) }
+                val all = setup.terminal(sid, bid, "format") { put("format", "text"); put("trim", true) }.str("content")!!
+                tally.take()
+                val end = phone.previewEnd(sid, bid, format = "text")!!
+                val read = tally.take().filterKeys { it.startsWith("< reply terminal.") }
+                val size = all.encodeToByteArray().size
+                log("end of $size B in ${read.values.sumOf { it.messages }} replies of ${read.values.sumOf { it.bytes }} B")
+                assertTrue("Not the end", all.endsWith(end))
+                if (size <= 24_000) assertEquals("Not all of it", all, end)
+                else assertTrue("Too little: ${end.length}", end.encodeToByteArray().size in 23_900..24_000)
+                assertTrue("Read more than it needed", read.values.sumOf { it.bytes } < minOf(size, 24_000 + 4_000))
+            }
+        } finally {
+            phone.stop(clean = true)
+            counted.close()
+        }
+    }
+
     @Test fun idlesQuietly() = runBlocking {
         val h = hub(net.url)
         val t = terminal(h)

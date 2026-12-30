@@ -17,7 +17,11 @@ import kotlin.concurrent.thread
  * connection or let them die without a word, and counts what the app sends. With a [downRate], everything that goes to
  * the app shares one bottleneck.
  */
-class BadNetwork(private val host: String, private val port: Int, @Volatile var delayMs: Long = 0, @Volatile var downRate: Int = 0) {
+class BadNetwork(
+    private val host: String, private val port: Int, @Volatile var delayMs: Long = 0, @Volatile var downRate: Int = 0,
+    /** Also counts both directions by kind of message, which means reading everything that goes to the app. */
+    private val tally: WireTally? = null,
+) {
     private val listener = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${listener.localPort}"
     @Volatile var up = true
@@ -105,8 +109,9 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                             b.connect(InetSocketAddress(host, port))
                             val link = Link(a, b.apply { tcpNoDelay = true })
                             links += link
-                            carry(link, a, link.b, bytesUp, Frames(link))
-                            carry(link, link.b, a, bytesDown, null)
+                            val wire = tally?.Connection()
+                            carry(link, a, link.b, bytesUp, Frames(link), wire?.up)
+                            carry(link, link.b, a, bytesDown, null, wire?.down)
                         }.onFailure { runCatching { a.close() } }
                     }
                 }
@@ -114,7 +119,7 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
         }
     }
 
-    private fun carry(link: Link, from: Socket, to: Socket, count: AtomicLong, frames: Frames?) {
+    private fun carry(link: Link, from: Socket, to: Socket, count: AtomicLong, frames: Frames?, wire: WireTally.Connection.Side?) {
         val queue = LinkedBlockingQueue<Pair<Long, ByteArray>>()
         thread(isDaemon = true) {
             runCatching {
@@ -126,6 +131,7 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
                     if (n < 0) break
                     count.addAndGet(n.toLong())
                     frames?.add(buf, n)
+                    wire?.add(buf, n)
                     val sent = when {
                         slow -> leavesAt(n)
                         frames != null && uplink > 0 && !link.blocked(from) -> passUplink(n)
@@ -167,7 +173,8 @@ class BadNetwork(private val host: String, private val port: Int, @Volatile var 
             if (!open) {
                 val header = String(rest, Charsets.ISO_8859_1)
                 val i = header.indexOf("\r\n\r\n")
-                if (i < 0) return
+                // An SSH login never has one.
+                if (i < 0) { if (rest.size > 16 * 1024) rest = ByteArray(0); return }
                 link.control = header.startsWith("GET /api/control ")
                 open = true
                 rest = rest.copyOfRange(i + 4, rest.size)

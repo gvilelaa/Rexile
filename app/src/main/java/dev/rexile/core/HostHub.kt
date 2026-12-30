@@ -1577,8 +1577,9 @@ class HostHub(
             conn.call("$creator.$method", blockArgs(sid, block, buildJsonObject(args)), if (active || cursor) 4_000 else 30_000)
         val r = read("format") {
             put("format", format)
-            // Its start is no use to someone who wants the cursor.
-            put("max_bytes", if (cursor) minOf(bytes, 8_000) else bytes)
+            // This starts at the oldest line: all there is of a short history, and no use for a long one. A screen that
+            // something waits for should fit, because the rest takes another trip.
+            put("max_bytes", minOf(bytes, if (active || cursor) 8_000 else 4_000))
             if (format == "text") put("trim", true)
             if (cursor) put("extra_cursor", true)
             if (active && conn.info.apiRevision >= 69) putJsonObject("area") {
@@ -1587,11 +1588,13 @@ class HostHub(
         }
         val id = r.long("id") ?: return r.str("content")
         val total = r.long("total") ?: return null
-        val from = (total - bytes).coerceAtLeast(0)
-        val tail = read("blob_read") { put("id", id); put("offset", from); put("max_bytes", bytes * 2) }
+        val from = (total - bytes).coerceAtLeast(0).toInt()
+        val start = r.str("content").orEmpty().encodeToByteArray()
+        val tail = read("blob_read") { put("id", id); put("offset", maxOf(from, start.size)); put("max_bytes", bytes * 2) }
         if (format == "text" && !tail.bool("eof")) return null
-        // The first line is cut anywhere, even inside a sequence.
-        return tail.str("data")?.let { if (from > 0) it.substringAfter('\n') else it }
+        val end = (if (from < start.size) start.decodeToString(from) else "") + (tail.str("data") ?: return null)
+        // The first line is cut anywhere, even inside a character or a sequence.
+        return if (from > 0) end.substringAfter('\n') else end
     }
 
     data class PeerClient(val id: String, val name: String, val kind: String?, val platform: String?, val app: String?)
