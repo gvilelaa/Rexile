@@ -35,6 +35,14 @@ abstract class PlainSocketFactory : SocketFactory() {
     override fun createSocket(a: InetAddress?, port: Int, l: InetAddress?, lp: Int) = no()
 }
 
+/**
+ * Sends every message at once. By default TCP holds a small one back while the last is still on its way, so a key typed
+ * within a round trip of the one before would wait for that trip too.
+ */
+object PromptSocketFactory : PlainSocketFactory() {
+    override fun createSocket(): Socket = Socket().apply { tcpNoDelay = true }
+}
+
 /** Dials through a SOCKS5 proxy with a user name and password (RFC 1928 and 1929). */
 class SocksSocketFactory(private val proxy: SocksEndpoint) : PlainSocketFactory() {
     override fun createSocket(): Socket = object : Socket() {

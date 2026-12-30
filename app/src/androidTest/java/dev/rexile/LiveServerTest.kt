@@ -513,6 +513,48 @@ class LiveServerTest {
         t.close()
     }
 
+    /** Keys go out one by one, to a program that answers while it prints without a pause, over a slow and uneven network. */
+    @Test fun everyKeyArrivesOnceAndInOrderDuringOutput() = runBlocking {
+        val u = java.net.URI(server)
+        val net = BadNetwork(u.host, u.port, delayMs = 60)
+        net.jitterMs = 80
+        try {
+            hub.configure(hub.host.copy(addresses = listOf(net.url)))
+            withTimeout(10_000) { hub.state.first { it.link == LinkState.Online && it.route?.contains("127.0.0.1") == true } }
+            val t = open()
+            withTimeout(8_000) { while (text(t).isBlank()) delay(50) }
+            hub.terminal(t.sessionId, t.blockId, "write") { put("data", EchoProgram.line("endless") + "\r") }
+            fun answer() = EchoProgram.read(text(t).lineSequence().first())
+            withTimeout(15_000) { while (answer() != 0 to 0L) delay(50) }
+            val typed = java.io.ByteArrayOutputStream()
+            for (i in 0 until 300) {
+                val key = when (i % 5) {
+                    3 -> KeyInput("arrow_down", action = if (i % 2 == 0) "press" else "repeat")
+                    4 -> KeyInput.text(if (i % 2 == 0) "ã" else "你")
+                    else -> KeyInput.text(('a' + i % 26).toString())
+                }
+                t.key(key)
+                typed.write(key.bytes())
+                delay(if (i % 50 < 10) 0 else 15)
+            }
+            val all = EchoProgram.answer(typed.toByteArray())
+            withTimeoutOrNull(20_000) { while (answer()?.first != all.first) delay(50) }
+            // The checksum covers every byte before it, so one answer is enough.
+            assertEquals(all, answer())
+            assertEquals(300, net.sent["client.key"]?.get())
+            hub.terminal(t.sessionId, t.blockId, "write") { put("data", EchoProgram.END) }
+            t.close()
+            closeTestSession()
+        } finally {
+            net.close()
+        }
+    }
+
+    /** Otherwise a key waits until the one before it has been to the server and back. The relays here can't show that. */
+    @Test fun aKeyDoesNotWaitForTheOneBefore() = runBlocking {
+        hub.route().http.socketFactory.createSocket().use { assertTrue(it.tcpNoDelay) }
+    }
+
     @Test fun drawsColorsAndGraphemes() = runBlocking {
         val t = open()
         t.type("printf '\\n\\033[31;1mR\\033[0m\\033[48;2;1;2;3mB\\033[0m 👩‍💻 字\\n'\n")

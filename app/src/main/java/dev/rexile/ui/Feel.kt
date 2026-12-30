@@ -2,6 +2,7 @@ package dev.rexile.ui
 
 import android.os.Build
 import android.view.HapticFeedbackConstants
+import android.view.View
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -44,5 +45,11 @@ internal val LocalFeel = staticCompositionLocalOf<(Feel) -> Unit> { {} }
 @Composable
 internal fun rememberFeel(c: Controller): (Feel) -> Unit {
     val view = LocalView.current
-    return remember(view, c) { { f -> if (c.graph.settings.value.haptics) view.performHapticFeedback(f.constant) } }
+    return remember(view, c) { view.feel { c.graph.settings.value.haptics } }
 }
+
+/**
+ * It comes right after whatever the finger did. Some phones hold the app for two frames while they start to buzz, and a
+ * key would wait for that before it's sent.
+ */
+internal fun View.feel(on: () -> Boolean): (Feel) -> Unit = { f -> if (on()) post { performHapticFeedback(f.constant) } }

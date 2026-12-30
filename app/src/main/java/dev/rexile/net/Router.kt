@@ -35,6 +35,7 @@ class Router(
             .readTimeout(0, TimeUnit.SECONDS)
             // Goes on to a name's next address when one doesn't answer, as with IPv6 that leads nowhere.
             .retryOnConnectionFailure(true)
+            .socketFactory(PromptSocketFactory)
             .build()
     }
 

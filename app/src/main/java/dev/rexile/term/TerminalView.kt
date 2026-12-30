@@ -252,7 +252,9 @@ class TerminalView(context: Context) : View(context) {
             if (searching) searchUpdates.trySend(Unit)
             if (!changed) {
                 changed = true
-                val wait = nextOutput - SystemClock.uptimeMillis()
+                val now = SystemClock.uptimeMillis()
+                // Right after a key this is probably its echo, and someone is waiting for that.
+                val wait = if (now - (session?.typedAt ?: 0L) < ECHO_FOR) 0 else nextOutput - now
                 if (!wasAtEnd) postOnAnimationDelayed(historyTick, wait.coerceAtLeast(0))
                 else if (wait <= 0) postInvalidateOnAnimation() else postInvalidateDelayed(wait)
             }
@@ -2005,5 +2007,8 @@ class TerminalView(context: Context) : View(context) {
 
         /** How long the cursor goes on blinking after the last key. */
         const val BLINK_FOR = 20_000L
+
+        /** How long after a key output is drawn without a pause. It covers a slow round trip. */
+        const val ECHO_FOR = 1_000L
     }
 }

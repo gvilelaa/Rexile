@@ -102,6 +102,8 @@ sequenceDiagram
 
 [`Router`](../app/src/main/java/dev/rexile/net/Router.kt) builds an OkHttp client for each route.
 The transport label describes what Rexile opens. Android can route the underlying connection through a VPN.
+Direct connections send small messages at once (`TCP_NODELAY`), as JSch does for SSH. Otherwise a held key would wait for
+the acknowledgment of the one before it, which takes a round trip.
 
 - **Direct** uses Android networking and DNS. This includes the Tailscale app’s VPN when it routes
   the destination for Rexile. A tailnet URL can therefore appear as **Direct** in Diagnostics.
@@ -374,8 +376,9 @@ can't tell a keyboard from a mouse receiver or a scanner that claims to be one, 
 
 Battery Saver and severe thermal pressure pause decorative motion, double the interval for overview
 previews and target about 30 frames per second for continuous output. The view reserves the next
-redraw before accepting another notification from the decoder. Touch and keyboard input still request
-frames directly. Reduced motion on its own leaves terminal output at its normal cadence.
+redraw before accepting another notification from the decoder. For a second after a key it doesn't wait, because the
+output is probably the echo. Touch and keyboard input still request frames directly. Reduced motion on its own
+leaves terminal output at its normal cadence.
 
 ### Keeping the screen on
 

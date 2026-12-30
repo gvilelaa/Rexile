@@ -11,6 +11,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
+import kotlin.random.Random
 
 /**
  * A slow and unreliable network, for tests: it carries TCP to a server with [delayMs] each way, can cut every
@@ -80,6 +81,15 @@ class BadNetwork(
         }
     }
 
+    /** Each piece of data takes up to this much longer, one way. The order stays, as in TCP, so one that's late holds up the rest. */
+    @Volatile var jitterMs = 0L
+
+    /** Called with the name of each message from the app, right after it left the app's socket. */
+    @Volatile var onSent: ((String) -> Unit)? = null
+
+    /** Called with what the terminal streams get, right after it was handed to the app's socket. One thread for each stream. */
+    @Volatile var onStream: ((ByteArray) -> Unit)? = null
+
     /** Methods called, and other WebSocket messages by kind, with how many of each. */
     val sent = ConcurrentHashMap<String, AtomicInteger>()
 
@@ -137,7 +147,7 @@ class BadNetwork(
                         frames != null && uplink > 0 && !link.blocked(from) -> passUplink(n)
                         else -> System.nanoTime()
                     }
-                    if (!link.blocked(from)) queue.put(sent + delayMs * 1_000_000 to buf.copyOf(n))
+                    if (!link.blocked(from)) queue.put(sent + (delayMs + if (jitterMs > 0) Random.nextLong(jitterMs) else 0) * 1_000_000 to buf.copyOf(n))
                     // On the way down, leavesAt has already waited for room.
                     val full = if (slow) 0L else (sent - System.nanoTime()) / 1_000_000 - uplinkQueueMs
                     if (full > 0) Thread.sleep(full)
@@ -156,7 +166,7 @@ class BadNetwork(
                     if (data.isEmpty()) break
                     if (link.blocked(from)) continue
                     out.write(data)
-                    if (from === link.a) forwardedUp.addAndGet(data.size.toLong())
+                    if (from === link.a) forwardedUp.addAndGet(data.size.toLong()) else if (!link.control) onStream?.invoke(data)
                 }
             }
             if (!link.dead) { runCatching { from.close() }; runCatching { to.close() }; links -= link }
@@ -208,6 +218,7 @@ class BadNetwork(
                     }
                 }
                 sent.getOrPut(name) { AtomicInteger() }.incrementAndGet()
+                onSent?.invoke(name)
                 rest = rest.copyOfRange(end, rest.size)
             }
         }
