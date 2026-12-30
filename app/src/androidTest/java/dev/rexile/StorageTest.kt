@@ -93,6 +93,28 @@ class StorageTest {
         Unit
     }
 
+    @Test fun keepingTheScreenOnIsAChoiceThatStays() = runBlocking {
+        val root = File(context.cacheDir, UUID.randomUUID().toString())
+        val app = object : ContextWrapper(context) { override fun getFilesDir() = root }
+        val file = File(root, "store/settings.json")
+        try {
+            // As saved by a version that didn't have it.
+            file.parentFile!!.mkdirs()
+            file.writeText("""{"defaults":3,"onboardingComplete":true}""")
+            val store = AppStore(app)
+            assertFalse(store.settings.value.keepScreenOn)
+            assertEquals(15, store.settings.value.screenOnMinutes)
+            store.updateSettings { it.copy(keepScreenOn = true, screenOnMinutes = 5) }
+            file.awaitSaved { it.contains("\"screenOnMinutes\":5") }
+            val again = AppStore(app).settings.value
+            assertTrue(again.keepScreenOn)
+            assertEquals(5, again.screenOnMinutes)
+        } finally {
+            root.deleteRecursively()
+        }
+        Unit
+    }
+
     @Test fun continuousEditsCheckpointThenFlushTheLastChange() = runBlocking {
         val file = File(context.cacheDir, UUID.randomUUID().toString())
         val writes = AtomicInteger()

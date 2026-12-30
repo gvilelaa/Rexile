@@ -241,6 +241,7 @@ fun PaneView(
         session.bell.collect { view.performHapticFeedback(feedback) }
     }
     LaunchedEffect(native) { view.invalidate() }
+    KeepScreenOn(c, hub, blockId, view, settings, holding && stream == StreamState.Live)
 
     val ime = WindowInsets.ime
     val target = WindowInsets.imeAnimationTarget
@@ -271,6 +272,7 @@ fun PaneView(
                         override val canCompose get() = hub.renderer(blockId) == dev.rexile.core.TERMINAL
                         override fun onCompose(text: String) = calls.onWrite(blockId, text)
                         override fun onFind(text: String) = calls.onFind(blockId, text)
+                        override fun onTyping() = c.attention.here()
                         override fun onAtEnd(atEnd: Boolean) { latest = atEnd; calls.onAtEnd(blockId, atEnd) }
                     }
                     view.acceptFileDrops(c)

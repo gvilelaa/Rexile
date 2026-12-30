@@ -116,6 +116,15 @@ private fun TerminalRows(c: Controller, s: Settings, set: ((Settings) -> Setting
     Group("Titles") {
         ToggleRow("Prefer Generated Titles", s.generatedTitles, "Show the program and its folder instead of shell titles") { v -> set { it.copy(generatedTitles = v) } }
     }
+    Group("Screen") {
+        ToggleRow("Keep Screen On While Working", s.keepScreenOn, "Uses more battery while an agent or program in view is busy") { v -> set { it.copy(keepScreenOn = v) } }
+        SearchHint(s.keepScreenOn, "Keep Screen On While Working", "Time Limit")
+        Reveal(s.keepScreenOn) {
+            RowDivider()
+            SegmentRow("Time Limit", listOf(5, 15, 30).map { it to "$it min" }, s.screenOnMinutes) { v -> set { it.copy(screenOnMinutes = v) } }
+            Note(Glyphs.Info, "Counts from your last touch or key. Battery Saver turns this off.", Modifier.padding(bottom = 8.dp))
+        }
+    }
 }
 
 // ---- Fonts ----

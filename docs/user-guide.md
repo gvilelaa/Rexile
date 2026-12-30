@@ -67,6 +67,10 @@ inline images and animations (Kitty graphics).
   size from another device.
 - **Smooth Terminal Resizing**, in **Settings > Terminal**, previews how text will wrap while the server resizes an
   ordinary shell.
+- **Keep Screen On While Working**, in **Settings > Terminal**, stops the screen from turning off while an agent or
+  another program in view says that it's busy. It ends when the program finishes or asks something, when you leave the
+  terminal, and 5, 15 or 30 minutes after your last touch or key. Android's own timeout then applies. A lit screen uses
+  more battery, so it's off by default and does nothing in Battery Saver.
 
 ### Sharing a terminal with your computer
 

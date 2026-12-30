@@ -280,6 +280,12 @@ data class BlockInfo(
         else -> observed
     }
 
+    /**
+     * Whether something here is getting on with its work. A question isn't, and neither is progress that the program
+     * paused, although that still shows as working.
+     */
+    val working: Boolean get() = !exited && status?.state == ActivityState.Working && !(statuses.isEmpty() && report?.paused == true)
+
     /** What the program itself says. Its helpers, such as an agent's subagents, report under IDs of their own and never alert. */
     val main: ProgramStatus? get() = if (status?.inferred == true) status else statuses[""] ?: status
 

@@ -74,6 +74,8 @@ internal val index = listOf(
     Found("Pinch", "terminal", "zoom gesture two fingers tab overview"),
     Found("Fit Terminals to This Screen", "terminal", "resize size scale desktop"),
     Found("Prefer Generated Titles", "terminal", "tab names program folder shell"),
+    Found("Keep Screen On While Working", "terminal", "awake sleep display timeout lock dim battery agent"),
+    Found("Screen Time Limit", "terminal", "awake sleep display timeout minutes", "Time Limit"),
 
     Found("On-screen keyboard", "keyboard", "virtual software typing"),
     Found("Hardware keyboard", "keyboard", "physical external bluetooth"),

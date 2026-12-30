@@ -201,6 +201,9 @@ data class Settings(
     val pinch: PinchPref = PinchPref.TextSize,
     val resizeOnOpen: Boolean = true,
     val generatedTitles: Boolean = true,
+    /** Keep the screen on while a program in view works, for at most [screenOnMinutes] since the last touch. */
+    val keepScreenOn: Boolean = false,
+    val screenOnMinutes: Int = 15,
     // Keyboard
     val autocorrect: Boolean = true,
     val incognito: Boolean = false,

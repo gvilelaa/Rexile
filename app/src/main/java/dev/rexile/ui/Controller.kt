@@ -111,6 +111,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     val current: Screen get() = stack.last()
     internal val drafts = mutableStateMapOf<Pair<String, String>, ComposerDraft>()
     val snackbar = SnackbarHostState()
+    internal val attention = Attention()
     var palette by mutableStateOf<PalettePage?>(null)
 
     /** Where someone was in the settings, and what they haven't saved there yet. */
@@ -773,6 +774,8 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     /** Runs the shortcut that a key belongs to. False when it's just a key. */
     fun onKey(k: KeyInput): Boolean {
+        // The keyboard's Enter can come without any text.
+        attention.here()
         val m = keymap()
         if (m !== keyed) {
             keyed = m

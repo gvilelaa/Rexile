@@ -112,6 +112,9 @@ class TerminalView(context: Context) : View(context) {
         fun onCompose(text: String) {}
         fun onFind(text: String) {}
 
+        /** The device's keyboard typed or changed something. Android tells nobody else, unlike with touches and hardware keys. */
+        fun onTyping() {}
+
         /** Called when the view leaves or reaches the newest output. */
         fun onAtEnd(atEnd: Boolean) {}
     }
@@ -1785,6 +1788,7 @@ class TerminalView(context: Context) : View(context) {
             this, !secret && settings.autocorrect, ::typeText,
             { jumpIfScrolled(); session?.key(KeyInput(it)) },
             { word ->
+                host?.onTyping()
                 setCompose(word)
                 if (mods.any || host?.inSequence == true) commitTyping()
             },

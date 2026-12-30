@@ -267,6 +267,27 @@ previews and target about 30 frames per second for continuous output. The view r
 redraw before accepting another notification from the decoder. Touch and keyboard input still request
 frames directly. Reduced motion on its own leaves terminal output at its normal cadence.
 
+### Keeping the screen on
+
+With `Settings.keepScreenOn`, each `PaneView` sets `keepScreenOn` on its own `TerminalView` through
+[`KeepScreenOn`](../app/src/main/java/dev/rexile/ui/ScreenOn.kt). Android combines the views of a window and counts
+only windows in view, so tabs, other hosts and a second window need no bookkeeping here. A wake lock would need its own
+release on every way out and a permission. The flag can't turn a screen on, and the person's usual timeout starts
+over when it goes.
+
+| Situation | Screen |
+| --- | --- |
+| `BlockInfo.working`: a reported or inferred status, or a progress report | On, until the limit |
+| Waiting for an answer, done, failed, or progress that's paused | Android decides |
+| The control connection or the pane's stream isn't live | Android decides, because the status may be old |
+| Battery Saver, or the device is severely hot | Android decides |
+| No touch, key or return to the window for `screenOnMinutes` | Android decides until the next one. New work alone doesn't count. |
+
+`Attention` holds that last moment for each window. A touch only writes the time, and a single timer for each working
+pane reads it when it runs out. Android doesn't tell a window about typing on the soft keyboard, so
+`TerminalView.Host.onTyping` does. Typing in the composer and touches in a dialog aren't seen. Both still hold off
+Android's own timeout, and sending is a touch again.
+
 When a layout contains more panes than fit in the cache, wait for Compose to register the new views
 before evicting idle terminals. Recheck the limit when the last view releases a pane. A second window
 keeps its own reference so switching layouts in one window cannot evict the other window's terminal.

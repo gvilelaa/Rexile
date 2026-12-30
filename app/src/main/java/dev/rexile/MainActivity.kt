@@ -130,8 +130,14 @@ open class MainActivity : ComponentActivity() {
         else graph.activeWindow.compareAndSet(controller, null)
     }
 
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        controller.attention.here()
+    }
+
     override fun onStart() {
         super.onStart()
+        controller.attention.here()
         graph.enterForeground()
     }
 
