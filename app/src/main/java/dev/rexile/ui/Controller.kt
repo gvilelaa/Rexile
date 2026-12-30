@@ -9,7 +9,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.runtime.*
 import androidx.core.content.FileProvider
@@ -110,11 +109,11 @@ enum class Pick { Photos, Files }
 class RenameRequest(val hub: HostHub, val kind: LabelKind, val sessionId: String, val id: String, val current: String)
 
 /** Navigation, plus every action that the palette, menus and other devices can run. */
-class Controller(val graph: Graph, val context: Context, val scope: CoroutineScope) {
+class Controller(val graph: Graph, val context: Context, val scope: CoroutineScope, internal val unfinished: Unfinished = Unfinished(graph.scope)) {
     val stack = mutableStateListOf<Screen>(Screen.Sessions)
     val current: Screen get() = stack.last()
-    internal val drafts = mutableStateMapOf<Pair<String, String>, ComposerDraft>()
-    val snackbar = SnackbarHostState()
+    internal val drafts get() = unfinished.drafts
+    val snackbar get() = unfinished.snackbar
     internal val attention = Attention()
     var palette by mutableStateOf<PalettePage?>(null)
 
@@ -142,10 +141,6 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     var confirm by mutableStateOf<Confirm?>(null)
     var ask by mutableStateOf<TextAsk?>(null)
 
-    /** Photos that wait for someone to choose their size. */
-    internal var photoAsk by mutableStateOf<PhotoAsk?>(null)
-        private set
-
     /** Which picker to open for the terminal on screen. */
     var picking by mutableStateOf<Pick?>(null)
 
@@ -157,8 +152,10 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     /** The newest of them, so that shaking the phone can offer it. */
     var undoable by mutableStateOf<Closed?>(null)
         private set
-    var transfer by mutableStateOf<Pair<String, Float>?>(null)
-    private var transferJob: Job? = null
+    var transfer by unfinished::transfer
+    private var transferJob by unfinished::transferJob
+    internal var photoAsk by unfinished::photoAsk
+        private set
 
     fun cancelTransfer() { transferJob?.cancel() }
 
@@ -359,7 +356,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     }
 
     /** Runs a server action and reports a failure in words. */
-    fun attempt(f: suspend () -> Unit) = scope.launch {
+    fun attempt(on: CoroutineScope = scope, f: suspend () -> Unit) = on.launch {
         try {
             f()
         } catch (e: CancellationException) {
@@ -659,7 +656,8 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     }
 
     /** Sends files from this phone to a terminal, which gets their paths typed into it. */
-    fun sendFiles(hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, done: () -> Unit = {}) = attempt {
+    fun sendFiles(hub: HostHub, sessionId: String, blockId: String, uris: List<Uri>, done: () -> Unit = {}) = attempt(unfinished.scope) {
+        val context = context.applicationContext
         if (hub.renderer(blockId) != TERMINAL) {
             done()
             say("Choose a shell to upload files.")

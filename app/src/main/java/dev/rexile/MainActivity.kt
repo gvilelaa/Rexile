@@ -86,6 +86,7 @@ class WorkspaceActivity : MainActivity() {
 
 open class MainActivity : ComponentActivity() {
     private lateinit var controller: Controller
+    private lateinit var windowId: String
     private val curtain = Curtain(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -94,8 +95,9 @@ open class MainActivity : ComponentActivity() {
         // The opening draws over the system's splash screen in the same place, so there's nothing to animate away.
         if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
         window.isNavigationBarContrastEnforced = false
-        // The controller lives as long as the activity, whose config changes never recreate it.
-        controller = Controller(graph, this, lifecycleScope)
+        // The manifest keeps the activity through what a fold or a turn changes. Android can still make it again.
+        windowId = savedInstanceState?.getString("window") ?: java.util.UUID.randomUUID().toString()
+        controller = Controller(graph, this, lifecycleScope, graph.unfinished(windowId))
         graph.systemDark.value = isNight(resources.configuration)
         graph.prepareShortcuts(controller)
         val moving = Settings.Global.getFloat(contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
@@ -122,7 +124,13 @@ open class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         val pane = controller.stack.filterIsInstance<Screen.Terminal>().lastOrNull()
         pane?.let { outState.putStringArray("pane", arrayOf(it.hostId, it.sessionId, it.blockId)) }
+        outState.putString("window", windowId)
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (isFinishing) graph.closeWindow(windowId)
     }
 
     // Android may resume both halves of a split. Only one should answer a remote action or a prompt.
@@ -307,31 +315,19 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
                 }
             }
             FlyTiles(c, flight, top, beside)
-            if (beside) {
-                val visible = settings.sidebar || top !is Screen.Terminal
-                val rail = (maxWidth * 0.34f).coerceIn(350.dp, 416.dp)
-                val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-                // Resize the actual remote PTY once. Animating Row width used to reflow it on every frame.
-                Box(Modifier.fillMaxSize().padding(start = if (visible) rail else 0.dp)
-                    .play(visible, tween(205, easing = swift)) { k ->
-                        translationX = (1f - k) * 22.dp.toPx() * if (visible != rtl) -1f else 1f
-                        alpha = 0.84f + k * 0.16f
-                    }) {
-                    if (top is Screen.Terminal) TerminalScreen(c, top, embedded = true) else Dashboard(c)
-                }
-                AnimatedVisibility(
-                    visible,
-                    enter = if (motion) slideInHorizontally(tween(225, easing = swift)) { if (rtl) it else -it } + fadeIn(tween(130)) else EnterTransition.None,
-                    exit = if (motion) slideOutHorizontally(tween(190, easing = swift)) { if (rtl) it else -it } + fadeOut(tween(160)) else ExitTransition.None,
-                ) {
-                    Row(Modifier.width(rail)) {
-                        SessionsScreen(c, top as? Screen.Terminal, Modifier.weight(1f).fillMaxHeight(), asks = top is Screen.Terminal)
-                        VerticalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
-                    }
-                }
-            } else {
-                val change = rememberTransition(screens, "screen")
-                Shelf(c, change)
+            val change = rememberTransition(screens, "screen")
+            if (!beside) Shelf(c, change)
+            val visible = beside && (settings.sidebar || top !is Screen.Terminal)
+            val rail = (maxWidth * 0.34f).coerceIn(350.dp, 416.dp)
+            val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+            // The screens have the same place at every width. A phone that's turned or unfolded would otherwise start its
+            // terminal over, and what someone is writing in the composer would go on in the shell.
+            // Resize the actual remote PTY once. Animating Row width used to reflow it on every frame.
+            Box(Modifier.fillMaxSize().padding(start = if (visible) rail else 0.dp)
+                .play(visible, tween(205, easing = swift), on = beside) { k ->
+                    translationX = (1f - k) * 22.dp.toPx() * if (visible != rtl) -1f else 1f
+                    alpha = 0.84f + k * 0.16f
+                }) {
                 change.AnimatedContent(
                     // Switching panes animates inside the terminal screen, not here.
                     contentKey = { if (it is Screen.Terminal) "terminal" else if (roomy && c.inSettings(it)) "settings" else it },
@@ -356,15 +352,26 @@ private fun Root(c: Controller, curtain: Curtain, opening: Boolean) {
                 ) { s ->
                     // Pages come in part by part on the way to them, and are simply there on the way back.
                     val cascade = remember { if (!pulling && c.direction > 0 && (s is Screen.Settings || s is Screen.HostEditor || s is Screen.ThemeEditor)) Cascade() else null }
-                    CompositionLocalProvider(LocalCascade provides cascade) { when (s) {
-                        // It lies under all of these, on its shelf.
-                        Screen.Sessions -> {}
-                        is Screen.Terminal -> TerminalScreen(c, (c.current as? Screen.Terminal) ?: s)
+                    val leaving = transition.targetState == EnterExitState.PostExit
+                    CompositionLocalProvider(LocalCascade provides cascade, LocalLeaving provides leaving) { when (s) {
+                        // The list itself lies under all of these, on its shelf, or at the side.
+                        Screen.Sessions -> if (beside) Dashboard(c)
+                        is Screen.Terminal -> TerminalScreen(c, (c.current as? Screen.Terminal) ?: s, embedded = beside)
                         is Screen.Overview -> OverviewScreen(c, s)
                         Screen.Scanner -> ScannerScreen(c)
                         Screen.Setup -> SetupScreen(c, intro = opening && motion)
                         is Screen.HostEditor, is Screen.Settings, is Screen.ThemeEditor -> if (roomy && c.inSettings(s)) SettingsBeside(c, c.current.takeIf(c::inSettings) ?: s) else SettingsAlone(c, s)
                     } }
+                }
+            }
+            if (beside) AnimatedVisibility(
+                visible,
+                enter = if (motion) slideInHorizontally(tween(225, easing = swift)) { if (rtl) it else -it } + fadeIn(tween(130)) else EnterTransition.None,
+                exit = if (motion) slideOutHorizontally(tween(190, easing = swift)) { if (rtl) it else -it } + fadeOut(tween(160)) else ExitTransition.None,
+            ) {
+                Row(Modifier.width(rail)) {
+                    SessionsScreen(c, top as? Screen.Terminal, Modifier.weight(1f).fillMaxHeight(), asks = top is Screen.Terminal)
+                    VerticalDivider(thickness = 0.75.dp, color = MaterialTheme.colorScheme.outlineVariant)
                 }
             }
             if (settings.developerMode && settings.networkOverlay) NetworkOverlay(graph, Modifier.align(Alignment.TopCenter))

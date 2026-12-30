@@ -436,6 +436,22 @@ redraw before accepting another notification from the decoder. For a second afte
 output is probably the echo. Touch and keyboard input still request frames directly. Reduced motion on its own
 leaves terminal output at its normal cadence.
 
+### When the window changes
+
+A turn, a fold, a split screen and a second display all arrive as another size. `MainActivity` handles those changes itself, so
+the activity stays. In `Root`, screens keep one place in the composition at every width, with or without the list at the side.
+Composing them somewhere else would start the terminal over: the composer closes, and the next letters go to the shell.
+
+- **Panes do change places** when a tab goes from one pane at a time to its split, at 600 dp. The new view takes over the
+  terminal, and a word that the old one was composing goes out as it leaves. A view that's `leaving` asks for no size.
+- **A window passes through sizes that aren't its own** while it turns. `TerminalView` waits 70 ms for the last one. The
+  keyboard can close and open again and system bars can move, which takes a resize each.
+- **A size that changes offline** is sent again once the control connection is back.
+- **Android can still make the activity again,** for a change that the manifest doesn't list or to free memory.
+  [`Unfinished`](../app/src/main/java/dev/rexile/ui/Unfinished.kt) belongs to the window instead. It has the drafts, the messages and files
+  on their way, and photos that wait for a choice. It's in memory only, so it goes with the window or the process.
+  An open search, dialog or menu closes.
+
 ### Keeping the screen on
 
 With `Settings.keepScreenOn`, each `PaneView` sets `keepScreenOn` on its own `TerminalView` through

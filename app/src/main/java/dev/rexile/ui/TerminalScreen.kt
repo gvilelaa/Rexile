@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -81,9 +82,11 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     var active by remember { mutableStateOf<TerminalView?>(null) }
     var readingHistory by remember { mutableStateOf(false) }
     val shell = found?.third?.creator == dev.rexile.core.TERMINAL
-    var composer by remember(at) { mutableStateOf<ComposerDraft?>(null) }
-    var editing by remember(at) { mutableStateOf(false) }
     val draftKey = at.hostId to at.blockId
+    // Both come back with an activity that Android makes again. The next letters belong to the message, not to the shell.
+    var composing by rememberSaveable(at) { mutableStateOf(false) }
+    var editing by rememberSaveable(at) { mutableStateOf(false) }
+    val composer = if (composing) c.drafts[draftKey] else null
     val covered = remember { Covered() }
     var finding by remember(at) { mutableStateOf(false) }
     var needle by remember(at) { mutableStateOf("") }
@@ -130,7 +133,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     val up by rememberUpdatedState(keyboardUp)
     fun startFind(query: String) {
         if (!finding) restoreKeyboard = up
-        composer = null
+        composing = false
         needle = query
         finding = true
     }
@@ -139,10 +142,10 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         val draft = c.drafts.getOrPut(draftKey) { ComposerDraft() }
         draft.addText(text)
         editing = true
-        composer = draft
+        composing = true
     }
     fun closeComposer() {
-        composer = null
+        composing = false
         if (up) active?.showKeyboard() else active?.requestFocus()
     }
     val window = LocalView.current
@@ -249,6 +252,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             TerminalHeader(c, hub, st, at, session, tab, found?.third, ink, embedded, dock.takeIf { low }, bar.takeIf { low })
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+            val leaving = LocalLeaving.current
             val wide = maxWidth >= 600.dp && (tab?.panes?.size ?: 1) > 1 && tab?.zoomedBlock == null
             CompositionLocalProvider(LocalCovered provides covered, LocalFootTaken provides (composer != null || finding)) {
                 val still = !animated()
@@ -266,8 +270,10 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                 ) { (_, sid, split) ->
                     val s = st.views[sid]
                     val here = s?.id == at.sessionId
-                    if (split && here && tab != null) PaneLayout(c, hub, s, tab, at.blockId, hooks)
-                    else PanePager(c, hub, sid, s, if (here) at.blockId else null, at.blockId, hooks)
+                    CompositionLocalProvider(LocalLeaving provides (leaving || transition.targetState == EnterExitState.PostExit)) {
+                        if (split && here && tab != null) PaneLayout(c, hub, s, tab, at.blockId, hooks)
+                        else PanePager(c, hub, sid, s, if (here) at.blockId else null, at.blockId, hooks)
+                    }
                 }
             }
             if (!wide) PaneMap(tab, at.blockId, ink, Modifier.align(Alignment.TopEnd).padding(10.dp))

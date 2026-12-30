@@ -350,12 +350,21 @@ class TerminalView(context: Context) : View(context) {
             postDelayed(gridUpdate, 70)
         }
 
+    /** On its way out, in room that's already the next layout's. It no longer asks for a size. */
+    var leaving = false
+        set(v) {
+            if (v == field) return
+            field = v
+            if (!v) post(gridUpdate)
+        }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (ahead != 0 && oldw == w) return
         removeCallbacks(gridUpdate)
-        // Something else is sliding, such as a panel of keys. Resizing once at the end avoids a storm of reflows.
-        if (oldw == w && oldh != 0) postDelayed(gridUpdate, 70) else updateGrid()
+        // Something else is sliding, such as a panel of keys, or the window is turning, which passes through sizes that
+        // aren't its own. Resizing once at the end avoids a storm of reflows.
+        if (oldw != 0 && oldh != 0) postDelayed(gridUpdate, 70) else updateGrid()
     }
 
     private val gridUpdate = Runnable { updateGrid() }
@@ -366,8 +375,9 @@ class TerminalView(context: Context) : View(context) {
 
     private fun updateGrid() {
         val m = metrics ?: return
-        if (width == 0 || height == 0 || preview != null) return
-        if (ahead < 0) return
+        // A view with no room still has a pixel, for the focus.
+        if (width == 0 || height <= 1 || preview != null) return
+        if (ahead < 0 || leaving) return
         val tall = height + ahead + covered
         // A split shares the keyboard's height out in fractions. A pixel lost to rounding mustn't cost a row.
         if (!steady || width != gridWidth || abs(tall - gridHeight) > 2) gridHeight = tall

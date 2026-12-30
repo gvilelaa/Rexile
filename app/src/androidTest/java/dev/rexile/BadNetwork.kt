@@ -93,6 +93,9 @@ class BadNetwork(
     /** Methods called, and other WebSocket messages by kind, with how many of each. */
     val sent = ConcurrentHashMap<String, AtomicInteger>()
 
+    /** Gets the text of each request, for tests that count more than names. */
+    @Volatile var heard: ((String) -> Unit)? = null
+
     private class Link(val a: Socket, val b: Socket) {
         @Volatile var dead = false
         @Volatile var lostUplink = false
@@ -203,7 +206,8 @@ class BadNetwork(
                 }
                 val end = at + 4 + len.toInt()
                 if (rest.size < end) return
-                if (rest[0].toInt() and 15 == 2 && !link.control) when (len.toInt() to (rest[at + 4].toInt() xor rest[at].toInt())) {
+                // An upload ends with an empty message.
+                if (len > 0 && rest[0].toInt() and 15 == 2 && !link.control) when (len.toInt() to (rest[at + 4].toInt() xor rest[at].toInt())) {
                     17 to 1 -> tickets.incrementAndGet()
                     25 to 2 -> resumes.incrementAndGet()
                 }
@@ -214,6 +218,7 @@ class BadNetwork(
                     2 -> "data"
                     else -> if (rest[0].toInt() and 0x40 != 0) "deflated" else {
                         val text = String(ByteArray(len.toInt()) { (rest[at + 4 + it].toInt() xor rest[at + (it and 3)].toInt()).toByte() })
+                        heard?.invoke(text)
                         Regex("\"method\":\"([^\"]+)\"").find(text)?.groupValues?.get(1)?.substringAfter("superlogical.") ?: "hello"
                     }
                 }

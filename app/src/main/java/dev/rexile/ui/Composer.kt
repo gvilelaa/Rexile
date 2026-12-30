@@ -185,7 +185,7 @@ private fun uploadName(name: String, type: String?): String {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: String, draft: ComposerDraft, editing: Boolean, onEditing: (Boolean) -> Unit, onSent: () -> Unit, onClose: () -> Unit) {
-    val context = LocalContext.current
+    val context = LocalContext.current.applicationContext
     val key = hub.host.id to blockId
     val text = draft.text
     val files = draft.files
@@ -241,7 +241,7 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
         draft.enter = enter
         draft.progress = 0f
         tall = false
-        draft.sending = c.scope.launch {
+        draft.sending = c.unfinished.scope.launch {
             var attempted = false
             try {
                 target.checkedLink()

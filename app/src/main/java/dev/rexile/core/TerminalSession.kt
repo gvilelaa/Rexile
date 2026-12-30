@@ -131,6 +131,10 @@ class TerminalSession(
         scope.coroutineContext.job.invokeOnCompletion { close() }
         // A parked terminal has no size to defend and needn't follow every change on the host.
         scope.launch { owning.collectLatest { if (it) watchOwnership() } }
+        // The screen can change its size while the connection is away or dying, and nobody hears of that. Say it again.
+        scope.launch {
+            hub.online.distinctUntilChanged().dropWhile { it }.collect { on -> if (on && owning.value && claimed) grid.value?.let(::sendGrid) }
+        }
         scope.launch(Dispatchers.Default) {
             combine(hub.state, hub.visibleBlocks, state) { host, visible, stream ->
                 if (stream == StreamState.Live && blockId in visible && host.link == LinkState.Online)

@@ -82,6 +82,9 @@ internal val LocalCovered = compositionLocalOf<Covered?> { null }
 /** Whether something else has the foot of the terminal, such as the composer or a search. */
 internal val LocalFootTaken = compositionLocalOf { false }
 
+/** Whether these panes only stay until they've faded, because of another layout, session or screen. */
+internal val LocalLeaving = compositionLocalOf { false }
+
 /** Phones show one pane at a time. The rest of the session lies to either side, a swipe away. */
 @Composable
 internal fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: SessionView?, current: String?, fallback: String, hooks: PaneHooks) {
@@ -280,6 +283,7 @@ fun PaneView(
     // Height of the question under this terminal. It's measured first, and the terminal reads it in the same pass.
     val foot = remember { IntArray(1) }
     val taken = LocalFootTaken.current && focused
+    val leaving = LocalLeaving.current
     Column(modifier.fillMaxSize()) {
         Box(Modifier.fillMaxWidth().weight(1f)) {
             AndroidView(
@@ -308,6 +312,7 @@ fun PaneView(
                     v.cursorMotion = motion
                     v.constrained = constrained
                     v.configure(settings, theme, fonts)
+                    v.leaving = leaving
                     v.attach(session)
                     v.fitted = !elsewhere && !viewing
                     v.steady = steady
@@ -326,9 +331,10 @@ fun PaneView(
                         // A pane of a split gets back only its share. Counting on all of it would ask for a wrong size first.
                         view.planHeight(if (slide > 0) share(slide).coerceAtLeast(1) else slide)
                     }
-                    val p = m.measure(limits)
+                    // Android takes the focus from a view without any height, and the keyboard with it. A low window that turns gets there.
+                    val p = m.measure(if (limits.maxHeight > 0) limits else limits.copy(minHeight = 1, maxHeight = 1))
                     // Without a layer while it's live, which is nearly always.
-                    layout(p.width, p.height) { if (pale.value == 1f) p.place(0, 0) else p.placeWithLayer(0, 0) { alpha = pale.value } }
+                    layout(p.width, minOf(p.height, limits.maxHeight)) { if (pale.value == 1f) p.place(0, 0) else p.placeWithLayer(0, 0) { alpha = pale.value } }
                 },
             )
             if (settings.followFocus) FollowPill(c, hub, focused && holding && stream == StreamState.Live, viewing, { fit = true; c.following.paused = true }, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 12.dp, end = 12.dp))

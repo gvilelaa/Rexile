@@ -265,7 +265,7 @@ class PaneKeyboardTest {
             main { activity.requestedOrientation = if (was) ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
             delay(3_000)
             assumeTrue("Android keeps large screens as they are", upright() != was)
-            assertTrue("Nothing is left for the terminal", view().height > 0)
+            assertTrue("Nothing is left for the terminal", view().height > 1)
             report("turned")
             val turned = size()
             assertCursorInView("turned")
@@ -305,7 +305,7 @@ class PaneKeyboardTest {
             assumeTrue("Android keeps large screens as they are", window().first > window().second)
             if (keyboardHeight() == 0) keyboard(true)
             val expected = view().height
-            assertTrue("Nothing is left for the terminal", expected > 0)
+            assertTrue("Nothing is left for the terminal", expected > 1)
             turn(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
             delay(3_000)
             // After Compose's own callback, which was there first.

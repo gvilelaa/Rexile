@@ -26,6 +26,7 @@ import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
 import dev.rexile.ui.Answers
 import dev.rexile.ui.Shortcuts
+import dev.rexile.ui.Unfinished
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import dev.rexile.ui.Controller
@@ -75,6 +76,13 @@ class Graph(private val app: Application) {
 
     /** The only window allowed to answer requests, even with two visible tasks. */
     val activeWindow = MutableStateFlow<Controller?>(null)
+
+    private val unfinished = HashMap<String, Unfinished>()
+
+    /** What the window named [id] was in the middle of, for an activity that takes the place of another. */
+    fun unfinished(id: String) = unfinished.getOrPut(id) { Unfinished(scope) }
+    fun closeWindow(id: String) { unfinished.remove(id)?.scope?.cancel() }
+
     private var clipboardRead: Job? = null
 
     /** Every window advertises the same action schemas. Only keymap negotiation needs the JSON. */

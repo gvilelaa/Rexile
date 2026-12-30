@@ -79,6 +79,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `PaneKeyboardTest` | The resizes that opening the keyboard sends, and the rows left in view, for panes that shrink and panes that keep their size. The split needs a window at least 600 dp wide. |
 | `ProgramIconTest` | That every program icon loads |
 | `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a server that stops answering, finding the Rex socket and starting a server that is stopped, slow, broken or out of bounds |
+| `WindowChangeTest` | What survives a window that turns, folds or splits, and an activity that Android makes again: the pane, words being composed, drafts with files, uploads, answers, searches and dialogs. Also the resizes that each change sends, and that a floating pane keeps its size when it’s dragged. `foldDisplay=true` takes [the sizes of a foldable](#folding-screens). `captureWindows=true` takes screenshots. |
 | `LocalNetworkTest` | That a connection which Android blocks isn't blamed on the server or the sign-in. Most of it needs [the restriction](#local-network-restriction). |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
 | `UpdateCheckTest` | The states of the update check in About, its links and its request, against a stand-in for GitHub on the device. `captureUpdates=true` takes screenshots. |
@@ -109,6 +110,23 @@ three-pane map and verify the server moved the same pane. The server uses physic
 
 `OnboardingTest` accepts `captureWelcome=true` and `captureWorkspace=true` as instrumentation arguments.
 The screenshots go in the debug app’s cache. Use a test computer with synthetic data.
+
+### Folding screens
+
+`WindowChangeTest` turns the window by itself. On an emulator, `foldDisplay=true` gives the display the sizes of a phone's
+cover (1080 × 2424), of its inner screen (2208 × 1840) and of that one upright, all at 420 dpi. They're 411, 841 and
+700 dp wide, on both sides of the widths where splits (600) and the sessions list (840) appear.
+
+```sh
+trap 'adb shell wm size reset; adb shell wm density reset' EXIT   # Also if the test is stopped halfway
+adb shell am instrument -r -w -e rexServer http://10.0.2.2:7399 -e foldDisplay true \
+  -e class dev.rexile.WindowChangeTest dev.rexile.debug.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s FOLD:I
+```
+
+The argument does nothing on a physical device, whose display settings the test never touches. The `FOLD` lines have each
+change with the resizes that reached the server. This isn't folding hardware: there's no hinge, no half-open posture, no
+second panel with its own density or colors, and the real animation and its timing are missing.
 
 ### SSH
 

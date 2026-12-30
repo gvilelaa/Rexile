@@ -61,6 +61,9 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - On Android 17, Rexile says when Android is keeping it off your local network, instead of saying that the server took too long to answer.
 - In the session search, pressing an arrow or Enter right after typing opens the intended tab.
 - The terminal no longer disappears at times after you turn an older phone with the keyboard open, and three-button navigation no longer covers buttons or the session list on a phone on its side.
+- Folding, unfolding or turning a device no longer closes the composer, a search or the keyboard, so your next letters stay in the message. Drafts, files and messages on their way also survive when Android restarts the screen.
+- A terminal gets the right size after you turn or fold the device without a connection.
+- A floating pane keeps its size when you drag it, also with splits inside.
 
 ## [0.9.1] - 2026-12-29
 
