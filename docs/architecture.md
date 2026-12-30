@@ -395,6 +395,11 @@ Off screen, streams pause at once and only the control connection stays. With Ke
 it alive, and an alarm checks on it about every 15 minutes while the phone sleeps. Without it, the app disconnects after
 20 seconds.
 
+The control connection carries every event of every session, because the server can't leave a kind out and alerts need
+them. Titles are most of it. Everything else that can wait is only noted, and read once someone looks. An alert reads the
+end of a terminal, so `readEnd` asks for little of its start. [`BackgroundTrafficTest`](testing.md#background-traffic)
+counts all this by kind of message. Run it after a change to what the app asks for off screen.
+
 ## What's saved
 
 Each kind of data has a JSON file in the app's private storage. Existing files load synchronously so the

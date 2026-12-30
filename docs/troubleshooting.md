@@ -109,6 +109,14 @@ Android decides that for each kind. **Sounds and pop-ups** in **Settings > Notif
 
 While the phone sleeps, Android can hold back the network. Rexile checks about every 15 minutes.
 
+### How much data does Keep Connected use?
+
+Less than 1 MB a day for each server while nothing happens. An agent adds about 2 MB for each hour that it works, mostly
+because it keeps changing its title. What programs print isn't downloaded while Rexile is off screen. Tailscale adds
+traffic of its own.
+
+With **Keep Connected** off, all of this ends 20 seconds after you leave, and so do the alerts.
+
 ## The terminal
 
 ### The terminal has the wrong size

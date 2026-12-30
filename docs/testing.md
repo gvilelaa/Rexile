@@ -81,6 +81,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `UpdateCheckTest` | The states of the update check in About, its links and its request, against a stand-in for GitHub on the device. `captureUpdates=true` takes screenshots. |
 | `StorageTest` | Migrations, interrupted writes, retry, SSH keys that outlive a failed write, a lost list or a broken Keystore, insufficient space and cleanup of failed downloads |
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent, slow and [large](#large-histories) histories, saved layouts and recovery from partial and full network loss |
+| `BackgroundTrafficTest` | What each host costs in bytes off screen, on opening, after drops and on coming back. [Skipped](#background-traffic) without `traffic`. |
 | `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |
 | `RenderCostTest`, `ResourceCostTest`, `SessionCostTest` | Terminal frames, images, allocations, streamed bytes and large session lists |
 | `JourneyCostTest` | Frames, waits and memory of [everyday use](#everyday-use-on-a-device) on a real screen. Skipped without `journeys`. |
@@ -215,6 +216,49 @@ its own for `images` and `both`, so stop it afterwards.
 
 `largeRounds` also repeats `cancelsAndReconnectsWhileAHistoryLoads`, which closes the pane or cuts the connection on
 either side of the first screen.
+
+### Background traffic
+
+`BackgroundTrafficTest` opens the real app, leaves it with the Home button and counts what each host transfers. It needs
+an app without hosts, a server for each kind of work, because every client of a server hears about all its sessions, and
+notification permission, or no alert reads its text.
+
+```sh
+for port in 7401 7402 7403; do scripts/test-server.sh $port & done
+adb shell pm grant dev.rexile.debug android.permission.POST_NOTIFICATIONS
+adb shell am instrument -r -w -e rexServer http://10.0.2.2:7401 -e traffic rest@7401,titles@7402,agent@7403 \
+  -e class dev.rexile.BackgroundTrafficTest dev.rexile.debug.test/androidx.test.runner.AndroidJUnitRunner
+adb logcat -d -s COST:I
+```
+
+| Argument | What it changes |
+| --- | --- |
+| `traffic` | One host for each `LOAD@PORT`. The same one twice is two hosts on one server. `+ssh` at the end goes through `sshAddress` with `sshKey`, as [`scripts/test-ssh.sh`](../scripts/test-ssh.sh) prints them. |
+| `trafficMinutes` | How long it stays away, 8 by default |
+| `trafficKeep=false` | Without **Keep Connected** |
+| `trafficFollowRex=false` | Without the theme from the computer, whose colors come at the end of a whole terminal stream |
+| `trafficCuts` | How many times the network drops off screen, for a moment each |
+| `trafficDoze=true` | Forces Android's deep Doze while away. The screen, the charger and the processor stay as they are, so this shows what Android's rules for the network do and not what a sleeping phone does. |
+| `trafficDirect=true` | No relay, so only Android's own counters are left |
+
+| `LOAD` | What runs on the server |
+| --- | --- |
+| `rest` | Four sessions with two idle shells each, which the others have too |
+| `titles`, `progress` | One new title or percentage each second |
+| `output` | 10 KB of text each second |
+| `agent` | A turn each minute, with a title that moves, a question and a reply, after a long history |
+| `silent` | Two turns each minute of a Codex that only shows them in its title |
+
+Each phase (`open`, `leave`, `away`, `cuts`, `check`, `return`) has a line per host with the bytes and the kinds of message,
+`>` from the app and `<` to it. They hold names and sizes, never what a message says. `minute` lines have the running totals,
+to compare a short window with a long one. Off screen, the app asks for a sign of life after four minutes without
+a message and the server pings every two, so **stay away for a multiple of four minutes**. The alarm every 15 minutes
+adds at most one more question, which `check` measures.
+
+The `android` lines are from `TrafficStats`, for the whole app. They count IP and TCP headers too, and everything
+that goes through the relay twice, because Android includes loopback. Compare them only with `trafficDirect=true`. Neither
+sees the TCP keep-alives that a Rex server sends every 15 seconds, since the emulator and `adb reverse` end TCP on the
+computer. `ss -tino 'sport = :7401'` there shows them.
 
 ### Compare builds
 

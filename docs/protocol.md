@@ -92,7 +92,8 @@ the transfer, including on cancellation. The phone shares or saves the archive w
 - A server doesn't know a client's theme, only the colors that `set_theme` gave each terminal. A terminal wears those of
   its owner.
 - A new terminal stream has a `resize` message in the snapshot, with the terminal's `owner`, and then a `theme` message.
-  It lists only what differs from the built-in colors, and a terminal with none has no such message.
+  It lists only what differs from the built-in colors, and a terminal with none has no such message. Both come after
+  the whole history, so reading them costs as much as opening the terminal.
 - The name of the theme isn't sent, nor are the selection's colors or the cursor's text color.
 
 ## Connection setup and round trips
@@ -111,6 +112,7 @@ the transfer, including on cancellation. The phone shares or saves the archive w
 - Changes to one layout during a pending `session.view` need one follow-up read. Apply the latest revision
   and request metadata only for new or missing panes. Reconnect still refreshes the host.
 - There's no way to leave out a kind of block event. An agent that animates its title sends about one a second.
+  Each is 385 bytes, because Rex 1.0.1 doesn't compress a message that small, and at most ten a second arrive.
   `rex.on` has no effect in `client.set_script`.
 - `format` returns the whole history, and fails when it's over 1 MiB. With `max_bytes` it returns an `id` and the
   `total`, and `blob_read` can then read only the end.
