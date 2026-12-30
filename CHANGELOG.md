@@ -31,6 +31,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Import several SSH keys and choose which ones each host gets. Removing a key says which hosts sign in with it. Existing logins keep working.
 - When an SSH login works but Rex isn’t running, Rexile offers to start it, once or always for that host. It no longer starts a temporary server without asking, and it says when Rex is missing, out of bounds or not at the path in the address.
 - **Connection History** in Diagnostics lists each host’s network changes, time in the background, drops and how each terminal came back. You can copy it without names or addresses, or clear it.
+- Check for updates in **Settings > About**, with previews if you want them. Rexile asks GitHub only when you tap, and you download and install the update yourself.
 
 ### Fixes
 

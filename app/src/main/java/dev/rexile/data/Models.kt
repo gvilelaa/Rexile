@@ -235,6 +235,9 @@ data class Settings(
     val developerMode: Boolean = false,
     val networkOverlay: Boolean = false,
     val suggestScreenshots: Boolean = false,
+    // About
+    /** Whether the check for updates counts alphas, betas and release candidates. */
+    val updatePreviews: Boolean = false,
     // Sessions list
     /** The list grouped by what agents are doing, instead of by session. */
     val activityView: Boolean = false,

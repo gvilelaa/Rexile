@@ -82,7 +82,7 @@ fun SettingsScreen(c: Controller, page: String, find: String? = null) {
             "tailscale" -> Leaf(c, page, "Tailscale") { TailscalePage(c, s, ::set) }
             "developer" -> Leaf(c, page, "Developer") { DeveloperPage(c, s, ::set) }
             "diagnostics" -> Leaf(c, page, "Diagnostics") { DiagnosticsPage(c) }
-            "about" -> Leaf(c, page, "About") { AboutPage(c) }
+            "about" -> Leaf(c, page, "About") { AboutPage(c, s, ::set) }
             else -> SettingsHome(c, s, null, { c.back() }) { p, name ->
                 if (p == GUIDE) go(p) else c.push(Screen.Settings(p, name))
             }

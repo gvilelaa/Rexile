@@ -36,7 +36,7 @@ shellcheck --severity=warning scripts/*.sh
 (cd tsbridge && go test -tags "$(paste -sd, build-tags.txt)" ./...)
 ```
 
-They cover addresses, the protocol, layouts, key bindings, suggestions, themes and program detection.
+They cover addresses, the protocol, layouts, key bindings, suggestions, themes, program detection and the update check.
 
 ## Connected tests
 
@@ -71,6 +71,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `ProgramIconTest` | That every program icon loads |
 | `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a server that stops answering, finding the Rex socket and starting a server that is stopped, slow, broken or out of bounds |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
+| `UpdateCheckTest` | The states of the update check in About, its links and its request, against a stand-in for GitHub on the device. `captureUpdates=true` takes screenshots. |
 | `StorageTest` | Migrations, interrupted writes, retry, SSH keys that outlive a failed write, a lost list or a broken Keystore, insufficient space and cleanup of failed downloads |
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent, slow and [large](#large-histories) histories, saved layouts and recovery from partial and full network loss |
 | `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |

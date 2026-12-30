@@ -18,6 +18,7 @@ import dev.rexile.net.Address
 import dev.rexile.net.Router
 import dev.rexile.net.SshPrompts
 import dev.rexile.net.Tailscale
+import dev.rexile.net.Updates
 import dev.rexile.term.Fonts
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TermTheme
@@ -60,6 +61,9 @@ class Graph(private val app: Application) {
     val sshPrompts = SshPrompts { foreground.value }
     val tailscale = Tailscale(app)
     private val router = Router(store, tailscale, sshPrompts)
+
+    /** Tests put one here that asks a server of theirs. */
+    internal var updates = Updates(scope)
     private val alerts = lazy { Notifier(app) }
     val notifier by alerts
 

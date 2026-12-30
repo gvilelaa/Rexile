@@ -50,6 +50,7 @@ or file manager to install apps. You can [verify the APK and signing certificate
 before installing.
 
 Both channels use the same app ID. Installing a newer release keeps your hosts and settings.
+To look for one, tap **Check for updates** in **Settings > About**. Rexile never checks by itself.
 After installing a release candidate, wait for a newer build to return to stable without losing app data.
 
 ## Quick start

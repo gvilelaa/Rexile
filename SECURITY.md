@@ -42,6 +42,7 @@ Tailscale, JSch or another library go to that project, but do say so here if Rex
 | A server pretends to be another | SSH host keys are trusted only after you confirm the fingerprint. A key that changes is refused. |
 | Another app uses the embedded Tailscale node | Its SOCKS5 proxy listens on loopback only and asks for credentials. |
 | A link hides where it goes | Rexile asks first when a link's text names another site or when it opens another app. |
+| A false update leads to another app | The update check asks only GitHub’s API over HTTPS and refuses redirects to other servers. Its links are made from the version number and always lead to this repository. You install the APK yourself, and Android refuses one with another signature. |
 | A program sets the clipboard | A terminal can write to it only while its pane is on screen and in front. |
 | Another device controls the phone's app | Remote Control is off until you turn it on. |
 

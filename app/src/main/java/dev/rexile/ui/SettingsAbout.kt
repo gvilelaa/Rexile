@@ -192,7 +192,7 @@ private val works = listOf(
 )
 
 @Composable
-internal fun AboutPage(c: Controller) {
+internal fun AboutPage(c: Controller, s: Settings, set: ((Settings) -> Settings) -> Unit) {
     var reading by remember { mutableStateOf<Work?>(null) }
     Box(Modifier.cascade().fillMaxWidth().padding(bottom = 16.dp).clip(RoundedCornerShape(30.dp)), contentAlignment = Alignment.Center) {
         Aurora(rx.isDark, Modifier.matchParentSize(), moving = animated())
@@ -203,9 +203,10 @@ internal fun AboutPage(c: Controller) {
         }
     }
     Text(
-        "Rexile is an independent Android client for Rex by Superlogical. Superlogical didn’t make or endorse Rexile. Rexile connects only to the servers you add and has no accounts, analytics or crash reporting.",
+        "Rexile is an independent Android client for Rex by Superlogical. Superlogical didn’t make or endorse Rexile. Rexile connects only to the servers you add, and to GitHub when you check for updates. It has no accounts, analytics or crash reporting.",
         Modifier.cascade().padding(horizontal = 16.dp).padding(bottom = 22.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, textAlign = TextAlign.Start,
     )
+    UpdatesGroup(c, s, set)
     Group {
         CopyRow("Copy version info", "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}") { c.copy("Rexile ${BuildConfig.VERSION_NAME} (${BuildConfig.BUILD_TYPE}), ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})") }
         RowDivider()

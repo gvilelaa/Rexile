@@ -9,12 +9,28 @@ messages and files you send. Activity detection runs on the phone.
 | --- | --- |
 | The servers you add | While Rexile is open, in the background with Keep Connected on, and for a moment when you answer an alert |
 | Tailscale's servers, or your own control server | Only with the built-in Tailscale on. Its log upload is off unless you turn it on. |
+| `api.github.com` | Only when you tap **Check for updates**. See [below](#checking-for-updates). |
 | A web page | When you open a link |
 
 If you use the Android Tailscale app, it manages the VPN connection, sign-in and device identity.
 Rexile uses Android’s network connection. The built-in node has separate state and log settings.
 
 [Tailscale's privacy policy](https://tailscale.com/privacy-policy) covers its service.
+
+### Checking for updates
+
+**Settings > About > Check for updates** asks GitHub for the public list of Rexile releases. Rexile never checks by itself
+and has no setting for that. It doesn't download or install anything either: the links open in your browser.
+
+The request is the same from every phone. It names the app (`User-Agent: Rexile`) and asks for the last 30 releases.
+It has no installed version, channel, phone model, account, cookie or identifier, and nothing about your hosts or settings.
+Rexile compares the versions on the phone.
+
+GitHub still sees your IP address, the time and technical details of the encrypted connection, as with any website. Its
+[privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) covers that.
+The request uses the phone's own network, with any VPN that's on, and never a host or the built-in Tailscale.
+
+The answer stays in memory until Rexile closes. Only the choice to **Include Previews** is saved.
 
 ## What's stored on the phone
 

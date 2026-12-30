@@ -116,6 +116,8 @@ internal val index = listOf(
     Found("Show Over the Screen", "developer", "network overlay"),
     Found("Copy debug info", "diagnostics", "report logs connection"),
     Found("Connection History", "diagnostics", "reconnections timeline events outages resume drops network background"),
+    Found("Check for updates", "about", "upgrade new version latest release notes download apk github"),
+    Found("Include Previews", "about", "update channel stable alpha beta release candidate rc"),
     Found("Copy version info", "about", "build android"),
     Found("Source code", "about", "github repository"),
     Found("Open source", "about", "licenses credits"),

@@ -60,6 +60,10 @@ pre-release stays on it until something newer comes out. Uninstalling to go back
 
 Only the arm64 APK is published.
 
+**Settings > About > Check for updates** depends on these names. It reads the version from the tag, skips tags in any
+other form, counts a release as stable only if it isn't marked **Pre-release**, and links to the APK if one has exactly
+this name. It reads the 30 newest releases, without signing in, so it works only while the repository is public.
+
 ## Cut a release
 
 Before starting, check that the [native libraries](building.md#build) are current, the

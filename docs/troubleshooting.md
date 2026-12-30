@@ -132,6 +132,12 @@ what you type.
 
 Uninstalling removes saved hosts, credentials and settings. Make sure you can reconnect before doing so.
 
+### Check for updates finds nothing
+
+- A pre-release is often newer than the latest stable version. Turn on **Include Previews** to look for newer ones too.
+- GitHub limits how many checks can come from one network in an hour. Rexile shows when to try again.
+- If the check keeps failing, look at the [releases page](https://github.com/gvilelaa/Rexile/releases) in a browser.
+
 ## Still stuck?
 
 [Open an issue](https://github.com/gvilelaa/Rexile/issues/new/choose) with the version from **Settings > About > Copy
