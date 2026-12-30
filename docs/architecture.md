@@ -1,7 +1,8 @@
 # Architecture
 
-Rexile is a client. Sessions, layouts, sizes and history belong to the Rex server, and the app keeps a live copy of what
-it needs to show.
+The Rex server owns sessions, layouts, terminal sizes and history. Rexile keeps the state needed
+to render each Android window. The [control connection](#two-connections) tracks changes while
+[data streams](#from-bytes-to-pixels) supply terminal output, files and tunnels.
 
 ```mermaid
 flowchart TB
@@ -43,14 +44,24 @@ flowchart TB
 
 ## The main objects
 
-- **`Graph`** holds what lives as long as the process, and decides when to be connected. There's no dependency injection
-  framework.
+- **`Graph`** owns process-wide services and manages connection lifetimes.
 - **`HostHub`** is everything the app knows about one server, kept live over one control connection. It publishes an
   immutable `HostState` as a `StateFlow`, and reconnects by itself.
 - **`TerminalSession`** shows one block: its output stream, its size and the input that goes to it.
 - **`NativeTerminal`** wraps one Ghostty terminal.
 - **`Controller`** has the navigation and every action that the palette, menus, key bindings and other devices can run.
   An action exists once, and each way to start it leads there.
+
+### Command palette
+
+[Palette.kt](../app/src/main/java/dev/rexile/ui/Palette.kt) builds the visible sections from the
+current pane, enabled actions and recent activity. An empty search in **All** shows a short list.
+Typing or selecting a filter opens the wider catalog.
+
+[PaletteNavigation.kt](../app/src/main/java/dev/rexile/ui/PaletteNavigation.kt) keeps remote paths
+separate from local searches and tracks a selection by entry key. A status update can reorder rows
+between a keypress and the next frame. Resolving the entry on Enter keeps the action tied to the
+user’s selection. See the [interaction rules](design.md#search-and-selection).
 
 ## Two connections
 

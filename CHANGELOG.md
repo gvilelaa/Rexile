@@ -1,14 +1,9 @@
 # Changelog
 
-What each release of Rexile changes for the person using it, newest first.
+[Download APKs and checksums](https://github.com/gvilelaa/Rexile/releases) ·
+[Release channels](docs/releasing.md#channels) · [Upgrade instructions](docs/getting-started.md#1-install-rexile)
 
-The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the numbers follow
-[Semantic Versioning](https://semver.org). [Releasing](docs/releasing.md) explains the numbers and the alpha, beta and
-release candidate channels. APKs and checksums are on the [releases page](https://github.com/gvilelaa/Rexile/releases).
-
-> [!NOTE]
-> All releases were cut again from the history on 2026-12-29, pre-releases included. Until then, what is now 0.6.1, 0.7.0
-> and 0.8.0 had been published as a single 0.6.1.
+Release candidates use the **Unreleased** notes until the stable version ships.
 
 ## [Unreleased]
 
@@ -29,11 +24,11 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 
 - Explore an interactive demo, then connect over SSH with clearer setup guidance.
 - Recover drafts, navigate terminal matches and use touch controls on small screens. Wider screens get an adaptive sidebar.
-- Select multiple files, search settings and compare theme previews. Transitions respect reduced motion.
+- Select files across folders and review the quoted paths before inserting them. Transitions respect reduced motion.
 
 ### Fixes
 
-- Recheck the target before sending delayed answers or attachments after a connection change.
+- Rexile checks the destination again before sending a delayed answer or attachment after a connection change.
 
 ## [0.9.1] - 2026-12-29
 

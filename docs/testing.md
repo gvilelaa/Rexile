@@ -1,29 +1,37 @@
 # Testing
 
-| Kind | Where | Needs |
+[Build the native dependencies](building.md#build) before running Gradle. The JVM and Go checks run
+locally without a device. The [connected suite](#connected-tests) uses an Android device or emulator
+and a disposable Rex server.
+
+## Which checks run in CI?
+
+The [workflow](../.github/workflows/ci.yml) runs ShellCheck on every workflow run.
+[The selector](../scripts/ci-changes.sh) compares both sides of renames and combines the checks
+for all changed paths.
+
+| Changes | Android | Go |
 | --- | --- | --- |
-| Unit | `app/src/test` | Nothing |
-| Go | `tsbridge` | Go |
-| Connected | `app/src/androidTest` | A device or emulator, and a Rex server |
+| Documentation, artwork or issue templates only | — | — |
+| App, Gradle configuration or Ghostty build | Yes | — |
+| Only Go tests under `tsbridge/` | — | Yes |
+| Bridge implementation, build tags or unrecognized paths | Yes | Yes |
+| Manual run or unavailable base commit | Yes | Yes |
 
-CI runs `shellcheck` and selects the other checks from the changed files. Android changes run unit tests,
-lint and both the debug and instrumentation builds. Changes to the Go bridge run those checks plus
-`go vet` and both sets of Go tests. Changes confined to Go tests only run the Go checks and `shellcheck`.
-Run the CI workflow manually to check everything.
+Pushes to `main` that touch only Markdown, `docs/` or `art/` skip the workflow. Pull requests still
+run ShellCheck. To preview the selection, run `scripts/ci-changes.sh BASE_COMMIT` against a committed change.
 
-CI caches Ghostty and the Tailscale AAR separately before starting Gradle. With the AAR cached, lint
-runs alongside the Android build. Otherwise a single job builds the AAR once and runs all Android checks.
-Both jobs restore the last debug compilation so Gradle can recompile only the affected Kotlin files.
-Only the assembly job saves the next snapshot, including the DEX files. Changes to the Gradle wrapper
-properties, version catalog or `gradle.properties` start a fresh snapshot.
+Android CI builds the debug and instrumentation APKs, runs JVM tests and checks lint.
+It caches Ghostty and the Tailscale AAR separately. A cached AAR lets lint run alongside assembly.
+On a miss, one job builds the AAR and runs all Android checks. Only assembly saves the incremental
+Kotlin and DEX outputs. A change under `gradle/` or to `gradle.properties` starts a fresh cache.
 
-Run the connected tests by hand on a disposable device.
-
-## Unit tests
+## Unit tests and static checks
 
 ```sh
-./gradlew :app:testDebugUnitTest
-./gradlew :app:lintDebug
+shellcheck --severity=warning scripts/*.sh
+./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+(cd tsbridge && go vet ./...)
 (cd tsbridge && go test ./...)
 (cd tsbridge && go test -tags "$(paste -sd, build-tags.txt)" ./...)
 ```
@@ -32,15 +40,21 @@ They cover addresses, the protocol, layouts, key bindings, suggestions, themes a
 
 ## Connected tests
 
-They run against a real Rex server, because that's where the surprises are.
+Use an isolated emulator. Gradle targets all attached devices by default. Set `ANDROID_SERIAL`
+to the emulator serial from `adb devices` or [target one class with adb](parity.md#reproduce-the-checks).
+
+Start the fixture in a separate terminal. It allows anonymous connections from the local machine,
+so use synthetic data and stop the process with Ctrl+C when finished.
 
 ```sh
-scripts/test-server.sh &        # a throwaway server on 127.0.0.1:7399, apart from your own
-./gradlew :app:connectedDebugAndroidTest
+scripts/test-server.sh
 ```
 
-> [!IMPORTANT]
-> Gradle runs them on every connected device. With your own phone on adb, set `ANDROID_SERIAL` to the emulator's serial.
+Once the server is listening on `127.0.0.1:7399`, run the suite from the project root.
+
+```sh
+./gradlew :app:connectedDebugAndroidTest
+```
 
 | Test | What it checks |
 | --- | --- |
@@ -48,7 +62,7 @@ scripts/test-server.sh &        # a throwaway server on 127.0.0.1:7399, apart fr
 | `AlertActionsTest` | An alert answers only its own question. Its timeout leaves the next question available, including on Android 10. |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
-| `OnboardingTest` | Setup, permission refusal, switching SSH logins, pinned results, keyboard search, file browsing and windows |
+| `OnboardingTest` | Setup, permission refusal, switching SSH logins, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |
 | `ProgramIconTest` | That every program icon loads |
 | `SshTest` | Keys, jump hosts and host key refusal |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |

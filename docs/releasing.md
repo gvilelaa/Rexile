@@ -1,6 +1,10 @@
 # Releasing
 
-How a version of Rexile is numbered, tried out and published.
+[Version numbers](#version-numbers) · [Channels](#channels) · [Release checklist](#cut-a-release) · [Hotfixes](#rules)
+
+The [release script](../scripts/release.sh) reads `appVersion` from
+[app/build.gradle.kts](../app/build.gradle.kts). It creates a signed ARM64 APK and checksum in
+`dist/`. The publish step creates a GitHub draft for manual review.
 
 ## Version numbers
 
@@ -25,8 +29,8 @@ The version is written once, as `appVersion` in `app/build.gradle.kts`. Android'
 | Release candidate | `0.9.0-rc.1` | 61 to 89 | 90061 |
 | Stable | `0.9.0` | 99 | 90099 |
 
-So each step installs over the one before it. The releases up to 0.8.0, pre-releases included, were cut again from the
-history on 2026-12-29, so all of them follow this rule and are signed with the release key.
+Minor and patch numbers range from 0 to 99. Each pre-release channel accepts numbers 1 through 29.
+For example, `0.10.0-rc.2` has version code `100062` and `0.10.0` has `100099`.
 
 ## Channels
 
@@ -58,6 +62,10 @@ Only the arm64 APK is published.
 
 ## Cut a release
 
+Before starting, check that the [native libraries](building.md#build) are current, the
+[signing configuration](building.md#signing) is available and GitHub CLI is authenticated.
+The script refuses an existing remote tag.
+
 1. While working, write what changes for the person using the app under `[Unreleased]` in `CHANGELOG.md`, in the same
    pull request or commit series as the change.
 2. Set `appVersion`. For a stable release, rename `[Unreleased]` to `[X.Y.Z] - YYYY-MM-DD`, start an empty
@@ -68,7 +76,7 @@ Only the arm64 APK is published.
 4. Run the connected tests (see [Testing](testing.md)).
 5. Run `scripts/release.sh`. It runs the unit tests, builds, signs and writes the checksums.
 6. Install the APK over the last stable one and check that the hosts and settings are still there.
-7. Push, then run `scripts/release.sh publish`. It tags the commit and makes a draft release.
+7. Push the release commit. With a clean working tree at the upstream tip, run `scripts/release.sh publish`. It verifies the checksum, pushes the annotated tag and uploads the draft.
 8. Read the draft on GitHub and publish it.
 
 ## Rules

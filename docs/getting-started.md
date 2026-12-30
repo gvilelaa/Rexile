@@ -1,15 +1,18 @@
 # Getting started
 
-You need:
-
-- A phone or tablet with **Android 10 or later** and a 64-bit ARM processor
-- A computer that runs a [Rex](https://www.superlogical.com/rex/docs/installation) server, 1.0.1 or later
+Use a **64-bit ARM phone or tablet running Android 10 or later**.
+For live sessions, [install Rex on your computer](https://www.superlogical.com/rex/docs/installation).
+See [tested server versions](parity.md#which-server-do-i-need) if you need file viewers or block shortcuts.
 
 ## 1. Install Rexile
 
-1. On the phone, download `rexile-X.Y.Z-arm64-v8a.apk` from the
+1. On the phone, download the APK ending in `-arm64-v8a.apk` from the
    [latest release](https://github.com/gvilelaa/Rexile/releases/latest).
-2. Open it. Android asks once whether your browser or file manager may install apps.
+2. Open it. Android may ask you to allow installations from your browser or file manager.
+
+The [0.10.0 release candidate](https://github.com/gvilelaa/Rexile/releases/tag/v0.10.0-rc.2)
+adds the interactive demo described below. On [0.9.1](https://github.com/gvilelaa/Rexile/blob/v0.9.1/docs/getting-started.md),
+go straight to pairing. Android blocks downgrades, so choose the stable APK if you want to stay on that channel.
 
 To update, install the newer APK over the old one. Hosts and settings stay. To check a download first, see
 [Check that an APK is genuine](../SECURITY.md#check-that-an-apk-is-genuine).
@@ -20,9 +23,15 @@ Tap **Get started** to try answering an agent before connecting. The example run
 to a computer. **Skip the tour** takes you straight to connection options. Use **Not now** to finish later, or
 replay the steps from **Settings > Setup Guide**.
 
+| If you have… | Choose |
+| --- | --- |
+| A tailnet | [Scan the code](#with-tailscale) |
+| An SSH login on the computer running Rex | [SSH](#with-ssh) |
+| A Rex URL or a reverse proxy | [Address](#with-an-address) |
+
 ### With Tailscale
 
-This is the shortest way, and works from any network.
+Use this route if the computer is on a tailnet. Rexile can join it as a separate device.
 
 1. On the server:
 
@@ -44,10 +53,10 @@ the server.
 
 1. In the setup, choose **SSH** and type a login the way you would in a shell: `you@host`, `you@host:2222`, or a whole
    `ssh` command with `-p`.
-2. Import a private key, or create one on the phone and add its public half to the server's `authorized_keys`.
+2. Enter a password, import a private key or create a key on the phone. For a new key, add its public half to the server’s `authorized_keys`.
 3. Compare the fingerprint that Rexile shows with the server's, and confirm it.
 
-Check the user, host and port under the login field. Enter a password in the separate password field if needed.
+Check the user, host and port under the login field. Use the separate field for passwords.
 Changing the login clears the password. Rexile finds the Rex socket on its own. Jump hosts and proxies are in
 the host's settings.
 
@@ -63,7 +72,10 @@ Choose **Address** and type a URL or the name of the computer. Rexile tries HTTP
 Once you're connected, the setup asks when Rexile should alert you. **Wherever I am** turns on Activity Notifications and
 Keep Connected, and Android asks for permission. [Alerts](user-guide.md#alerts) explains the choices.
 
-## Next
+## Check the connection
 
-- [User guide](user-guide.md)
-- [Troubleshooting](troubleshooting.md), if something didn't work
+Open a shell on the computer, then find the same tab on the phone. Run `pwd` in a Unix shell or
+`Get-Location` in PowerShell to check the working directory. If the host is offline, open
+**Settings > Developer > Diagnostics** and [check the route](troubleshooting.md#connecting).
+
+Next, [find an agent](user-guide.md#sessions-and-agents) or [try the command palette](user-guide.md#key-bindings-the-palette-and-remote-control).

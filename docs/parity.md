@@ -1,6 +1,7 @@
 # Rex compatibility on Android
 
-Reviewed 28 December 2026. Rexile is an independent Android client. Superlogical has no role in its development.
+[Server requirements](#which-server-do-i-need) · [Mobile workflows](#mobile-workflows) ·
+[Known gaps](#remaining-gaps-and-verification-limits) · [Test procedure](#reproduce-the-checks)
 
 ## Which server do I need?
 
@@ -22,7 +23,7 @@ every feature on intermediate builds. A server's policy, plugins and platform ca
 
 | Area | Where to try it in Rexile | Android behavior |
 | --- | --- | --- |
-| Session navigation | Drag **+** to a session, swipe between panes and swipe back from the first pane. Use the activity view to locate a waiting program. | Phone navigation shows one pane at a time. A wide layout can show several. Activity distinguishes panes in the same tab. |
+| Session navigation | Drag **+** to a session, swipe between panes and swipe back from the first pane. Pin frequently used tabs or choose **Next Waiting Agent**. | Phone navigation shows one pane at a time. A wide layout can show several. Activity distinguishes panes in the same tab. |
 | Windows | Use **New Window** or **Move tab to new window**. Use **Close Window** to leave a task. | Each Android task has its own navigation and draft state. Both access the same server tabs. Android controls side-by-side placement and Recents. Closing a task leaves the shell running. |
 | Layout | Use **Arrange panes** to resize, zoom, dock, float or move a pane. | The server owns the layout. A window showing the same shell shares its stream and terminal size. |
 | Terminal | Toggle **Smooth Terminal Resizing**, search history, jump between prompts, select text or follow a link. | The optional preview uses a private Ghostty snapshot. Full-screen apps, images, searching, selected text and scrolled history keep the live grid. |
@@ -32,7 +33,7 @@ every feature on intermediate builds. A server's policy, plugins and platform ca
 | Automation | Open the command palette, bind actions in the server's init.lua, try a Lua prompt or enable Remote Control. | A single foreground window handles requests. A command that sends input waits for the requested pane's terminal view. The settings and actions have Android implementations. |
 | Agent status | Open **Pane details** and expand the activity view. Enable **Keep Connected** and **Activity Notifications** to receive alerts in the background. | The details sheet shows child programs too. Notifications follow changes of the principal program. Android may suspend network access during sleep. |
 | Restore | Read the resume information in **Pane details** and reconnect after a server restart. | Rex chooses which record to use. The sheet presents program and trust information and omits commands and environment values. |
-| Appearance | Match Rex on the computer, switch light and dark palettes, import fonts and themes, or choose a built-in cursor effect. | Android uses its own font metrics, icon picker, app shortcuts and accessibility services. |
+| Appearance | Match Rex on the computer, tap a theme to apply it or hold it in Settings to compare. | Android uses its own font metrics, icon picker, app shortcuts and accessibility services. |
 
 ### Android settings
 
@@ -87,7 +88,7 @@ Many methods concern server administration, discovery or other clients.
 - Custom cursor shader files and block interfaces without a terminal display need separate rendering work.
   A plugin can also expose actions that the touch palette does not yet understand.
 - Android controls window placement, background scheduling, notification channels and keyboard services.
-  Physical tablets, foldables, IPv6-only carriers, OEM background restrictions, Tailscale sign-in
+  Physical tablets, foldables, IPv6-only carriers, OEM background restrictions, Tailscale sign-in,
   drag permissions across apps and accessibility with TalkBack still need device checks.
 
 ## Verification record

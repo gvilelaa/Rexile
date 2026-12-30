@@ -4,7 +4,7 @@
 
 ## How it was tested
 
-<!-- Commands you ran, the Rex server version, and the device or emulator with its Android version. -->
+<!-- List the checks you ran and any skips. For device tests include Android, device or emulator, Rex version and connection method. -->
 
 ## Screenshots
 
@@ -13,7 +13,7 @@
 ## Checklist
 
 - [ ] The title follows [Conventional Commits](https://www.conventionalcommits.org), such as `fix(ssh): …`
-- [ ] `./gradlew :app:testDebugUnitTest` passes
+- [ ] I ran the [checks for the affected files](https://github.com/gvilelaa/Rexile/blob/main/docs/testing.md#which-checks-run-in-ci)
 - [ ] The connected tests that cover this change pass, or I said above why they weren't run
 - [ ] `CHANGELOG.md` has a line under `[Unreleased]` if someone using the app would notice
 - [ ] The docs still match the app

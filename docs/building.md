@@ -8,10 +8,10 @@
 | Android SDK | Platform 37.1 | The app |
 | Android NDK | 29.0.14206865 | C++ and Go |
 | CMake | 3.31.6 | The JNI bridge |
-| Go | 1.27 | The Tailscale node |
+| Go | [1.27.4](../tsbridge/go.mod) | The Tailscale node |
 | Zig | 0.17 | `libghostty-vt` |
 
-Install the SDK parts with `sdkmanager "ndk;29.0.14206865" "cmake;3.31.6"`. The scripts look for the SDK in
+Install SDK Platform 37.1, then run `sdkmanager "ndk;29.0.14206865" "cmake;3.31.6"`. The scripts look for the SDK in
 `$ANDROID_HOME`, or `~/Android/Sdk`. They're written for Linux and need `git`, `zip` and `unzip`.
 
 ## Build
@@ -33,7 +33,17 @@ Run it again when either of those changes. For a change to the bridge alone, inc
 local AAR as it stands. The build and Go tests share the tag list. Rexile uses Tailscale for outbound
 connections, so the bridge leaves out serving websites, Funnel and provisioning certificates for servers.
 
-There are APKs for `arm64-v8a` (devices) and `x86_64` (emulators).
+## Install a debug build
+
+Pick the APK for the device ABI. For an x86_64 emulator, run the following from the repository root.
+
+```sh
+adb devices
+adb -s SERIAL install -r app/build/outputs/apk/debug/app-x86_64-debug.apk
+```
+
+Replace `SERIAL` with the listed serial. For an ARM64 phone use `app-arm64-v8a-debug.apk`.
+The [test guide](testing.md) covers the local server and instrumentation APK.
 
 | Build type | App ID | For |
 | --- | --- | --- |
@@ -63,6 +73,7 @@ this folder, because nobody can update the app without them.
 
 | Script | What it does |
 | --- | --- |
+| `ci-changes.sh BASE_COMMIT` | Reports which Android and Go checks apply to the committed diff |
 | `bootstrap.sh` | Builds both native libraries |
 | `build-ghostty-vt.sh`, `build-tsbridge.sh` | Build one of them |
 | `test-server.sh` | Runs a throwaway Rex server for the connected tests |
@@ -75,7 +86,8 @@ this folder, because nobody can update the app without them.
 
 ## Common problems
 
-- **"libghostty-vt is missing"**: run `scripts/bootstrap.sh`.
-- **"… isn't at …" from `build-ghostty-vt.sh`**: the pinned Ghostty commit changed. Delete `.cache/ghostty` and run it
-  again.
-- **The wrong NDK is used**: the scripts take the newest one. Set `ANDROID_NDK_HOME` to choose.
+- **Missing native library.** Run `scripts/bootstrap.sh` before invoking Gradle.
+- **Ghostty revision mismatch.** Set `GHOSTTY_SRC` to a checkout at the commit in
+  [ghostty.commit](../scripts/ghostty.commit) or point it at a new directory for the script to create.
+- **Wrong NDK.** The scripts default to the newest installed NDK. Set `ANDROID_NDK_HOME` to the pinned
+  version’s directory to match Gradle.

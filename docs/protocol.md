@@ -1,8 +1,11 @@
 # Protocol notes
 
-Every Rex server documents its API at `/llms.txt` and `/api/help`. Read those first. These notes cover what Rexile
-relies on, tested against Rex 1.0.1 (API revision 31) and 1.1.0-preview.4 (revision 69). They may change.
-See the [compatibility table](parity.md) for the client features that use them.
+Start with `/llms.txt` and `/api/help` on the target server. These notes describe behavior observed
+with Rex 1.0.1 (API 31) and 1.1.0-preview.4 (API 69). Check the negotiated revision in
+**Settings > Developer > Diagnostics** and compare it with the [compatibility matrix](parity.md).
+
+[File transfers](#rexdatabytesv1) · [Tunnels](#tunnels) · [Terminal streams](#terminal-streams) ·
+[Agent status](#status-and-progress) · [Prompts](#prompts)
 
 ## Negotiation and blocks
 
@@ -81,7 +84,7 @@ the transfer, including on cancellation. The phone shares or saves the archive w
   It lists only what differs from the built-in colors, and a terminal with none has no such message.
 - The name of the theme isn't sent, nor are the selection's colors or the cursor's text color.
 
-## Connecting in few trips
+## Connection setup and round trips
 
 - `session.bootstrap` returns the layout of every session in `attach_session_ids`, and with `data_tickets` a ticket for
   each of their terminals. One trip replaces four. The server skips unknown session IDs. On a cold
@@ -102,6 +105,13 @@ the transfer, including on cancellation. The phone shares or saves the archive w
   `total`, and `blob_read` can then read only the end.
 
 ## Status and progress
+
+| Signal | How the client uses it |
+| --- | --- |
+| Root program status | Drives notifications. A reported question still requires a fresh check before answering. |
+| Child program status | Highlights a pane in the session list. |
+| Terminal text or title | Suggests activity and directs the user to the terminal for review. |
+| Progress event | Updates the progress bar. A pause can trigger a prompt check. |
 
 - [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status) is the primary source for every program.
   Read `program_status` on connection and keep its records up to date with changes and removals. A child record's ID

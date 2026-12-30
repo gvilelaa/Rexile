@@ -1,6 +1,7 @@
 # Security policy
 
-Rexile holds the keys to your terminals, so security reports come before everything else.
+[Report a vulnerability privately](https://github.com/gvilelaa/Rexile/security/advisories/new) ·
+[Check an APK](#check-that-an-apk-is-genuine) · [Data and permissions](docs/privacy.md)
 
 ## Supported versions
 
@@ -52,7 +53,9 @@ Tailscale, JSch or another library go to that project, but do say so here if Rex
 
 ## Check that an APK is genuine
 
-Every release has a `SHA256SUMS.txt`, and every APK is signed with the same certificate:
+Download the APK and `SHA256SUMS.txt` from the same [release](https://github.com/gvilelaa/Rexile/releases).
+Put both files in an empty directory. The checksum verifies the download. To verify the signer,
+compare the certificate SHA-256 digest printed by `apksigner` with the release fingerprint below.
 
 ```
 SHA-256: 8e15c24ad52480fc44a76d879f66e0646b4ea3d43363ba81a6c79138e93ec080
@@ -63,4 +66,4 @@ sha256sum -c SHA256SUMS.txt
 apksigner verify --print-certs rexile-*-arm64-v8a.apk
 ```
 
-Android refuses an update that has another signature.
+If either check fails or the certificate digest differs, stop before installing and [report the discrepancy](#report-a-vulnerability).

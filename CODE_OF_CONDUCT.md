@@ -3,9 +3,9 @@
 This project follows the [Contributor Covenant, version 2.1](https://www.contributor-covenant.org/version/2/1/code_of_conduct/).
 It applies in issues, pull requests, reviews and anywhere else someone represents the project.
 
-In short:
+## Community expectations
 
-- Be kind, and assume good intentions. Criticize code and ideas, not people.
+- Assume good intentions and focus feedback on the code or proposal.
 - Harassment, insults, sexual attention and publishing someone's private information aren't accepted.
 - People of every background, identity and level of experience are welcome.
 

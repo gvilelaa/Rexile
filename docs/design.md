@@ -1,21 +1,28 @@
 # Design
 
-How Rexile looks, moves and speaks, for whoever changes a screen.
+## Screen priorities
 
-## What comes first
+1. **Pending questions.** Keep the program’s wording visible. Offer answers only when Rexile can
+   confirm the request. Send inferred questions to the live terminal for review.
+2. **Terminal space.** Use the terminal theme for surrounding controls and preserve room for output.
+3. **Reach.** Place frequent actions near the bottom of the screen.
 
-1. **The question.** An agent that waits is the reason to pick up the phone. It's the most visible thing on every
-   screen, in the program’s own words. Show choices when Rex can confirm the request. A question detected on
-   screen leads to the live terminal for review.
-2. **The terminal.** Everything around it takes its colors from the terminal's theme and gives it as much room as it can.
-3. **The thumb.** What's used often is within reach at the foot of the screen. What's used rarely can be at the top.
+Pair status colors with a label or symbol. Yellow indicates a pending request, blue indicates work or
+selection, green indicates completion and red indicates failure or a destructive action.
 
-Color means something: yellow waits for you, blue works or is chosen, green is done, red failed or can't be undone. A
-screen where nothing happens has almost no color.
+## Search and selection
+
+- Keep the search field outside the result list’s scroll fade. Display results in keyboard navigation
+  order with the best match first. In short windows, leave space for the keyboard and a selectable hit.
+- Preserve the selected entry by its key when a live update reorders results. Resolve the current
+  selection on Enter even if the previous arrow event has yet to draw a frame.
+- Apply a theme on tap or Enter. Keep comparison separate so browsing never changes the saved theme.
+- Check both flows in [OnboardingTest](../app/src/androidTest/java/dev/rexile/OnboardingTest.kt)
+  and repeat the [layout checks](testing.md#layout-checks) with large text.
 
 ## Parts
 
-Use these before drawing something new. They have their states, sizes, haptics and semantics.
+These shared components provide consistent sizing, interaction states, haptics and accessibility semantics.
 
 | For | Use | In |
 | --- | --- | --- |
@@ -29,7 +36,7 @@ Use these before drawing something new. They have their states, sizes, haptics a
 | Icons | `Glyphs`, from Lucide. One stroke, 24 by 24 | `Glyphs.kt` |
 | Colors, type | `rx` and `MaterialTheme.typography`, and `LocalMono` for code | `Theme.kt` |
 
-A raw Material dialog, sheet, text field, slider or progress bar doesn't belong in a screen.
+Use the shared wrappers for Material dialogs, sheets, text fields, sliders and progress bars.
 
 ## Motion
 
@@ -60,5 +67,5 @@ when the keyboard opens.
 
 ## States
 
-Each screen has: loading, empty, offline, error, one item, many items, very long names, light and dark, large text, and
-a program's own background behind it. Look at all of them before calling it done.
+Check loading, empty, offline and error states. Test one item, long lists and long names with
+large text in both light and dark mode. Check contrast over a program’s own background.

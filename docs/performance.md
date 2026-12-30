@@ -1,9 +1,16 @@
 # Performance and resilience
 
-Rexile should keep up with typing, selection and scrolling while other panes receive output. The
-[architecture](architecture.md#keeping-work-bounded) describes the limits on queued work, history
-decoders and caches. This comparison uses the original `4bed49a` (0.9.0) and the changes in this tree.
-Earlier measurements at the end of this page have **different baselines**.
+The 0.9.1 benchmarks compare against [0.9.0](https://github.com/gvilelaa/Rexile/tree/v0.9.0).
+The ARM64 APK shrank by about 1.2 MB and median process memory fell by about 4.3 MiB on the
+Android 16 emulator. Cold start results varied across runs.
+
+[Rendering](#drawing-and-allocations) · [Network faults](#concurrent-streams-and-network-faults) ·
+[Storage](#repeated-use-and-storage) · [Android 10](#android-10-under-memory-pressure) ·
+[Reproduction steps](#repeat-the-measurements)
+
+See [resource limits](architecture.md#keeping-work-bounded) for the implementation.
+The [earlier terminal tests](#earlier-terminal-benchmarks) and [background tests](#background-work-and-battery)
+use separate baselines.
 
 ## What changed on the device
 
@@ -387,7 +394,7 @@ walkthrough, a live tailnet and a physical ARM device were outside these runs.
 ## Repeat the measurements
 
 Use a **disposable emulator** and an isolated, empty test server. Build the original debug APK in a separate
-checkout of `4bed49a`. Build native libraries in each checkout and keep the same SDK and toolchains.
+checkout of `v0.9.0`. Use `v0.9.1` for the comparison build. Build native libraries in each checkout and keep the same SDK and toolchains.
 The helper replaces the debug app and instrumentation APK and marks each run in the emulator's log. Point
 `ANDROID_SERIAL` at that emulator and `BASE_APK` at the original x86_64 debug build.
 
@@ -455,7 +462,7 @@ dumpsys gfxinfo dev.rexile | grep "Total frames rendered"'
 
 ---
 
-## Earlier measurements at `47f0eeb`
+## Earlier terminal benchmarks
 
 I compared the debug APK from `7394a8c` with the terminal optimizations at `47f0eeb` on the same x86_64 Android emulator. Each of five rounds ran the original build followed by the optimized one with the same instrumentation APK. The table reports the median of the five results for each metric. Times include native rendering and the JNI boundary. They exclude Android drawing the view, network latency and the display refresh interval.
 
@@ -511,16 +518,6 @@ for round in 1 2 3 4 5; do
   done
 done
 ```
-
-## Scope of the line count
-
-Count tracked production Kotlin, native C++ and Go sources, including imports, comments and blank lines. The same selection excludes tests, build scripts, resources and generated dependencies in both revisions.
-
-```sh
-git ls-files -z 'app/src/main/*.kt' '*.cpp' 'tsbridge/*.go' ':!*_test.go' | xargs -0 cat | wc -l
-```
-
-Through `47f0eeb`, the count went from 19,508 to 18,668 lines (−4.31%). Grouping Kotlin imports accounts for most of this change. Excluding import statements, production sources grew by 36 lines. The background changes below add 81 production lines, bringing the total to 18,749. The 50% reduction target remains unmet.
 
 ## Background work and battery
 

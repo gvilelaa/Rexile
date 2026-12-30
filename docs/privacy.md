@@ -1,6 +1,7 @@
 # Privacy
 
-Rexile has no account, no analytics, no ads and no crash reporting. Its developer receives nothing from the app.
+Rexile has no account, analytics, ads or crash reporting. Your Rex server receives the commands,
+messages and files you send. Activity detection runs on the phone.
 
 ## Where it connects
 
@@ -22,9 +23,15 @@ Rexile has no account, no analytics, no ads and no crash reporting. Its develope
 Rexile can recognize activity in an agent’s title and recent terminal output. This happens on the device. The app
 uses the connection to that computer to recheck a question before answering.
 
-Composer drafts and the last 20 messages sent from each pane stay in memory until the window closes. Messages
-aren’t remembered at a prompt that hides what’s typed, or with Incognito Keyboard on. Android's backups and device transfers leave the app's data
-out. Uninstalling deletes it. Files you save to Downloads stay there.
+### Drafts and history
+
+The composer keeps drafts and the last 20 sent messages per pane in memory until the window closes.
+It skips message history at hidden-input prompts and when **Incognito Keyboard** is on.
+
+Android backups and device transfers exclude app data. Uninstalling removes that data.
+Files already saved to Downloads remain on the device.
+
+### Attachments and downloads
 
 Rexile keeps temporary copies in its private cache for the camera, pasted pictures, uploads from document
 providers and files opened or shared with other apps. It removes temporary upload copies after a transfer,
@@ -44,7 +51,8 @@ If the transfer fails, Rexile asks Android to remove the pending entry.
 | Photos and videos | The row of recent photos in **Add to message** | When you open it |
 | Vibration | Haptic feedback | Never |
 
-Notifications can show the last reply of an agent, and what a program asks, such as the command it wants to run. To keep
-that off the lock screen, use Android's notification settings. What you answer or write in a notification goes to the
-server that the program runs on, and nowhere else. A question travels inside its notification, so that the answer can be
-checked against it, and goes with it.
+## Notification privacy
+
+Alerts can contain an agent’s last reply, a question or a command awaiting approval. Use Android’s
+lock screen settings to hide sensitive content. Rexile keeps the question with the notification to
+[check that it still matches](user-guide.md#alerts) before sending an answer to the host.

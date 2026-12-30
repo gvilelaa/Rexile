@@ -1,14 +1,11 @@
 # User guide
 
-- [Sessions and agents](#sessions-and-agents)
-- [The terminal](#the-terminal)
-- [Typing on a phone](#typing-on-a-phone)
-- [Tabs, panes and windows](#tabs-panes-and-windows)
-- [Files](#files)
-- [Alerts](#alerts)
-- [Connections](#connections)
-- [Themes and looks](#themes-and-looks)
-- [Key bindings, the palette and remote control](#key-bindings-the-palette-and-remote-control)
+[Sessions and agents](#sessions-and-agents) · [Terminal](#the-terminal) · [Typing](#typing-on-a-phone) ·
+[Windows and panes](#tabs-panes-and-windows) · [Files](#files) · [Alerts](#alerts) · [Connections](#connections) ·
+[Themes](#themes-and-looks) · [Command palette](#key-bindings-the-palette-and-remote-control)
+
+New to Rexile? [Connect your first host](getting-started.md). A **host** is a saved connection to a Rex server.
+Each **session** contains tabs. A tab can split into several **panes**, each showing a shell or another program.
 
 ## Sessions and agents
 
@@ -21,10 +18,15 @@ failed or are working. Tap it again to clear that filter.
 - **Pin tab** is in the menu when you hold a tab. Pinned tabs stay above your sessions on this device, even if you
   move one to another session. This leaves the tab order on your computer alone. Hold a pin to remove it.
 
-- **An agent that waits** is on top, with its question and its answers. Tap one to answer without opening the terminal.
+### Review pending requests
+
+- **Pending questions** appear above the session list. When a verified choice is available, tap it to answer directly.
   Tap the agent's name to open it.
 - **Agents** groups panes across computers by activity. Idle includes recognized agents with no active status.
   Choose **Next Waiting Agent** from the palette to visit pending requests in order, starting with the oldest.
+
+### Manage tabs
+
 - The **+** opens a menu. Drag it onto a session to open a tab there, or to the foot of the screen for a new session.
 - **Swipe a tab** to the left to close it, or to the right to mark it as read or unread.
 - **Pull the list down** to check the connection to every host.
@@ -182,11 +184,16 @@ The terminal's menu lists the ports that its programs have open, and opens one o
 
 <img src="images/themes.webp" width="260" alt="The Themes page, with Catppuccin Mocha selected">
 
-**Settings > Themes** has 824 themes and an editor, and imports Ghostty and iTerm themes.
-Search by name or sort by contrast. Tap a theme to apply it for its light or dark mode. In the command palette,
-tap or press Enter to apply a theme and close the palette. Applying a theme turns off **Match Rex on Your Computer**.
-To compare without changing colors, hold a theme in Settings or choose **Compare themes** from its menu.
-Pin a reference to compare several candidates against it. The editor lets you restore just one color at a time.
+In **Settings > Themes**, search by name or sort by contrast. You can also import Ghostty and iTerm themes.
+
+| Goal | Gesture |
+| --- | --- |
+| Apply a theme to its light or dark mode | Tap it in Settings, or select it in the palette and press Enter. The palette closes. |
+| Preview without changing colors | Hold a theme in Settings or choose **Compare themes** from its menu. |
+| Compare several options | Pin one reference and select other themes alongside it. |
+| Undo a single color change | Restore that color in the theme editor. |
+
+Applying a theme turns off **Match Rex on Your Computer**.
 
 With **Match Rex on Your Computer** on, Rexile takes the theme of Rex on your computer each time it connects or comes back
 to the front, light or dark mode included.
@@ -195,21 +202,41 @@ to the front, light or dark mode included.
 - A theme from the collection gets its name back. Any other becomes a custom theme named after the computer.
 - The theme for the other mode arrives once the computer switches to it.
 - With several hosts, the first in the list where a computer has a terminal decides.
-- Choosing a theme yourself turns this off.
 
 You can also import fonts, pick one of nine cursor trails, add home screen shortcuts and change the app's icon.
 
 ## Key bindings, the palette and remote control
 
-<img src="images/palette.webp" width="260" alt="The command palette over the keyboard, with recent tabs and actions for the pane">
+The palette starts with a pending request if available, suggested tabs, shortcuts for the current pane
+and up to three recent actions. **Type to search the full list.** The best match appears first.
 
-The **palette** shows the best match first, directly below the search filters. Before you type, it shows one pending
-request, tabs to return to, contextual shortcuts and up to three recent actions. Type to search the full catalog. Start with `@` for tabs, `>` for actions, `/` for files, `#` for
-themes or `:` for settings. Tab and Shift+Tab move through hits, Ctrl+Tab changes filters and Enter opens the
-selection. Switching filters keeps the search, with a separate field for remote paths.
+### Search filters
 
-In **Settings**, try a setting and its section together, such as “terminal font size”. Choose a result to reveal
-the control. A wide window keeps the list of categories alongside the selected page.
+Start in **All** with an empty search field. Tap a filter or type its prefix.
+
+| Prefix | Filter | Try it |
+| --- | --- | --- |
+| `@` | Tabs | Find a project by folder or program name. |
+| `>` | Actions | Search for **Next Waiting Agent**. |
+| `/` | Files | From a shell, type a slash to browse its working directory or paste an absolute path. |
+| `#` | Themes | Search for `Catppuccin` and select a theme to apply it. |
+| `:` | Settings | Search for `terminal font size` to reveal the control. |
+
+The palette keeps your query when you change filters. The **Files** filter has its own field so a command search
+never becomes a remote path. In Settings, the search field stays visible above the scrolling results.
+Wide windows show the categories alongside the selected page.
+
+### Hardware keyboard
+
+| Keys | Result |
+| --- | --- |
+| ↑ / ↓ | Move between rows. Press Enter immediately to open the selected result. |
+| ← / → | Move between items in a selected row. |
+| Tab / Shift+Tab | Step through individual results in either direction. |
+| Ctrl+Tab | Switch filters. |
+| Backspace in an empty filter | Return to **All**. |
+
+### Bindings and remote control
 
 Rexile's actions have the names that Rex uses, so `rex.bind` in the server's `init.lua` works here too: sequences such as
 `ctrl+b>c`, key modes and Lua functions, on hardware keyboards and on the screen's. Your `rex.action`s are in the command

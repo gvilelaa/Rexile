@@ -1,17 +1,16 @@
 # Contributing to Rexile
 
-Thanks for helping. Bug reports, fixes, docs and tests on devices the maintainer doesn't have are all useful.
+[Build locally](docs/building.md) · [Run checks](docs/testing.md) · [Open an issue](https://github.com/gvilelaa/Rexile/issues/new/choose)
 
-By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Security problems go through the
-[security policy](SECURITY.md), not through issues.
+Contributions include fixes, documentation, reproducible bug reports and device testing.
+Follow the [code of conduct](CODE_OF_CONDUCT.md) and [report vulnerabilities privately](SECURITY.md#report-a-vulnerability).
 
 ## Before you write code
 
-- **A small fix** can go straight to a pull request.
-- **A feature or a change in behavior** starts with an [issue](https://github.com/gvilelaa/Rexile/issues/new/choose), so
-  nobody builds something that won't be merged.
-- **Rex's apps are off limits as a source.** Rexile is written against Rex's public documentation and the API guide that
-  every server publishes. Don't contribute anything taken from unpacking or decompiling Rex's software.
+Small fixes can go straight to a pull request. For a feature or behavior change, open an issue
+first to agree on scope. Use the [public Rex documentation](https://www.superlogical.com/rex/docs)
+and the server’s `/llms.txt` API guide. Contributions must exclude material obtained by unpacking
+or decompiling Rex software.
 
 ## Set up
 
@@ -59,8 +58,10 @@ A `!` after the type marks a breaking change. The body says why, when the title 
 
 ## Open a pull request
 
-Fill in the template. CI must pass the [checks for the files you changed](docs/testing.md).
-The connected tests need a Rex server, so CI can't run them. Say in the pull request which ones you ran.
+Use the [pull request template](.github/pull_request_template.md). Run
+`scripts/ci-changes.sh "$(git merge-base origin/main HEAD)"` to preview the
+[CI checks](docs/testing.md#which-checks-run-in-ci) for committed changes. CI must pass.
+List the connected tests you ran locally and the device and Rex versions you used.
 
 Show anything visible with screenshots in light and dark mode, taken with a throwaway server.
 

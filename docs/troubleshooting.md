@@ -1,6 +1,9 @@
 # Troubleshooting
 
-**Settings > Developer > Diagnostics** shows each connection, its route and its last error, and has a button to reconnect.
+[Connections](#connecting) · [Alerts](#alerts) · [Terminal](#the-terminal) · [Installation](#installing)
+
+Open **Settings > Developer > Diagnostics**. Find the affected host and check the route and last error.
+After changing the connection settings, tap **Reconnect** to retry immediately.
 
 ## Connecting
 
@@ -12,7 +15,7 @@ change them.
 
 ### The phone signed in to Tailscale but can't join
 
-Your tailnet approves new devices by hand. Approve the phone in the
+If your tailnet requires device approval, approve Rexile’s node in the
 [admin console](https://login.tailscale.com/admin/machines).
 
 ### "This address answered with HTTP …, so it isn't a Rex server"
@@ -21,8 +24,9 @@ Something else is listening at that address. Check the port. Rex's own is 7297.
 
 ### SSH says the host key isn't trusted
 
-You turned the key down, or it's no longer the one you confirmed. If the server was reinstalled, that's expected: remove
-its trusted key in **Settings > Remote Hosts > SSH Key** and connect again. If it wasn't, find out why before you accept a new one.
+Compare the fingerprint with the server administrator over a trusted channel. If a reinstall or key
+rotation explains the change, remove the old entry in **Settings > Remote Hosts > SSH Key** and
+reconnect. Stop if you cannot verify the new fingerprint.
 
 ### The pairing code isn't supported
 
@@ -44,6 +48,12 @@ Check, in this order:
 2. Android's settings allow Rexile's notifications. The test alert shows whether they arrive.
 3. Android isn't restricting the app's battery use. Some manufacturers stop background apps early.
 
+### A question has no answer buttons
+
+Open the pane and read the current prompt. Authentication requests and questions detected from
+terminal text require review. A command too long to show in full cannot be approved from the alert.
+See [how Rexile checks answers](user-guide.md#alerts).
+
 ### Alerts arrive but don't pop up
 
 Android decides that for each kind. **Sounds and pop-ups** in **Settings > Notifications** opens its settings.
@@ -64,6 +74,11 @@ Another client is showing it. Open it again on the device where you want it to f
 Rex needs a terminal open on the computer, because Rexile reads its colors from there. Choosing a theme by hand turns
 **Match Rex on Your Computer** off.
 
+### I only wanted to preview a theme
+
+Tapping a theme applies it and disables automatic matching. Re-enable **Match Rex on Your Computer**
+to follow the host again. To preview, hold a theme in **Settings > Themes** or choose **Compare themes**.
+
 ### The keyboard changes what I type
 
 Turn off **Autocorrect** in **Settings > Keyboard**. **Incognito Keyboard** there asks the keyboard not to learn from
@@ -73,10 +88,13 @@ what you type.
 
 ### "App not installed"
 
-- The APK is older than the installed version. Android doesn't go back. Uninstalling first works, but deletes your hosts
-  and settings.
-- The installed app has another signature, such as one you built yourself. Uninstall it first.
-- The device isn't 64-bit ARM, or has Android 9 or earlier.
+1. Check for **Android 10 or later** and a **64-bit ARM** processor.
+2. Compare the installed version with the download. After a pre-release, you may need to wait for
+   a newer stable build.
+3. [Check the signing certificate](../SECURITY.md#check-that-an-apk-is-genuine). Android rejects an
+   update signed with an unrelated key, including a locally signed build.
+
+Uninstalling removes saved hosts, credentials and settings. Make sure you can reconnect before doing so.
 
 ## Still stuck?
 

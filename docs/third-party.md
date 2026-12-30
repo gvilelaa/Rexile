@@ -34,19 +34,17 @@ ships it, under the [MIT license](../app/src/main/assets/licenses/iterm2-color-s
 
 ## Program icons
 
-Rexile matches programs and agents to bundled icons, including program icons from Superlogical.
+The program icons come from Superlogical. The [manifest](../app/src/main/assets/licenses/superlogical-icons.json) lists the
+icon names used by the renderer. The [artwork credits](../app/src/main/assets/licenses/program-icons.txt)
+also cover the additional monochrome marks.
 
-> [!IMPORTANT]
-> These tiles and the logos on them belong to their respective owners, and Rexile's license doesn't cover them. Read the
-> [artwork credits](../app/src/main/assets/licenses/program-icons.txt) and check their terms before you redistribute a
-> build.
+The tiles and logos belong to their respective owners. Check their terms before redistributing a build.
 
 To render the WebP tiles again, run `node scripts/render-program-icons.mjs /path/to/superlogical` with `rsvg-convert` and
 ImageMagick installed.
 
 ## Rex
 
-Rex is a product of Superlogical, which didn't make Rexile and doesn't endorse it. Rexile is written against Rex's
-[public documentation](https://www.superlogical.com/rex/docs) and the API guide that every server publishes at
-`/llms.txt`. Rex's [license](https://superlogical.com/terms) restricts using Rex to develop competing products
-(section 2.2). Read it before you share builds of this app.
+Rex is a product of Superlogical. Rexile is an independent client built against the
+[public documentation](https://www.superlogical.com/rex/docs) and the server’s `/llms.txt` API guide.
+See the [Rex terms](https://superlogical.com/terms) for conditions on using Rex.
