@@ -49,6 +49,7 @@ class LiteralInputTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val server = InstrumentationRegistry.getArguments().getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val net = java.net.URI(server).let { BadNetwork(it.host, it.port) }
     private val graph = context.graph
     private val original = graph.settings.value
     private var activity: Activity? = null
@@ -63,7 +64,7 @@ class LiteralInputTest {
     @Before fun open() = runBlocking {
         assumeTrue("Hosts of its own", graph.store.hosts.value.isEmpty())
         graph.store.updateSettings { Settings(onboardingComplete = true, opening = false, tipsRead = 100, defaults = 3) }
-        graph.store.putHost(Host(name = "bench", addresses = listOf(server)))
+        graph.store.putHost(Host(name = "bench", addresses = listOf(net.url)))
         activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         hub = withTimeout(8_000) { graph.hubs.first { it.isNotEmpty() }.first() }
         assumeTrue("No Rex server at $server", withTimeoutOrNull(10_000) { hub.state.first { it.link == LinkState.Online } } != null)
@@ -88,12 +89,14 @@ class LiteralInputTest {
     }
 
     @After fun close() = runBlocking {
-        if (session.isNotEmpty()) runCatching { withTimeout(8_000) { hub.closeSession(session) } }
+        net.up = true
+        if (session.isNotEmpty()) runCatching { withTimeout(8_000) { hub.state.first { it.link == LinkState.Online }; hub.closeSession(session) } }
         activity?.let { a -> instrumentation.runOnMainSync { a.finish() } }
         if (activity != null) {
             graph.store.hosts.value.forEach { graph.store.removeHost(it.id) }
             graph.store.updateSettings { original }
         }
+        net.close()
     }
 
     private fun terminal(v: View): TerminalView? = v as? TerminalView ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { terminal(g.getChildAt(it)) } }
@@ -116,6 +119,15 @@ class LiteralInputTest {
 
     /** What Android's keyboard would type through, and what it's told. It's a new one each time, as after a restart. */
     private suspend fun connect(info: EditorInfo = EditorInfo()): Pair<InputConnection, EditorInfo> = ui { view.onCreateInputConnection(info)!! to info }
+
+    private suspend fun show(sessionId: String, blockId: String) {
+        ui { c.open(hub, sessionId, blockId) }
+        view = withTimeout(8_000) {
+            var v: TerminalView? = null
+            while (v?.session()?.blockId != blockId) { delay(50); v = ui { terminal(activity!!.window.decorView) } }
+            v!!
+        }
+    }
 
     private val EditorInfo.masks get() = inputType and InputType.TYPE_MASK_VARIATION in setOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
     private val EditorInfo.teaches get() = imeOptions and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
@@ -159,6 +171,72 @@ class LiteralInputTest {
             ui { before.closeConnection(); after.finishComposingText(); after.setComposingText("-end", 1); after.commitText("-end", 1); after.commitText("\n", 1) }
             sees("\nrun$n-end\n")
             assertEquals(what, 1, Regex(word).findAll(screen()).count())
+        }
+    }
+
+    /** What's being composed belongs to the pane where it was, as far as it was written. */
+    @Test fun aCompositionStaysInItsPane() = runBlocking {
+        val (otherSession, otherBlock) = hub.newSession("other")
+        try {
+            withTimeout(8_000) { hub.state.first { it.findBlock(otherBlock) != null } }
+            for ((mode, word) in listOf(TextInput.Autocorrect to "nihao", TextInput.NoSuggestions to "ohayou")) {
+                choose(mode)
+                keyboard()
+                delay(700)
+                connect().let { (i) -> ui { i.setComposingText(word, 1) } }
+                delay(300)
+                assertFalse("$mode sent it early", word in screen())
+                show(otherSession, otherBlock)
+                sees(word)
+                // The keyboard has moved on to the other one.
+                keyboard()
+                delay(700)
+                connect().let { (i) -> ui { i.setComposingText("你", 1); i.commitText("你", 1) } }
+                withTimeout(8_000) { while ("你" !in hub.previewEnd(otherSession, otherBlock, 9_000, "text").orEmpty()) delay(50) }
+                show(session, block)
+                delay(700)
+                assertEquals("$mode", 1, Regex(word).findAll(screen()).count())
+                assertFalse("你" in screen())
+                assertFalse(word in hub.previewEnd(otherSession, otherBlock, 9_000, "text").orEmpty())
+            }
+        } finally {
+            hub.closeSession(otherSession)
+        }
+    }
+
+    @Test fun aCompositionOutlivesALostConnection() = runBlocking {
+        for ((mode, word) in listOf(TextInput.Autocorrect to "你好", TextInput.NoSuggestions to "감사")) {
+            choose(mode)
+            delay(700)
+            val (i) = connect()
+            ui { i.commitText("echo ", 1); i.setComposingText("ni", 1) }
+            sees("echo")
+            delay(700)
+            net.up = false
+            net.cut()
+            withTimeout(8_000) { hub.state.first { it.link != LinkState.Online } }
+            ui { i.setComposingText("ni hao", 1) }
+            delay(300)
+            net.up = true
+            hub.nudge()
+            withTimeout(15_000) { hub.state.first { it.link == LinkState.Online } }
+            ui { i.commitText(word, 1); i.commitText("\n", 1) }
+            sees("\n$word\n")
+            assertFalse("$mode", "ni" in screen())
+            // Accepted while there's no connection, it waits like other typing.
+            ui { i.commitText("echo ", 1); i.setComposingText("ni", 1) }
+            withTimeout(8_000) { while (!screen().trimEnd().endsWith("echo")) delay(50) }
+            delay(700)
+            net.up = false
+            net.cut()
+            withTimeout(8_000) { hub.state.first { it.link != LinkState.Online } }
+            ui { i.setComposingText("ni hao", 1); i.commitText("2$word", 1); i.commitText("\n", 1) }
+            net.up = true
+            hub.nudge()
+            withTimeout(15_000) { hub.state.first { it.link == LinkState.Online } }
+            sees("\n2$word\n")
+            assertEquals("$mode", 2, Regex("2$word").findAll(screen()).count())
+            assertFalse("$mode", "ni" in screen())
         }
     }
 

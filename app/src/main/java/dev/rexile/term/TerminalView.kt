@@ -268,13 +268,13 @@ class TerminalView(context: Context) : View(context) {
 
     fun attach(s: TerminalSession?) {
         if (session === s) return
+        commitTyping()
         endReflow()
         session?.unwatch(watcher)
         session = s
         shift = 0f
         pending = 0f
         input?.retire()
-        compose = ""
         finishSelection()
         s?.watch(watcher)
         kept.reset()
@@ -1699,12 +1699,13 @@ class TerminalView(context: Context) : View(context) {
      * The keyboard is told to start over, or it would send the word again.
      */
     fun commitTyping() {
+        // Before the reset, which can make Android close the connection of a view that's going away.
+        val word = compose
         val open = input?.reset() == true
-        if (compose.isEmpty()) {
+        if (word.isEmpty()) {
             if (open) inputMethods.restartInput(this)
             return
         }
-        val word = compose
         setCompose("")
         typeText(word)
         inputMethods.restartInput(this)
@@ -1837,9 +1838,10 @@ class TerminalView(context: Context) : View(context) {
 
             override fun sendKeyEvent(e: KeyEvent): Boolean {
                 if (e.keyCode == KeyEvent.KEYCODE_DEL && !mods.any && compose.isEmpty() && !editable.isNullOrEmpty()) {
-                    if (e.action == KeyEvent.ACTION_DOWN) deleteSurroundingTextInCodePoints(1, 0)
+                    if (e.action == KeyEvent.ACTION_DOWN) backspace()
                     return true
                 }
+                if (e.keyCode == KeyEvent.KEYCODE_DEL && e.action == KeyEvent.ACTION_DOWN) backspaced()
                 if (e.action == KeyEvent.ACTION_DOWN) onKeyDown(e.keyCode, e) else onKeyUp(e.keyCode, e)
                 return true
             }
@@ -1954,6 +1956,8 @@ class TerminalView(context: Context) : View(context) {
     }
 
     override fun onDetachedFromWindow() {
+        // Android only tells the keyboard's connection afterwards, when there's no session left for the word.
+        commitTyping()
         super.onDetachedFromWindow()
         stopTicks()
         removeCallbacks(gridUpdate)

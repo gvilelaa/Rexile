@@ -53,6 +53,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Finding the Rex socket over SSH no longer crashes or hangs the app when the server refuses the command, prints without end or never answers. The error says what to do.
 - Progress bars stay for as long as the program reports them, instead of vanishing when it starts another program or while the app is still connecting.
 - A server that stops answering during an SSH sign-in is no longer reported as a refusal, and Rexile tries again.
+- Samsung Keyboard no longer repeats a word when you type a letter after a full stop, as in `a.b`. Deleting an emoji no longer takes the letters before it, and a word you’re still composing isn’t lost when you change panes.
 - Changing a keyboard setting in the middle of a word no longer loses the word on Samsung Keyboard.
 - Fast typing and held keys no longer lag behind on slow direct connections. Keys on the key bar are sent before the phone vibrates, and echoes no longer wait behind other output.
 - Alerts and previews of terminals with a long history use less data.

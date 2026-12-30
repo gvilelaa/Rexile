@@ -45,8 +45,9 @@ uses the connection to that computer to recheck a question before answering.
 ### Typing
 
 With **Autocorrect** on, the terminal keeps up to 512 UTF-16 units of the line you're typing in memory, so that the keyboard
-can correct them. **Off** and **Literal** keep nothing, and neither does a password prompt that Rexile detects. In every mode,
-such a prompt asks the keyboard not to learn. Whether it complies is up to the keyboard.
+can correct them. **Off** and **Literal** keep none of it, and neither does a password prompt that Rexile detects. They only
+count how many code units each of the last 512 characters had, so that an emoji can be deleted whole. In every mode, such
+a prompt asks the keyboard not to learn. Whether it complies is up to the keyboard.
 
 ### Drafts and history
 

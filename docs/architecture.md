@@ -249,7 +249,7 @@ the keyboard stays up. A key on the bar sends a plain Enter, which is a `Send` a
 | --- | --- | --- | --- |
 | On | Text with `AUTO_CORRECT` | Wait until they're accepted | Up to 512 units of the line |
 | Off, and secret prompts unless **Literal** is on | Text with `NO_SUGGESTIONS` | Wait until they're accepted | Nothing |
-| Literal, secret prompts included | `VISIBLE_PASSWORD` with `NO_SUGGESTIONS` | Go out as they change | Nothing |
+| Literal, secret prompts included | `VISIBLE_PASSWORD` with `NO_SUGGESTIONS` | [Go out as they change](#composed-scripts) | Nothing |
 
 - **Changing it restarts the keyboard**, which can forget the word it was composing. `TerminalInput` holds that word, shows it and
   sends it right before whatever comes next, so it's neither lost, sent twice nor sent early.
@@ -266,10 +266,47 @@ What keyboards did in December 2026, typing by touch on their real keys:
 | Gboard, Android 16 | Sends each letter and corrects at the space. Two spaces become a full stop. | No corrections. Two spaces still become a full stop. After `/a` or `"a` it adds a space and takes it back by position, which nothing here can follow: `/a.b` arrives as `/a .b`. | As pressed |
 | Gboard, Android 13 | The same | No corrections. Two spaces become a full stop. | As pressed |
 | Gboard, Android 10 | Composes each word. `ls` became `lá` in Portuguese. | Composes, and leaves words and spaces alone. After a `/` it goes back to text by position too: `/me` can arrive as `/e`. | As pressed |
-| Samsung Keyboard, Android 13 | Composes each word. A letter right after a full stop repeats the word: `a.b` arrives as `a.a.b`. | Composes, and leaves words and spaces alone | As pressed |
+| Samsung Keyboard, Android 13 | Composes each word. After a full stop or an apostrophe it opens the word again to add a letter. | Composes, and leaves words and spaces alone | As pressed |
 
 Swiping in literal input types one wrong letter on both. Accents from a long press work. Gboard on Android 16 hides its
-microphone, emoji and clipboard there and adds a row of numbers. Chinese, Japanese and Korean keyboards weren't tried.
+microphone, emoji and clipboard there and adds a row of numbers.
+
+Samsung Keyboard finds the word to open again by the extracted text. Without an answer it takes the start of the line, and
+`a.b` arrived as `a.a.b`. With **On** it now gets the text that's kept, the same as `getTextBeforeCursor` gives. **Off**,
+**Literal** and secret prompts still answer that there's none.
+
+### Composed scripts
+
+What's being composed is drawn at the cursor and stays on the device until the keyboard accepts it. A word that's opened
+again was already sent, so only what changes in it waits: the program loses the old end at once and gets the new one when
+it's accepted. Leaving the pane, a key from the bar and closing the keyboard accept it as it's written, so half of a pinyin
+word goes to the prompt where it was typed. A lost connection doesn't touch it.
+
+Gboard on Android 16 was tried on its real keys with pinyin, Zhuyin, Japanese in romaji and Hangul, with **On** and **Off**:
+candidates whole and in parts, taking letters back, cancelling, and changing panes. For pinyin and Zhuyin **Inline
+Composing** was on in Gboard. Without it, which is its default, it says nothing until a candidate is chosen. Other keyboards and
+converting accepted text again are only covered by made-up calls in `TerminalInputTest`.
+
+**Literal** sends composition as it changes, and erases what the next step replaces. That's right for a mode whose promise is
+that nothing waits here, and the last text is the same. It rarely matters: in a password that shows, Gboard gives Chinese,
+Japanese and Korean a keyboard of Latin letters and composes nothing. The setting says that these scripts may be left out.
+
+### Deleting
+
+Keyboards count what to delete in code units, in code points or by pressing Backspace. Programs count in their own way:
+
+| Backspaces that erase | 😀 你 한 𠮷 | ❤️ | 👍🏽 🇧🇷 | 👩‍💻 | e with a separate accent |
+| --- | --- | --- | --- | --- | --- |
+| Neovim, Claude Code, Codex | 1 | 1 | 1 | 1 | 1 |
+| Bash, and zsh with `COMBINING_CHARS` | 1 | 1 | 2 | 2 | 1 |
+| Zsh, Python, Node and a script's `read` | 1 | 2 | 2 | 3 | 2 |
+
+Nothing tells which one is listening, so each visible character is erased with one backspace, however the keyboard counts.
+That's never too many: at worst a part of the emoji stays on the screen for the next press. One for each code point ate the
+letters before it. Half of a surrogate pair is never sent.
+
+Gboard remembers an emoji that it typed and deletes all of its units at once even when it can't read any text. With **Off** and
+**Literal**, `TerminalInput` therefore keeps the size of the last 512 characters, but not the characters.
 
 ## Ctrl+C from the screen
 
