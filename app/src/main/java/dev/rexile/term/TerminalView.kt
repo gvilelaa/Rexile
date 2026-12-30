@@ -1694,20 +1694,33 @@ class TerminalView(context: Context) : View(context) {
         inputMethods.restartInput(this)
     }
 
-    fun send(k: KeyInput) {
+    fun send(k: KeyInput) = send(k, typed = false)
+
+    /** Return on the key bar or Android's keyboard. Unlike an Enter that's part of a shortcut, it can start a line instead. */
+    fun pressReturn() = send(KeyInput("enter"), typed = true)
+
+    private fun send(k: KeyInput, typed: Boolean) {
         commitTyping()
         val (c, a, s) = mods.take()
         val key = if (c || a || s) k.copy(ctrl = k.ctrl || c, alt = k.alt || a, shift = k.shift || s) else k
         if (host?.onKey(key) == true) return
-        press(key)
+        press(key, typed)
     }
 
-    /** Sends a key that doesn't come from a hardware keyboard, and folds the one on the screen if that sent a message. */
-    private fun press(k: KeyInput) {
+    /**
+     * Sends a key that doesn't come from a hardware keyboard, and folds the one on the screen if that sent a message.
+     * Only a [typed] Return can start a line instead.
+     */
+    private fun press(k: KeyInput, typed: Boolean) {
         jumpIfScrolled()
         val s = session ?: return
+        val line = if (typed && settings.returnStartsLine && k.key == "enter") EnterRole.lineKey(s.hub.state.value.blocks[s.blockId]) else null
         // Finding out reads the whole screen, so other keys don't.
-        val sends = settings.hideKeyboardAfterSend && k.key == "enter" && enterRole(s, k) == EnterRole.Send
+        val sends = (settings.hideKeyboardAfterSend || line != null) && k.key == "enter" && enterRole(s, k) == EnterRole.Send
+        if (sends && line != null) {
+            s.key(line)
+            return
+        }
         // Typing that waits for the connection can still come back as a draft, and there's no reply to read yet.
         if (s.key(k) && sends) hideKeyboard()
     }
@@ -1776,7 +1789,7 @@ class TerminalView(context: Context) : View(context) {
                 if (mods.any || host?.inSequence == true) commitTyping()
             },
             { a, b, start, end -> inputMethods.updateSelection(this, a, b, start, end) },
-            { send(KeyInput("enter")) },
+            ::pressReturn,
         ) {
             override fun commitContent(content: InputContentInfo, flags: Int, opts: Bundle?): Boolean {
                 if (flags and INPUT_CONTENT_GRANT_READ_URI_PERMISSION != 0 && runCatching { content.requestPermission() }.isFailure) return false
@@ -1785,7 +1798,7 @@ class TerminalView(context: Context) : View(context) {
             }
 
             override fun performEditorAction(actionCode: Int): Boolean {
-                send(KeyInput("enter"))
+                pressReturn()
                 return true
             }
 
@@ -1850,7 +1863,7 @@ class TerminalView(context: Context) : View(context) {
             if (hardware) {
                 jumpIfScrolled()
                 session?.key(sent)
-            } else press(sent)
+            } else press(sent, typed = true)
             val letter = !sent.ctrl && !sent.alt && !sent.meta && sent.text.singleOrNull()?.isLetter() == true
             again = if (letter && !settings.repeatLetters) null else ({ session?.key(held) })
         }

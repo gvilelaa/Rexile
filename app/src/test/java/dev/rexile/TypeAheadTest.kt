@@ -108,6 +108,7 @@ class TypeAheadTest {
     @Test fun aDraftReadsAsItWasTyped() {
         assertEquals("ls -l", Typed.text(listOf(text("ls -a👩"), press("backspace"), press("backspace"), text("l"), press("left"), press("enter"))))
         assertEquals("one\ntwo", Typed.text(listOf(text("one"), press("enter"), Typed.paste("s", "b", "two\n"))))
+        assertEquals("one\ntwo", Typed.text(listOf(text("one"), press("ctrl+j"), text("two"))))
         assertNull(Typed.text(listOf(press("enter"), press("ctrl+c"))))
         assertFalse(press("ctrl+c").plain || press("enter").plain || Typed.paste("s", "b", "a").plain)
         assertTrue(text("é").plain && text(" ").plain)

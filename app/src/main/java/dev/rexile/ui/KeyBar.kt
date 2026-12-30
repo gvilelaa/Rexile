@@ -91,13 +91,14 @@ private sealed interface Above {
 /**
  * The keys under the terminal, and over them the [dock], the keys that suit the program, or a panel that one of the keys
  * opened. The dock and the program's keys are as tall as each other, so the terminal has one size with the keyboard
- * and one without. [stop] interrupts an agent that works. In a [low] window there's one row for everything.
+ * and one without. [stop] interrupts an agent that works. In a [low] window there's one row for everything. When Return
+ * [startsLine], a key that sends stands by itself, where it shows with the keyboard down too.
  */
 @Composable
 internal fun KeyBar(
     view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, stop: Suggestion?, composing: Boolean,
     blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit, low: Boolean = false, dock: (@Composable () -> Unit)?, hasDraft: Boolean = false,
-    shortcuts: Boolean = true, onSend: (Suggestion) -> Unit = {},
+    shortcuts: Boolean = true, startsLine: Boolean = false, onSend: (Suggestion) -> Unit = {},
 ) {
     var panel by remember(view, shortcuts) { mutableStateOf<BarKey?>(null) }
     androidx.activity.compose.BackHandler(enabled = panel != null && view != null) { panel = null }
@@ -133,7 +134,7 @@ internal fun KeyBar(
                     Above.Keys -> if (shortcuts) key(view) { ProgramKeys(suggestions, stop, ink, echo, onOwnKeys, ::send) }
                     is Above.Panel -> if (shortcuts || what.key != BarKey.Shortcuts) key(view) {
                         val target = view.takeIf { what == above }
-                        KeyPanel(what.key, settings, ink, echo, target, { feel(Feel.Key); target?.send(KeyInput.text(it)) }) { i ->
+                        KeyPanel(what.key, settings, ink, echo, target, startsLine, { feel(Feel.Key); target?.send(KeyInput.text(it)) }) { i ->
                             if (target != null) {
                                 target.commitTyping()
                                 send(Suggestion.of(i))
@@ -155,7 +156,7 @@ internal fun KeyBar(
                     Box(Modifier.weight(1f, fill = !wide).clip(CircleShape).background(ink.chip)) {
                         Row(Modifier.fadeOverflow(scroll).horizontalScroll(scroll).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                             // A key held across a pane switch must never repeat into the next pane.
-                            key(view) { BarKeys(view, settings, ink, echo, panel, tick, shortcuts, ::toggle) }
+                            key(view) { BarKeys(view, settings, ink, echo, panel, tick, shortcuts, startsLine, ::toggle) }
                             // In a window with no height to spare, they go on in the same line.
                             if (low && keyboardUp && settings.suggestedKeys && suggestions.isNotEmpty()) key(view, suggestions) {
                                 Box(Modifier.padding(horizontal = 6.dp).size(1.dp, 18.dp).background(ink.line))
@@ -163,6 +164,7 @@ internal fun KeyBar(
                             }
                         }
                     }
+                    if (startsLine) key(view) { Key("", "Send", ink, echo, icon = Glyphs.SendHorizontal, tone = ink.tone(rx.accent), onTap = { feel(Feel.Key); view?.send(KeyInput("enter")) }) }
                     key(view) { KeyGroup(ink) {
                         // A tablet has the room for arrows that need no dragging.
                         if (wide) listOf(BarKey.Left, BarKey.Down, BarKey.Up, BarKey.Right).filter { it.id !in settings.barKeys }.forEach { PlainKey(it, view, settings, ink, echo) }
@@ -178,7 +180,7 @@ internal fun KeyBar(
 
 /** The keys that someone chose for the bar, in their order. A new [tick] redraws the latches after a key used them up. */
 @Composable
-private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, panel: BarKey?, tick: Int, shortcuts: Boolean, onPanel: (BarKey) -> Unit) {
+private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, panel: BarKey?, tick: Int, shortcuts: Boolean, startsLine: Boolean, onPanel: (BarKey) -> Unit) {
     val os = LocalServerOs.current
     val feel = LocalFeel.current
     settings.barKeys.mapNotNull(BarKey::of).forEach { k -> if (shortcuts || k != BarKey.Shortcuts) key(k) {
@@ -212,15 +214,25 @@ private fun BarKeys(view: TerminalView?, settings: Settings, ink: Ink, echo: Key
             }
             BarKey.Shortcuts, BarKey.Characters -> Key(label, k.title, ink, null, icon = icon, held = if (panel == k) Held.Open else Held.No, onTap = { feel(Feel.Key); onPanel(k) })
             BarKey.Paste -> Key(label, k.title, ink, echo, icon = icon, onTap = { feel(Feel.Key); view?.pasteClipboard() })
-            else -> PlainKey(k, view, settings, ink, echo)
+            else -> PlainKey(k, view, settings, ink, echo, startsLine = startsLine)
         }
     } }
 }
 
 @Composable
-private fun PlainKey(k: BarKey, view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, modifier: Modifier = Modifier, cap: Boolean = false) {
+private fun PlainKey(k: BarKey, view: TerminalView?, settings: Settings, ink: Ink, echo: KeyEcho, modifier: Modifier = Modifier, cap: Boolean = false, startsLine: Boolean = false) {
     val os = LocalServerOs.current
     val feel = LocalFeel.current
+    if (k == BarKey.Enter) {
+        // The two actions change places, and each is drawn as what it does.
+        val symbol = if (startsLine) Glyphs.WrapText else Glyphs.Return
+        Key(
+            if (startsLine) "line" else k.labelOn(os), if (startsLine) "Return, new line" else k.title, ink, echo, modifier, icon = symbol.takeIf { settings.keySymbols }, hint = if (startsLine) "send" else k.hintOn(os), cap = cap,
+            onUp = { feel(Feel.Lift); view?.send(if (startsLine) KeyInput("enter") else KeyInput.parse(k.up!!)!!) },
+            onTap = { feel(Feel.Key); view?.pressReturn() },
+        )
+        return
+    }
     Key(
         if (settings.keySymbols) k.symbolOn(os) else k.labelOn(os), k.title, ink, echo, modifier, icon = k.icon(settings, os), repeats = k.repeats, hint = k.hintOn(os), cap = cap,
         onUp = k.upOn(os)?.let { up -> { feel(Feel.Lift); KeyInput.parse(up)?.let { view?.send(it) } } },
@@ -284,7 +296,7 @@ private val navigationKeys = listOf(
 /** A tap on the joystick shows full-size keys. Even with the keyboard up the terminal keeps a few lines. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho, view: TerminalView?, onType: (String) -> Unit, onSend: (ShortcutItem) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho, view: TerminalView?, startsLine: Boolean, onType: (String) -> Unit, onSend: (ShortcutItem) -> Unit) = BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
     val width = maxWidth.coerceAtMost(760.dp)
     val available = with(LocalDensity.current) {
         (LocalWindowInfo.current.containerSize.height - WindowInsets.imeAnimationTarget.getBottom(this) - WindowInsets.statusBars.getTop(this)).toDp()
@@ -296,7 +308,7 @@ private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho,
         val row = rememberScrollState()
         val cell = ((width - 41.dp) / 6).coerceIn(44.dp, 64.dp)
         Row(Modifier.width(width).padding(horizontal = 8.dp, vertical = 2.dp).fadeOverflow(row).horizontalScroll(row), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            navigationKeys.forEach { PlainKey(it, view, settings, ink, echo, Modifier.width(cell), cap = true) }
+            navigationKeys.forEach { PlainKey(it, view, settings, ink, echo, Modifier.width(cell), cap = true, startsLine = startsLine) }
         }
         return@BoxWithConstraints
     }
@@ -307,7 +319,7 @@ private fun KeyPanel(which: BarKey, settings: Settings, ink: Ink, echo: KeyEcho,
                 across >= 6 -> 6
                 else -> minOf(across, 4)
             }
-            KeyGrid(navigationKeys, columns) { k, m -> PlainKey(k, view, settings, ink, echo, m, cap = true) }
+            KeyGrid(navigationKeys, columns) { k, m -> PlainKey(k, view, settings, ink, echo, m, cap = true, startsLine = startsLine) }
         } else if (which == BarKey.Characters) {
             val characters = remember(settings.characters) { settings.characters.codePoints().toArray().map { String(Character.toChars(it)) } }
             KeyGrid(characters, across) { ch, m -> Key(ch, "Type $ch", ink, echo, m, cap = true, onTap = { onType(ch) }) }

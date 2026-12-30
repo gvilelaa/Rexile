@@ -32,5 +32,18 @@ enum class EnterRole {
             screen == null || fullScreen && info?.program?.agent != true -> Program
             else -> Send
         }
+
+        /** Agents that start a line with Ctrl+J by default. Each was checked in the program itself, since Alt+Enter sends in Pi. */
+        private val lineAgents = setOf("codex", "claude", "opencode", "pi")
+
+        /**
+         * What starts a line in the message that someone writes to the agent in [info]. Null where Return has to stay as
+         * it is: in other programs, whose key for it isn't known, and while the agent asks something or signs in.
+         */
+        fun lineKey(info: BlockInfo?): KeyInput? {
+            if (info == null || info.program.logo !in lineAgents) return null
+            if (info.status?.state == ActivityState.Blocked || info.status?.kind == "auth") return null
+            return KeyInput.text("j", ctrl = true)
+        }
     }
 }

@@ -2,6 +2,7 @@ package dev.rexile
 
 import dev.rexile.core.ActivityState
 import dev.rexile.core.BlockInfo
+import dev.rexile.core.EnterRole
 import dev.rexile.core.HostState
 import dev.rexile.core.KeyInput
 import dev.rexile.core.LinkState
@@ -86,6 +87,28 @@ class SuggestionTest {
     @Test fun everyAgentOffersANewLineFirst() {
         val agents = listOf("claude", "codex", "gemini", "qwen", "agy", "copilot", "opencode", "cursor-agent", "amp", "grok", "crush", "droid", "devin", "goose", "aider", "hermes", "pi", "omp", "cline", "kiro-cli", "junie", "vibe", "mastracode", "pool", "prime-agent", "openclaw")
         for (name in agents) assertEquals(name, "new line", Suggestions.of(pane(name)).first().note)
+    }
+
+    /** Return and the suggested key can't disagree about what starts a line. */
+    @Test fun returnStartsALineWithTheSuggestedKey() {
+        for (name in listOf("codex", "claude", "opencode", "pi")) for (state in listOf(null, ActivityState.Idle, ActivityState.Working, ActivityState.Done)) {
+            val info = pane(name, state = state)
+            val suggested = Suggestions.of(info).first { it.note == "new line" }.steps.single() as Suggestion.Press
+            assertEquals("$name $state", KeyInput.parse(suggested.key), EnterRole.lineKey(info))
+        }
+    }
+
+    @Test fun returnStaysAsItIsAnywhereElse() {
+        for (name in listOf("zsh", "vim", "python3", "tmux", "ssh", "unheard-of", "gemini", "aider", "copilot", "grok")) assertEquals(name, null, EnterRole.lineKey(pane(name)))
+        assertEquals(null, EnterRole.lineKey(null))
+        for (name in listOf("codex", "claude", "opencode", "pi")) {
+            val asks = pane(name, state = ActivityState.Blocked)
+            val status = asks.status!!
+            for (info in listOf(
+                asks, asks.copy(statuses = emptyMap(), observed = status.copy(inferred = true)),
+                asks.copy(statuses = mapOf("" to status.copy(state = ActivityState.Working, kind = "auth"))),
+            )) assertEquals(name, null, EnterRole.lineKey(info))
+        }
     }
 
     @Test fun modelAndEffortAreNearTheFront() {

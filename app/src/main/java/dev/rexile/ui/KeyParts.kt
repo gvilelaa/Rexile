@@ -217,11 +217,11 @@ internal enum class Held { No, Once, Locked, Open }
 
 /**
  * A key of the bar. A slide up sends [onUp], which its corner names as [hint]. One in a [cap] stands by itself, and the
- * others share the background of their group.
+ * others share the background of their group. A [tone] marks one that does more than type.
  */
 @Composable
 internal fun Key(
-    label: String, description: String, ink: Ink, echo: KeyEcho?, modifier: Modifier = Modifier, held: Held = Held.No, repeats: Boolean = false, icon: ImageVector? = null, hint: String? = null, onUp: (() -> Unit)? = null, cap: Boolean = false, badge: Boolean = false, onTap: () -> Unit,
+    label: String, description: String, ink: Ink, echo: KeyEcho?, modifier: Modifier = Modifier, held: Held = Held.No, repeats: Boolean = false, icon: ImageVector? = null, hint: String? = null, onUp: (() -> Unit)? = null, cap: Boolean = false, badge: Boolean = false, tone: Color? = null, onTap: () -> Unit,
 ) {
     val act by rememberUpdatedState(onTap)
     var down by remember { mutableStateOf(false) }
@@ -232,14 +232,15 @@ internal fun Key(
         held == Held.Locked -> rx.accent
         held == Held.Once -> accent.copy(alpha = if (ink.dark) 0.26f else 0.18f)
         held == Held.Open -> ink.text
-        down -> ink.pressed
+        down -> tone?.copy(alpha = 0.4f) ?: ink.pressed
+        tone != null -> tone.copy(alpha = if (ink.dark) 0.2f else 0.13f)
         else -> if (cap) ink.chip else Color.Transparent
     }
     val color = when (held) {
         Held.Locked -> rx.onAccent
         Held.Once -> accent
         Held.Open -> ink.back
-        Held.No -> ink.text
+        Held.No -> tone ?: ink.text
     }
     val shape = if (cap) RoundedCornerShape(12.dp) else CircleShape
     Box(

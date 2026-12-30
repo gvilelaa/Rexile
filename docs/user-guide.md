@@ -94,6 +94,10 @@ it. Leave the terminal or put Rexile in the background to give the computer cont
   It forgets them when you send a separate terminal key, and turns suggestions off at password prompts it detects.
 - **Hide Keyboard After Sending**, in **Settings > Keyboard**, makes room for the reply when you send a message or run a
   command. New lines, pastes, answers to prompts and full-screen programs such as vim leave the keyboard open.
+- **Return Starts a New Line**, also in **Settings > Keyboard**, lets you write several lines to Codex, Claude Code, OpenCode
+  and Pi without sending the first one. A send key joins the bar there, and sliding up on the bar's Return sends too. Use
+  either to run a slash command or pick from a menu that has no numbers. Answers to numbered questions, other programs and
+  hardware keyboards work as before. It relies on the agent's default key for a new line, Ctrl+J.
 
 ## Tabs, panes and windows
 

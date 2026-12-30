@@ -23,6 +23,8 @@ internal class Typed private constructor(
                 if (prefix.isNotEmpty()) putJsonArray("prefix") { prefix.forEach { add(it) } }
             }
             val text = when {
+                // Agents start a line with it, and a draft would run the two lines together.
+                e.key == "key_j" && e.ctrl && !e.alt && !e.shift && !e.meta && prefix.isEmpty() -> "\n"
                 chord -> null
                 e.text.isNotEmpty() -> e.text
                 e.key == "enter" -> "\n"

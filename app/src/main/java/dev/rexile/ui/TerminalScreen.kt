@@ -299,7 +299,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                         onComposer = { if (composer == null) compose() else closeComposer() }, onPalette = { c.palette = PalettePage.Commands },
                         onOwnKeys = { ownKeys = Suggestions.id(info) to Programs.find(info).name.ifEmpty { "this program" } }, low = low, dock = dock.takeIf { !low },
                         hasDraft = draft == null && c.drafts[draftKey]?.let { it.field.text.isNotEmpty() || it.files.isNotEmpty() } == true,
-                        shortcuts = shortcuts, onSend = { if (view != null && shortcuts) it.send(c, view, info, connectedAt) },
+                        shortcuts = shortcuts, startsLine = settings.returnStartsLine && EnterRole.lineKey(info) != null, onSend = { if (view != null && shortcuts) it.send(c, view, info, connectedAt) },
                     ) }
                 }
             }

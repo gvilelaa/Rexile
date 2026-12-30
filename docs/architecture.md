@@ -192,6 +192,19 @@ Output, keys and frames never get there, and nothing runs to keep it.
 - **It's lost with the process.** Saving it would write to disk in the background and keep a diary of when the phone was used.
   The report says when the history began, which shows that Android ended the app.
 
+### When Return starts a line
+
+**Return Starts a New Line** swaps the two actions in Codex, Claude Code, OpenCode and Pi. A Return from the key bar or
+Android's keyboard whose role is `Send` goes out as `EnterRole.lineKey`, which is Ctrl+J in all four. It has no role, so
+the keyboard stays up. A key on the bar sends a plain Enter, which is a `Send` as always.
+
+- Only `TerminalView.pressReturn` and key events from Android's keyboard can become a line. An Enter in a suggested key,
+  someone's own shortcut, the composer, an answer or a hardware keyboard is what it says.
+- Bindings see Enter, not Ctrl+J, and they see it first.
+- Every other role keeps Enter: answers, passwords, chords and other programs. A menu without numbers looks like a message.
+  Ctrl+J does nothing in the ones that were tried, and the key that sends confirms them.
+- Before adding an agent, check the key in the program. Alt+Enter starts a line in three of these and sends in Pi.
+
 ## From bytes to pixels
 
 1. The data connection hands over bytes. Its queue is limited, so a slow phone slows the server down instead of filling

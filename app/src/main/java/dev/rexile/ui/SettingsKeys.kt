@@ -82,6 +82,8 @@ internal fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go
         ToggleRow("Open Keyboard Manually", s.manualKeyboard, "Tapping a terminal leaves the keyboard closed") { v -> set { it.copy(manualKeyboard = v) } }
         RowDivider()
         ToggleRow("Hide Keyboard After Sending", s.hideKeyboardAfterSend, "When you send a message or run a command") { v -> set { it.copy(hideKeyboardAfterSend = v) } }
+        RowDivider()
+        ToggleRow("Return Starts a New Line", s.returnStartsLine, "In Codex, Claude Code, OpenCode and Pi. The key bar gets a key that sends.") { v -> set { it.copy(returnStartsLine = v) } }
     }
     Group("Hardware keyboard") {
         SettingRow("Keyboard Shortcuts", "Find actions and key combinations from Rex and init.lua", onClick = { go("shortcuts") })

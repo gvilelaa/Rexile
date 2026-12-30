@@ -63,6 +63,7 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `TypeAheadTest` | What was typed during an outage arrives once and in order, or not at all when the prompt, the program or the pane has changed |
 | `HideKeyboardTest` | Which keys from the bar and the keyboard count as sending, that each arrives once, and that the keyboard folds only then. The device's keyboard has to open. |
 | `ReconnectionHistoryTest` | The history of two hosts through resumes, refusals, drops and trips to the background, and what Diagnostics shows, copies and clears. `captureHistory=true` takes screenshots. |
+| `ReturnKeyTest` | With **Return Starts a New Line** on, that two lines reach an agent as one message, and which keys still send. It uses stand-ins. `-e agents COMMAND` runs `COMMAND codex`, and so on, in the terminal instead. Give the agents an empty home and a local model that answers `REPLIED`. |
 | `NativeTerminalTest` | The terminal engine and its JNI bridge |
 | `TerminalInputTest` | Keyboards, corrections and drops |
 | `OnboardingTest` | Setup, permission refusal, switching SSH logins, choosing and removing SSH keys, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |

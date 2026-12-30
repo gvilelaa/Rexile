@@ -205,6 +205,8 @@ data class Settings(
     val keepKeyboardOpen: Boolean = true,
     val manualKeyboard: Boolean = false,
     val hideKeyboardAfterSend: Boolean = false,
+    /** Return on the screen starts a line in the agents that [dev.rexile.core.EnterRole.lineKey] knows. */
+    val returnStartsLine: Boolean = false,
     val keyRepeat: Boolean = true,
     val keyRepeatDelay: Int = 400,
     val keyRepeatInterval: Int = 40,

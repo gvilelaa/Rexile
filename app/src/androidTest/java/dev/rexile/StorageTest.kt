@@ -71,7 +71,7 @@ class StorageTest {
         Unit
     }
 
-    @Test fun hidingTheKeyboardIsAChoiceThatStays() = runBlocking {
+    @Test fun keyboardChoicesStay() = runBlocking {
         val root = File(context.cacheDir, UUID.randomUUID().toString())
         val app = object : ContextWrapper(context) { override fun getFilesDir() = root }
         val file = File(root, "store/settings.json")
@@ -81,10 +81,11 @@ class StorageTest {
             file.writeText("""{"defaults":3,"onboardingComplete":true,"keepKeyboardOpen":false}""")
             val store = AppStore(app)
             assertFalse(store.settings.value.hideKeyboardAfterSend)
-            store.updateSettings { it.copy(hideKeyboardAfterSend = true) }
-            file.awaitSaved { it.contains("\"hideKeyboardAfterSend\":true") }
+            assertFalse(store.settings.value.returnStartsLine)
+            store.updateSettings { it.copy(hideKeyboardAfterSend = true, returnStartsLine = true) }
+            file.awaitSaved { it.contains("\"hideKeyboardAfterSend\":true") && it.contains("\"returnStartsLine\":true") }
             val again = AppStore(app).settings.value
-            assertTrue(again.hideKeyboardAfterSend)
+            assertTrue(again.hideKeyboardAfterSend && again.returnStartsLine)
             assertFalse(again.keepKeyboardOpen)
         } finally {
             root.deleteRecursively()

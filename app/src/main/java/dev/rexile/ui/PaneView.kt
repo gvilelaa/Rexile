@@ -203,8 +203,8 @@ fun PaneView(
     val covered = LocalCovered.current
     var latest by remember(blockId) { mutableStateOf(true) }
     // Only the server knows that echo is off, so it's asked whenever that may have changed while the keyboard could be learning
-    // or would fold after a password.
-    val typing = focused && session.hub.renderer(blockId) == dev.rexile.core.TERMINAL && (settings.autocorrect || settings.hideKeyboardAfterSend) && WindowInsets.isImeVisible
+    // or Return would do something else after a password.
+    val typing = focused && session.hub.renderer(blockId) == dev.rexile.core.TERMINAL && (settings.autocorrect || settings.hideKeyboardAfterSend || settings.returnStartsLine) && WindowInsets.isImeVisible
     VisibleEffect(session, typing, stream) {
         if (typing && stream == StreamState.Live) try {
             session.output.whenQuiet(quietMs = 150, maxMs = 3_000, initially = true) {

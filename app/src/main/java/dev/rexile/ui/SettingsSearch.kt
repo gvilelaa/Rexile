@@ -82,6 +82,7 @@ internal val index = listOf(
     Found("Keep Keyboard Open", "keyboard", "composer reopen"),
     Found("Open Keyboard Manually", "keyboard", "tap"),
     Found("Hide Keyboard After Sending", "keyboard", "close dismiss enter return message prompt"),
+    Found("Return Starts a New Line", "keyboard", "enter send submit message prompt multiline newline agent"),
     Found("Suggested Keys", "keyboard", "context smart program key bar"),
     Found("Use Symbols in Key Bar", "keyboard", "labels icons names", "Use Symbols"),
     Found("Characters", "keyboard", "symbols special"),
