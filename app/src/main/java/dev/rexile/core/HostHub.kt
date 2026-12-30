@@ -1456,7 +1456,16 @@ class HostHub(
         LabelKind.Pane -> call("session.set_block_label") { put("session_id", sessionId); put("block_id", id); put("label", label) }
     }
 
-    suspend fun focusBlock(sessionId: String, blockId: String) = call("session.focus_block") { put("session_id", sessionId); put("block_id", blockId) }
+    /** Where this app last moved the focus. The server doesn't say whose move it was. */
+    @Volatile private var focusAsked: String? = null
+
+    /** Whether the focus came to [blockId] because this app asked for it. Good for one answer. */
+    internal fun ownFocus(blockId: String): Boolean = (focusAsked == blockId).also { if (it) focusAsked = null }
+
+    suspend fun focusBlock(sessionId: String, blockId: String): JsonObject {
+        focusAsked = blockId
+        return call("session.focus_block") { put("session_id", sessionId); put("block_id", blockId) }
+    }
 
     suspend fun zoom(sessionId: String, blockId: String, on: Boolean) =
         call("session.zoom_block") { put("session_id", sessionId); put("block_id", blockId); put("zoom", on) }

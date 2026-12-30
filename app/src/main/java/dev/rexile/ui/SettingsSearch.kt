@@ -73,6 +73,8 @@ internal val index = listOf(
     Found("Smooth Terminal Resizing", "terminal", "reflow resize preview wrap"),
     Found("Pinch", "terminal", "zoom gesture two fingers tab overview"),
     Found("Fit Terminals to This Screen", "terminal", "resize size scale desktop"),
+    Found("Follow the Computer’s Focus", "terminal", "watch view mirror observe pane active viewer"),
+    Found("Follow Tabs and Sessions Too", "terminal", "focus computer watch mirror switch"),
     Found("Prefer Generated Titles", "terminal", "tab names program folder shell"),
     Found("Keep Screen On While Working", "terminal", "awake sleep display timeout lock dim battery agent"),
     Found("Screen Time Limit", "terminal", "awake sleep display timeout minutes", "Time Limit"),

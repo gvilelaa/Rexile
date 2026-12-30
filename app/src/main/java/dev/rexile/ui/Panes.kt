@@ -289,7 +289,10 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
                             val title = if (!titled && (h.toPx() + lost) * r.h >= 96.dp.toPx()) 44.dp.toPx() else 0f
                             (lost * r.h - title).roundToInt()
                         }
-                    }, hooks = hooks, onFocus = ::show)
+                    }, hooks = hooks, onFocus = {
+                        // Android also moves the focus by itself, when the view that had it goes. Only a touch or a key means it.
+                        if (!settings.followFocus || c.following.idleMs(0) < 3_000) show()
+                    })
                 }
                 if (p.floating) Box(
                     Modifier.absoluteOffset(w * (r.x + r.w) - 40.dp, h * (r.y + r.h) - 40.dp).size(44.dp).semantics { contentDescription = "Resize window" }.drawBehind {

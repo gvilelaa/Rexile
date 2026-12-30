@@ -572,11 +572,18 @@ class TerminalSession(
 
     // ---- Input ----
 
+    /** When someone last typed here, by [android.os.SystemClock.uptimeMillis]. A floating keyboard shows in no other way. */
+    @Volatile var typedAt = 0L
+        private set
+
     /**
      * [prefix] holds the keys before this one, when it ends a sequence that a Lua function is bound to. False if the key
      * waits for the connection or isn't sent at all.
      */
-    fun key(e: KeyInput, prefix: List<String> = emptyList()): Boolean = hub.type(Typed.key(sessionId, blockId, e, prefix), ::shown)
+    fun key(e: KeyInput, prefix: List<String> = emptyList()): Boolean {
+        typedAt = android.os.SystemClock.uptimeMillis()
+        return hub.type(Typed.key(sessionId, blockId, e, prefix), ::shown)
+    }
 
     private fun shown(): Shown? {
         for (w in watchers) w.shown()?.let { return it }
@@ -615,6 +622,7 @@ class TerminalSession(
     }
 
     fun paste(text: String) {
+        typedAt = android.os.SystemClock.uptimeMillis()
         hub.type(Typed.paste(sessionId, blockId, text), ::shown)
     }
 

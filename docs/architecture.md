@@ -298,6 +298,20 @@ When a layout contains more panes than fit in the cache, wait for Compose to reg
 before evicting idle terminals. Recheck the limit when the last view releases a pane. A second window
 keeps its own reference so switching layouts in one window cannot evict the other window's terminal.
 
+### Following the computer
+
+A session has [one focus](protocol.md#focus) for all its clients. [`FocusTrail`](../app/src/main/java/dev/rexile/core/FocusTrail.kt)
+finds the pane to show from the layouts of the host on screen. Within a session the focus itself is enough, so a change
+missed offline is caught up. Another session counts only after its focus moves on a live connection, from a pane that’s
+still there, and not at this app’s request.
+
+[`FollowFocus`](../app/src/main/java/dev/rexile/ui/Following.kt) decides when to go. It never calls `focus_block`,
+`own_block` or `resize`, so it can’t start a loop between clients. Keep it that way: `switchTo` with `chosen = false`
+changes only this screen. A view or a pager that settles by itself isn’t a choice either, and must not move the focus.
+
+While following is on, panes start without a claim, even with **Fit Terminals to This Screen**. **Fit here** makes the one
+claim, and pauses following. Resuming gives it back.
+
 ## In the background
 
 Off screen, streams pause at once and only the control connection stays. With Keep Connected, a foreground service keeps

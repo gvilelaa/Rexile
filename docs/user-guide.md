@@ -77,6 +77,18 @@ inline images and animations (Kitty graphics).
 A terminal has one size at a time. While it's visible on the phone, Rexile takes the size back if another client opens
 it. Leave the terminal or put Rexile in the background to give the computer control again.
 
+### Following your computer
+
+Turn on **Settings > Terminal > Follow the Computer’s Focus** to go wherever the focus goes in the tab you have open.
+With **Follow Tabs and Sessions Too** the phone may also leave that tab. Terminals keep the computer’s size.
+
+- An eye over the terminal shows that it follows. Tap it for **Fit here**, which takes the size for this screen, or to stop.
+- The phone waits while the keyboard, the composer, a search, a selection or a menu is open, and while you read earlier
+  output. It goes 10 seconds after your last touch or key. **Go** doesn’t wait.
+- Going to another pane yourself, or tapping **Fit here**, pauses it until you tap **Resume**.
+- Rex has one focus for each session, whoever moves it. A second computer, a script and a swipe on another phone count
+  too. It doesn’t say which session a computer shows, so the phone changes sessions once the focus moves in the other one.
+
 ## Typing on a phone
 
 - **The key bar** can be rearranged in **Settings > Keyboard > Key Bar Layout**. Drag the joystick for an arrow, hold to

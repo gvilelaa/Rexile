@@ -25,7 +25,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -248,6 +250,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     fun open(hub: HostHub, sessionId: String, blockId: String) {
         val t = Screen.Terminal(hub.host.id, sessionId, blockId)
+        if (current != t) picked(hub, blockId)
         direction = 1
         while (stack.last() is Screen.Overview || stack.last() is Screen.Terminal) stack.removeAt(stack.lastIndex)
         stack.add(t)
@@ -255,15 +258,47 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         remember(t)
     }
 
-    /** Switches panes in place, without growing the back stack. */
-    fun switchTo(blockId: String, sessionId: String? = null, towards: Int = 1) {
+    /** Switches panes in place, without growing the back stack. [chosen] is false when nobody asked for it here. */
+    fun switchTo(blockId: String, sessionId: String? = null, towards: Int = 1, chosen: Boolean = true) {
         val t = current as? Screen.Terminal ?: return
         if (t.blockId == blockId && (sessionId == null || t.sessionId == sessionId)) return
+        if (chosen) graph.hub(t.hostId)?.let { picked(it, blockId) }
         direction = towards
         val next = t.copy(blockId = blockId, sessionId = sessionId ?: t.sessionId)
         stack[stack.lastIndex] = next
         graph.hub(t.hostId)?.markRead(blockId)
         remember(next)
+    }
+
+    // ---- Following the computer ----
+
+    val following = Following()
+
+    init {
+        // Turning it on again starts afresh.
+        scope.launch { graph.settings.map { it.followFocus }.distinctUntilChanged().collect { following.paused = false } }
+    }
+
+    /** Whether something over the terminal is about the pane that it was opened on. */
+    internal val asking get() = palette != null || arranging || rename != null || details != null || handoff != null || confirm != null ||
+        ask != null || picking != null || newSessionOn != null || keyHint != null
+
+    /** Whoever picks another pane than the one in focus wants to stay there. */
+    private fun picked(hub: HostHub, blockId: String) {
+        val s = graph.settings.value
+        if (!s.followFocus) return
+        val views = hub.state.value.views
+        following.paused = following.trail(hub).target(views, blockId, s.followTabs)?.blockId != blockId
+    }
+
+    fun resumeFollowing() { following.paused = false }
+
+    /** Moves along with the focus. It tells the server nothing, or two devices could chase each other. */
+    internal fun goAlong(from: Screen.Terminal, to: PanePlace) {
+        // Someone may have gone elsewhere in the same moment, even to another host, which has no such pane.
+        if (current != from || following.paused) return
+        val panes = graph.hub(from.hostId)?.state?.value?.views?.get(to.sessionId)?.let(::panesOf)?.map { it.blockId } ?: return
+        if (to.blockId in panes) switchTo(to.blockId, to.sessionId, if (panes.indexOf(to.blockId) < panes.indexOf(from.blockId)) -1 else 1, chosen = false)
     }
 
     /** Panes in the order they were visited, as a browser keeps its pages. */
@@ -535,7 +570,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
 
     private fun leave(hub: HostHub, blockId: String, next: String?) {
         val t = current as? Screen.Terminal
-        if (t?.hostId == hub.host.id && t.blockId == blockId) if (next != null) switchTo(next) else back()
+        if (t?.hostId == hub.host.id && t.blockId == blockId) if (next != null) switchTo(next, chosen = false) else back()
         drafts.remove(hub.host.id to blockId)
         graph.closeTerminal(hub.host.id, blockId)
     }
@@ -971,6 +1006,7 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
                 keepSize(p.hub, p.pane.blockId, on)
                 toast(if (on) "This pane keeps its size" else "This pane shrinks for the keyboard")
             })
+            add("client.following.resume", "Resume Following", "Go to", "computer focus watch", { following.paused && current is Screen.Terminal }) { resumeFollowing() }
             add("pane.handoff", "Hand Off to Another Device…", "Pane", "mac move send", inTerminal) { handoff = current as? Screen.Terminal }
             add("pane.copy_id", "Copy Block ID", "Pane", "identifier target agent", inTerminal, run = at { copy(it.pane.blockId) })
             add("pane.close", "Close Pane", "Pane", "kill", inTerminal, run = at { closePane(it.hub, it.session.id, it.pane.blockId) })

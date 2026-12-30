@@ -598,6 +598,9 @@ class Graph(private val app: Application) {
         }
     }
 
+    /** When someone last typed into a terminal here, or 0. */
+    internal fun typedAt(hub: HostHub, blockId: String): Long = open[hub.host.id to blockId]?.typedAt ?: 0L
+
     fun closeTerminal(hostId: String, blockId: String) {
         open.remove(hostId to blockId)?.close()
     }

@@ -29,6 +29,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Turn on **Return Starts a New Line** in **Settings > Keyboard** to write several lines to Codex, Claude Code, OpenCode and Pi. The key bar gets a key that sends.
 - **Hide Key Bar** in **Settings > Keyboard** gives the key bar’s row to the terminal while a hardware keyboard is connected. A button brings it back.
 - Choose in **Pane details** whether a pane keeps its size when the keyboard opens. The view then moves to the prompt, and the program isn’t resized.
+- Follow the pane in focus on your computer, without taking over its size. Turn it on in **Settings > Terminal**, and choose there whether it may also change tabs and sessions.
 - **Keep Screen On While Working** in **Settings > Terminal** keeps the screen on while an agent or program in view is busy, for up to 5, 15 or 30 minutes after your last touch. Off by default.
 - Import several SSH keys and choose which ones each host gets. Removing a key says which hosts sign in with it. Existing logins keep working.
 - When an SSH login works but Rex isn’t running, Rexile offers to start it, once or always for that host. It no longer starts a temporary server without asking, and it says when Rex is missing, out of bounds or not at the path in the address.

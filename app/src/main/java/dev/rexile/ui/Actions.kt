@@ -148,6 +148,8 @@ internal class SettingActions(private val get: () -> Settings, private val set: 
         choice("terminal.cursor.shader", "Cursor Shader", "trail warp comet blaze rainbow", named<CursorTrail>().filter { it.second != CursorTrail.Off }, { if (it.cursorTrail == CursorTrail.Off) it.lastTrail else it.cursorTrail }) { s, v -> s.withTrail(v) }
         toggle("terminal.resizing.smooth", "Smooth Terminal Resizing", "resize reflow preview", { it.smoothResize }) { s, v -> s.copy(smoothResize = v) }
         toggle("terminal.scrolling.smooth", "Smooth Scrolling", "pixel history", { it.smoothScroll }) { s, v -> s.copy(smoothScroll = v) }
+        toggle("terminal.following.focus", "Follow the Computer’s Focus", "watch mirror pane viewer", { it.followFocus }) { s, v -> s.copy(followFocus = v) }
+        toggle("terminal.following.tabs", "Follow Tabs and Sessions Too", "watch mirror computer focus", { it.followTabs }) { s, v -> s.copy(followTabs = v) }
         toggle("terminal.titles.prefer_generated", "Prefer Generated Titles", "tab names program", { it.generatedTitles }) { s, v -> s.copy(generatedTitles = v) }
         toggle("developer.mode.enabled", "Developer Mode", "debug", { it.developerMode }) { s, v -> s.copy(developerMode = v) }
         toggle("keyboard.on_screen.autocorrect", "Autocorrect", "keyboard predict", { it.autocorrect }) { s, v -> s.copy(autocorrect = v) }

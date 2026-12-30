@@ -5,7 +5,7 @@ with Rex 1.0.1 (API 31) and 1.1.0-preview.4 (API 69). Check the negotiated revis
 **Settings > Developer > Diagnostics** and compare it with the [compatibility matrix](compatibility.md).
 
 [File transfers](#rexdatabytesv1) · [Tunnels](#tunnels) · [Terminal streams](#terminal-streams) ·
-[Agent status](#status-and-progress) · [Prompts](#prompts)
+[Focus](#focus) · [Agent status](#status-and-progress) · [Prompts](#prompts)
 
 ## Negotiation and blocks
 
@@ -116,6 +116,19 @@ the transfer, including on cancellation. The phone shares or saves the archive w
   `total`, and `blob_read` can then read only the end.
 - `format` as text leaves out empty rows at the bottom. As `vt` it has all of them, and `extra_cursor` ends it with
   the cursor's position. Together they tell one screen from another with the same words. Checked on revision 31 only.
+
+## Focus
+
+Checked with two clients on Rex 1.0.1 (API 31).
+
+- The focus belongs to the session, not to a client. `session.view` has it as `active_window_id` and each window’s
+  `focused_block_id`. A window keeps its own while another one is active.
+- Every move raises the revision and sends `session_view_changed`, after `active_window_changed` if the window changed.
+  Focusing the block that has it already does nothing. Neither do `focus` events sent to a block.
+- Nothing says who moved it. The client that did gets the same events as the others. When the focused pane closes, the
+  focus moves too, and only the missing pane tells that apart.
+- Nothing says which session a client is showing. `session_ids` in `client.list` has all that it attached to, and
+  claiming blocks that a client owns already sends no event.
 
 ## Status and progress
 

@@ -227,6 +227,7 @@ private fun settingIcon(name: String): ImageVector = when {
     "resizing" in name -> Glyphs.Zoom
     "scrolling" in name -> Glyphs.UpDown
     "titles" in name -> Glyphs.Tag
+    "following" in name -> Glyphs.Eye
     "developer" in name -> Glyphs.Code
     "haptics" in name -> Glyphs.Vibrate
     "repeat" in name -> Glyphs.RotateCcw

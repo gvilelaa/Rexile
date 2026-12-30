@@ -5,6 +5,7 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
@@ -44,7 +45,9 @@ import dev.rexile.core.*
 import dev.rexile.term.Fonts
 import dev.rexile.term.TerminalView
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 class PaneHooks(
@@ -97,15 +100,24 @@ internal fun PanePager(c: Controller, hub: HostHub, sessionId: String, s: Sessio
     val ids = panes.map { it.blockId }
     val now by rememberUpdatedState(ids to current)
     val motion = animated()
+    // Whether a finger moved the pages last.
+    val swiped = remember { BooleanArray(1) }
     LaunchedEffect(ids, current) {
         if (pager.currentPage == index && !pager.isScrollInProgress || pager.targetPage == index && pager.isScrollInProgress) return@LaunchedEffect
+        swiped[0] = false
         if (motion && abs(pager.currentPage - index) == 1) pager.animateScrollToPage(index, animationSpec = Motion.size()) else pager.scrollToPage(index)
     }
     LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+        launch { pager.interactionSource.interactions.collect { if (it is DragInteraction.Start) swiped[0] = true } }
+        snapshotFlow { pager.settledPage }.drop(1).collectLatest { page ->
             val (all, shown) = now
-            val id = all.getOrNull(page) ?: return@collect
-            if (id == shown || shown == null) return@collect
+            val id = all.getOrNull(page) ?: return@collectLatest
+            if (id == shown || shown == null) return@collectLatest
+            // On its way to a pane it can seem to rest on another, when the way there changes. That isn't a choice.
+            if (!swiped[0]) {
+                delay(300)
+                if (pager.isScrollInProgress || id == now.second) return@collectLatest
+            }
             c.switchTo(id, towards = if (page > all.indexOf(shown)) 1 else -1)
             c.attempt { hub.focusBlock(sessionId, id) }
         }
@@ -198,7 +210,9 @@ fun PaneView(
         HubLink(state.link, state.error, pane?.owner, asking, pane == null, state.connectedAt)
     }
     val fonts = remember(settings.font) { Fonts.load(context, c.graph.store.fontDir, settings.font) }
-    var fit by remember(blockId) { mutableStateOf(settings.resizeOnOpen) }
+    // Someone who follows the computer looks on. Nothing takes its size from it but a tap on Fit here.
+    var fit by remember(blockId) { mutableStateOf(settings.resizeOnOpen && !settings.followFocus) }
+    val viewing = settings.followFocus && !fit
     val owner = st.owner
     val elsewhere = owner != null && owner != hub.clientId && !(fit && holding)
     val view = remember(blockId) { TerminalView(context) }
@@ -236,6 +250,12 @@ fun PaneView(
         val mine = fit && holding
         if (mine) session.hold(view, true) else session.hold(view, false, 12_000)
         onStopOrDispose { if (mine) session.hold(view, false, 5_000) }
+    }
+    LaunchedEffect(session, settings.followFocus && !c.following.paused) {
+        if (settings.followFocus && !c.following.paused && fit) {
+            fit = false
+            session.hold(view, false)
+        }
     }
     LaunchedEffect(focused, view) { if (focused) { calls.onView(blockId, view); view.requestFocus() } }
     VisibleEffect(session) {
@@ -288,7 +308,7 @@ fun PaneView(
                     v.constrained = constrained
                     v.configure(settings, theme, fonts)
                     v.attach(session)
-                    v.fitted = !elsewhere
+                    v.fitted = !elsewhere && !viewing
                     v.steady = steady
                 },
                 modifier = Modifier.fillMaxSize().semantics { contentDescription = "Terminal" }.layout { m, limits ->
@@ -310,7 +330,8 @@ fun PaneView(
                     layout(p.width, p.height) { if (pale.value == 1f) p.place(0, 0) else p.placeWithLayer(0, 0) { alpha = pale.value } }
                 },
             )
-            Elsewhere(elsewhere && holding && stream == StreamState.Live, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 12.dp, end = 12.dp)) { fit = true }
+            if (settings.followFocus) FollowPill(c, hub, focused && holding && stream == StreamState.Live, viewing, { fit = true; c.following.paused = true }, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 12.dp, end = 12.dp))
+            else Elsewhere(elsewhere && holding && stream == StreamState.Live, Modifier.align(Alignment.TopCenter).padding(top = 8.dp, start = 12.dp, end = 12.dp)) { fit = true }
             PaneState(
                 c, hub, session, stream, st.link, native != null, st.gone, failed, error ?: st.error.takeIf { st.link == LinkState.Failed }, small, { session.retry(); if (st.link == LinkState.Failed) hub.restart() else hub.nudge() },
                 { c.newTab(hub, sessionId, hub.state.value.blocks[blockId]?.run { process?.cwd ?: pwd }) }, { c.closePane(hub, sessionId, blockId) },

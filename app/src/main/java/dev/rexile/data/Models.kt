@@ -200,6 +200,10 @@ data class Settings(
     val smoothScroll: Boolean = true,
     val pinch: PinchPref = PinchPref.TextSize,
     val resizeOnOpen: Boolean = true,
+    /** Go to the pane in focus on the computer, within the tab on screen. Terminals then keep the computer's size. */
+    val followFocus: Boolean = false,
+    /** Whether following may also change the tab and the session. */
+    val followTabs: Boolean = false,
     val generatedTitles: Boolean = true,
     /** Keep the screen on while a program in view works, for at most [screenOnMinutes] since the last touch. */
     val keepScreenOn: Boolean = false,

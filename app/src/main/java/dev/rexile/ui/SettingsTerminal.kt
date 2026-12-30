@@ -111,7 +111,15 @@ private fun TerminalRows(c: Controller, s: Settings, set: ((Settings) -> Setting
         RowDivider()
         ToggleRow("Smooth Terminal Resizing", s.smoothResize, "Preview wrapped text while the server catches up") { v -> set { it.copy(smoothResize = v) } }
         RowDivider()
-        ToggleRow("Fit Terminals to This Screen", s.resizeOnOpen, "When off, keeps the desktop’s size and scales it down") { v -> set { it.copy(resizeOnOpen = v) } }
+        ToggleRow("Fit Terminals to This Screen", s.resizeOnOpen, if (s.followFocus) "While following, only when you tap Fit here" else "When off, keeps the desktop’s size and scales it down") { v -> set { it.copy(resizeOnOpen = v) } }
+    }
+    Group("Following", "It waits while you type, select or read back, and pauses when you go to another pane.") {
+        ToggleRow("Follow the Computer’s Focus", s.followFocus, "Go to the pane in use there, at the size it has") { v -> set { it.copy(followFocus = v) } }
+        SearchHint(s.followFocus, "Follow the Computer’s Focus", "Follow Tabs and Sessions Too")
+        Reveal(s.followFocus) {
+            RowDivider()
+            ToggleRow("Follow Tabs and Sessions Too", s.followTabs, "When off, stays in the tab you opened") { v -> set { it.copy(followTabs = v) } }
+        }
     }
     Group("Titles") {
         ToggleRow("Prefer Generated Titles", s.generatedTitles, "Show the program and its folder instead of shell titles") { v -> set { it.copy(generatedTitles = v) } }

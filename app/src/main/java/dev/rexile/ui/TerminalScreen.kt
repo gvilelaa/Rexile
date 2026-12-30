@@ -112,7 +112,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     // The block ID survives a transfer to another session, but requests must use its new session.
     LaunchedEffect(at, found?.first?.id) {
         val sid = found?.first?.id
-        if (sid != null && sid != at.sessionId && c.current == at) c.switchTo(at.blockId, sid)
+        if (sid != null && sid != at.sessionId && c.current == at) c.switchTo(at.blockId, sid, chosen = false)
     }
     // Something closed this pane elsewhere, such as "exit" typed in the shell.
     LaunchedEffect(found == null, st.link) {
@@ -122,7 +122,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                 val s = hub.state.value.views[at.sessionId]
                 val next = s?.tabs?.firstNotNullOfOrNull { it.primary }
                 c.graph.closeTerminal(at.hostId, at.blockId)
-                if (next != null) c.switchTo(next.blockId) else c.back()
+                if (next != null) c.switchTo(next.blockId, chosen = false) else c.back()
             }
         }
     }
@@ -192,6 +192,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
             else if (found != null) c.say("Choose a shell for the shared message.")
         }
     }
+    FollowFocus(c, hub, busy = keyboardUp || composer != null || finding || readingHistory) { active?.hasSelection == true }
     LaunchedEffect(zoom) { if (zoom != null) { delay(700); zoom = null } }
 
     val session = found?.first

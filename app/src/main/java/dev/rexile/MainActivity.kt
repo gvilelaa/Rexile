@@ -113,6 +113,7 @@ open class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        controller.following.touched()
         if (e.actionMasked == MotionEvent.ACTION_DOWN) curtain.run { touched = Offset(e.x, e.y); touchedAt = SystemClock.uptimeMillis() }
         return super.dispatchTouchEvent(e)
     }
@@ -133,6 +134,7 @@ open class MainActivity : ComponentActivity() {
     override fun onUserInteraction() {
         super.onUserInteraction()
         controller.attention.here()
+        controller.following.touched()
     }
 
     override fun onStart() {
