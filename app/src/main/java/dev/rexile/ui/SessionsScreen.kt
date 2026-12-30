@@ -267,7 +267,8 @@ fun SessionsScreen(c: Controller, selected: Screen.Terminal? = null, modifier: M
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val end = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         val barHeight = if (controls == 0) end + 82.dp else with(density) { controls.toDp() }
-        val cutout = WindowInsets.displayCutout.asPaddingValues()
+        // With three buttons the navigation bar of a phone on its side is at a side too.
+        val sides = WindowInsets.displayCutout.union(WindowInsets.navigationBars).asPaddingValues()
         val dir = LocalLayoutDirection.current
         // Lines stay readable on a phone that's held sideways.
         val side = maxOf(16.dp, (maxWidth - 720.dp) / 2)
@@ -305,7 +306,7 @@ fun SessionsScreen(c: Controller, selected: Screen.Terminal? = null, modifier: M
         PullHead(pull, Modifier.padding(top = top))
         LazyColumn(
             Modifier.fillMaxSize().nestedScroll(pull).graphicsLayer { translationY = pull.at }, list,
-            contentPadding = PaddingValues(start = maxOf(side, cutout.calculateStartPadding(dir) + 8.dp), end = maxOf(side, cutout.calculateEndPadding(dir) + 8.dp), top = if (maxHeight < 480.dp) top else top + 8.dp, bottom = barHeight + 20.dp),
+            contentPadding = PaddingValues(start = maxOf(side, sides.calculateStartPadding(dir) + 8.dp), end = maxOf(side, sides.calculateEndPadding(dir) + 8.dp), top = if (maxHeight < 480.dp) top else top + 8.dp, bottom = barHeight + 20.dp),
         ) {
             item("title", "title") {
                 if (find.searching) {
