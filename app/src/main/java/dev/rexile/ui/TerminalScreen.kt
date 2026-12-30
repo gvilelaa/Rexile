@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.PlatformTextInputInterceptor
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -90,12 +91,24 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     var background by remember { mutableIntStateOf(theme.background) }
     var writing by remember(hub) { mutableStateOf<PaneInput?>(null) }
     var zoom by remember { mutableStateOf<Float?>(null) }
+    val spare = settings.hideKeyBar && hasSettledKeyboard()
+    // Next to a hardware keyboard, the one on the screen may be no more than a strip of tools.
+    val strip = with(LocalDensity.current) { if (spare) 120.dp.roundToPx() else 0 }
     // Where the keyboard is going, not where it is, so that what changes with it moves along.
-    val keyboardUp = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > 0
+    val keyboardUp = WindowInsets.imeAnimationTarget.getBottom(LocalDensity.current) > strip
     val ink = remember(background) { Ink(Color(background)) }
+    // The keyboard on the screen can't press Ctrl or Escape, so the bar always comes along with it.
+    val bare = spare && !c.keyBarAsked
+    val barHidden = bare && !keyboardUp
 
     StatusBarStyle(c, ink.dark, active = !embedded)
     LaunchedEffect(theme) { background = theme.background }
+    LaunchedEffect(spare) {
+        c.keyBarSpare = spare
+        if (!spare) c.keyBarAsked = false
+    }
+    // A latch that nothing shows would change the next key of the hardware keyboard.
+    LaunchedEffect(barHidden, active) { if (barHidden) active?.mods?.release() }
     // The block ID survives a transfer to another session, but requests must use its new session.
     LaunchedEffect(at, found?.first?.id) {
         val sid = found?.first?.id
@@ -213,19 +226,23 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
     val bottom = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
     // A phone on its side has no height to spare, so the dock joins the header.
     val low = roomHeight() < 480.dp
-    val slot = !low && (!keyboardUp || settings.suggestedKeys)
     val density = LocalDensity.current
     val header = remember(density) { intArrayOf(with(density) { 55.dp.roundToPx() }) }
-    with(density) {
-        covered.counted = (KEY_ROW + if (slot) SLOT else 0).dp.roundToPx()
-        covered.folded = (KEY_ROW + if (low) 0 else SLOT).dp.roundToPx() - covered.counted + if (low && keyboardUp) header[0] else 0
+    // A keyboard that starts to move is laid out once before anything here is composed for it, so the layout asks again.
+    val reserve: Density.(Int) -> Unit = { keyboard ->
+        val up = keyboard > strip
+        val slot = !low && (!up || settings.suggestedKeys)
+        covered.counted = ((if (bare && !up) 0 else KEY_ROW) + if (slot) SLOT else 0).dp.roundToPx()
+        covered.folded = ((if (bare) 0 else KEY_ROW) + if (low) 0 else SLOT).dp.roundToPx() - covered.counted + if (low && up) header[0] else 0
+        covered.leaving = if (bare && !up && composer == null && !finding) covered.height.coerceAtLeast(0) else 0
     }
     val info = st.blocks[at.blockId]
-    val dock: (@Composable () -> Unit)? = if (session == null) null else { { Dock(c, hub, st, session, at.blockId, ink, settings.generatedTitles, low) } }
+    val bar = if (spare && !keyboardUp) BarSwitch(c.keyBarAsked) { c.keyBarAsked = !c.keyBarAsked; active?.requestFocus() } else null
+    val dock: (@Composable () -> Unit)? = if (session == null) null else { { Dock(c, hub, st, session, at.blockId, ink, settings.generatedTitles, low, bar) } }
     Column(Modifier.fillMaxSize().background(ink.back).statusBarsPadding().windowInsetsPadding(bottom).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))) {
         // With a keyboard as well, there's room for a few lines of text and the keys.
         if (!low || !keyboardUp) Box(Modifier.onSizeChanged { header[0] = it.height }) {
-            TerminalHeader(c, hub, st, at, session, tab, found?.third, ink, embedded, dock.takeIf { low })
+            TerminalHeader(c, hub, st, at, session, tab, found?.third, ink, embedded, dock.takeIf { low }, bar.takeIf { low })
         }
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
             val wide = maxWidth >= 600.dp && (tab?.panes?.size ?: 1) > 1 && tab?.zoomedBlock == null
@@ -250,11 +267,11 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                 }
             }
             if (!wide) PaneMap(tab, at.blockId, ink, Modifier.align(Alignment.TopEnd).padding(10.dp))
-            Tips(c, settings, active != null && maxHeight >= 180.dp && !readingHistory && composer == null && !finding && c.keyHint == null && info?.status?.state != ActivityState.Blocked, zoom != null, Modifier.align(Alignment.BottomCenter))
+            Tips(c, settings, active != null && !barHidden && maxHeight >= 180.dp && !readingHistory && composer == null && !finding && c.keyHint == null && info?.status?.state != ActivityState.Blocked, zoom != null, Modifier.align(Alignment.BottomCenter))
             SizeHud(zoom, Modifier.align(Alignment.Center))
             KeyHint(c.keyHint?.first, c.keyHint?.second, Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) { c.leaveMode() }
         }
-        TerminalControls(covered, settings.incognito || info?.status?.kind == "auth") {
+        TerminalControls(covered, reserve, settings.incognito || info?.status?.kind == "auth") {
             val draft = composer
             if (draft != null) key(draft) {
                 Composer(c, hub, at.sessionId, at.blockId, draft, editing, onEditing = { editing = it }, onSent = {
@@ -299,7 +316,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
                         onComposer = { if (composer == null) compose() else closeComposer() }, onPalette = { c.palette = PalettePage.Commands },
                         onOwnKeys = { ownKeys = Suggestions.id(info) to Programs.find(info).name.ifEmpty { "this program" } }, low = low, dock = dock.takeIf { !low },
                         hasDraft = draft == null && c.drafts[draftKey]?.let { it.field.text.isNotEmpty() || it.files.isNotEmpty() } == true,
-                        shortcuts = shortcuts, startsLine = settings.returnStartsLine && EnterRole.lineKey(info) != null, onSend = { if (view != null && shortcuts) it.send(c, view, info, connectedAt) },
+                        shortcuts = shortcuts, startsLine = settings.returnStartsLine && EnterRole.lineKey(info) != null, hidden = barHidden, onSend = { if (view != null && shortcuts) it.send(c, view, info, connectedAt) },
                     ) }
                 }
             }
@@ -312,7 +329,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
 /** The composer and search field share the terminal's request to keep typing out of the keyboard's dictionary. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun TerminalControls(covered: Covered, incognito: Boolean, content: @Composable ColumnScope.() -> Unit) {
+private fun TerminalControls(covered: Covered, reserve: Density.(keyboard: Int) -> Unit, incognito: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val interceptor = remember(incognito) {
         PlatformTextInputInterceptor { request, next ->
             if (!incognito) next.startInputMethod(request)
@@ -324,11 +341,13 @@ private fun TerminalControls(covered: Covered, incognito: Boolean, content: @Com
             }
         }
     }
+    val target = WindowInsets.imeAnimationTarget
     InterceptPlatformTextInput(interceptor) {
         // Measured before the terminals above it, which read this in the same pass.
         Column(Modifier.fillMaxWidth().layout { m, limits ->
             val p = m.measure(limits)
             covered.taken = p.height
+            reserve(target.getBottom(this))
             layout(p.width, p.height) { p.place(0, 0) }
         }, content = content)
     }

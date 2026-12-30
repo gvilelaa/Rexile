@@ -212,6 +212,8 @@ data class Settings(
     val hideKeyboardAfterSend: Boolean = false,
     /** Return on the screen starts a line in the agents that [dev.rexile.core.EnterRole.lineKey] knows. */
     val returnStartsLine: Boolean = false,
+    /** Leaves the key bar out while a hardware keyboard is there and the one on the screen isn't. */
+    val hideKeyBar: Boolean = false,
     val keyRepeat: Boolean = true,
     val keyRepeatDelay: Int = 400,
     val keyRepeatInterval: Int = 40,

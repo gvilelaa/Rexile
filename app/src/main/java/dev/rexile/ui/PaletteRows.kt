@@ -182,7 +182,7 @@ internal fun iconFor(name: String, category: String, command: ImageVector): Pale
     "client.scroll.bottom" -> sign(Glyphs.ToEnd)
     "$TERMINAL.clear" -> sign(Glyphs.Eraser)
     "$TERMINAL.reset", "client.font.reset" -> sign(Glyphs.RotateCcw)
-    "client.keyboard.show", "client.settings.keyboard", "client.block.shortcuts" -> sign(Glyphs.Keyboard)
+    "client.keyboard.show", "client.key_bar.show", "client.key_bar.hide", "client.settings.keyboard", "client.block.shortcuts" -> sign(Glyphs.Keyboard)
     "client.settings.shortcuts" -> sign(Glyphs.Command)
     "client.keyboard.hide" -> sign(Glyphs.KeyboardHide)
     "session.new" -> sign(Glyphs.PlusCircle)

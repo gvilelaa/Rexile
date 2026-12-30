@@ -43,6 +43,13 @@ private fun acts(c: Controller, hub: HostHub, pane: Pane?, info: BlockInfo?, pal
             Act("Arrange", Glyphs.Panels) { c.arranging = true },
         ),
         listOf(
+            // What the key bar holds, for as long as a hardware keyboard has its place.
+            if (!c.keyBarSpare) emptyList() else if (c.keyBarAsked) listOf(act("Hide key bar", Glyphs.KeyboardHide, "client.key_bar.hide")) else listOfNotNull(
+                act("Show key bar", Glyphs.Keyboard, "client.key_bar.show", "Until the keyboard disconnects"),
+                act("Paste", Glyphs.Paste, "pane.paste"),
+                if (shell) act("Insert photo…", Glyphs.Image, "pane.insert_photo") else null,
+                if (shell) act("Insert file…", Glyphs.File, "pane.insert_file") else null,
+            ),
             listOfNotNull(
                 Act("Command palette…", palette, "Everything Rexile can do") { c.palette = PalettePage.Commands },
                 if (pane?.flavor == BROWSER_FLAVOR || pane?.flavor == VIEWER_FLAVOR) act("Block shortcuts…", Glyphs.Keyboard, "client.block.shortcuts") else null,

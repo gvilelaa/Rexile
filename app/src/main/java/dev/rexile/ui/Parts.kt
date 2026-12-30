@@ -46,6 +46,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.rexile.core.ActivityState
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 // ---- Sheets and dialogs ----
@@ -389,6 +390,21 @@ internal fun Badge(icon: ImageVector, tint: Color = rx.accent, back: Color = rx.
 /** Whether someone has keys to press. Without them, the shortcuts next to the names of commands say nothing. */
 @Composable
 internal fun hasKeyboard(): Boolean = LocalConfiguration.current.run { keyboard == android.content.res.Configuration.KEYBOARD_QWERTY && hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_YES }
+
+/**
+ * [hasKeyboard], and for a moment after it goes. A wireless one can come and go a few times while it connects. It counts
+ * at once when it comes, because Android closes the keyboard on the screen then, and both make one change.
+ */
+@Composable
+internal fun hasSettledKeyboard(): Boolean {
+    val now = hasKeyboard()
+    var lasting by remember { mutableStateOf(now) }
+    LaunchedEffect(now) {
+        if (!now) delay(500)
+        lasting = now
+    }
+    return now || lasting
+}
 
 /** A soft light that breathes twice around something that has just come to need an answer, and then rests. */
 @Composable

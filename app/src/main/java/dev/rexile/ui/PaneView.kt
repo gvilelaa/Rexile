@@ -69,6 +69,9 @@ internal class Covered {
 
     /** Height that the header and the row over the keys give up while the keyboard is open. */
     var folded = 0
+
+    /** Height that a key bar on its way out has yet to give back. */
+    var leaving = 0
 }
 
 internal val LocalCovered = compositionLocalOf<Covered?> { null }
@@ -298,7 +301,7 @@ fun PaneView(
                     } else {
                         // The panes of a split make room for the composer.
                         view.covered = (covered?.height?.takeUnless { small } ?: 0) + foot[0]
-                        val slide = over(ime) - over(target)
+                        val slide = over(ime) - over(target) + if (small) covered?.leaving ?: 0 else 0
                         // A pane of a split gets back only its share. Counting on all of it would ask for a wrong size first.
                         view.planHeight(if (slide > 0) share(slide).coerceAtLeast(1) else slide)
                     }

@@ -155,6 +155,7 @@ internal class SettingActions(private val get: () -> Settings, private val set: 
         toggle("keyboard.on_screen.open_manually", "Open Keyboard Manually", "tap", { it.manualKeyboard }) { s, v -> s.copy(manualKeyboard = v) }
         toggle("keyboard.on_screen.hide_after_send", "Hide Keyboard After Sending", "close enter return", { it.hideKeyboardAfterSend }) { s, v -> s.copy(hideKeyboardAfterSend = v) }
         toggle("keyboard.on_screen.return_starts_line", "Return Starts a New Line", "enter send message newline agent", { it.returnStartsLine }) { s, v -> s.copy(returnStartsLine = v) }
+        toggle("keyboard.hardware.hide_key_bar", "Hide Key Bar with Hardware Keyboard", "bluetooth external room", { it.hideKeyBar }) { s, v -> s.copy(hideKeyBar = v) }
         toggle("keyboard.hardware.key_repeat", "Hardware Key Repeat", "hold bluetooth", { it.keyRepeat }) { s, v -> s.copy(keyRepeat = v) }
         number("keyboard.hardware.repeat_delay", "Hardware Key Repeat Delay", "hold milliseconds", 150f..1000f, 50f, { it.keyRepeatDelay.toFloat() }) { s, v -> s.copy(keyRepeatDelay = v.toInt()) }
         number("keyboard.hardware.repeat_interval", "Hardware Key Repeat Interval", "hold milliseconds", 15f..200f, 5f, { it.keyRepeatInterval.toFloat() }) { s, v -> s.copy(keyRepeatInterval = v.toInt()) }

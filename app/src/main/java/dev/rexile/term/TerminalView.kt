@@ -76,6 +76,13 @@ class StickyMods {
         onChange?.invoke()
     }
 
+    /** Lets go of all of them, for when there's nothing left on screen that shows them. */
+    fun release() {
+        if (!any) return
+        holds.fill(Hold.Off)
+        onChange?.invoke()
+    }
+
     /** Ctrl, Alt and Shift for the key being sent. */
     fun take(): Triple<Boolean, Boolean, Boolean> {
         val t = Triple(ctrl, alt, shift)

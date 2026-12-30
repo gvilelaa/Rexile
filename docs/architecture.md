@@ -262,6 +262,12 @@ wherever a finger moved them until someone types.
 The choice only changes the size this screen would ask for. Ownership is separate: `hold` claims a block, and
 `setGrid` sends nothing for a block that this app doesn't own.
 
+**Hide Key Bar** takes the row of keys out of both sums, so the grid is asked for its new size once, before the row has
+finished sliding. The row counts as hidden for as long as a keyboard is connected, even while the one on the screen brings
+it back, so a steady pane doesn't notice that one here either. `Configuration` says whether there's a keyboard, as for the
+shortcuts in menus. One that goes counts for half a second more, because wireless ones come and go while they connect. It
+can't tell a keyboard from a mouse receiver or a scanner that claims to be one, so hiding is a choice and undone in a tap.
+
 Battery Saver and severe thermal pressure pause decorative motion, double the interval for overview
 previews and target about 30 frames per second for continuous output. The view reserves the next
 redraw before accepting another notification from the decoder. Touch and keyboard input still request

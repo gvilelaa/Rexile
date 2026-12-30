@@ -88,6 +88,8 @@ internal fun KeyboardPage(s: Settings, set: ((Settings) -> Settings) -> Unit, go
     Group("Hardware keyboard") {
         SettingRow("Keyboard Shortcuts", "Find actions and key combinations from Rex and init.lua", onClick = { go("shortcuts") })
         RowDivider()
+        ToggleRow("Hide Key Bar", s.hideKeyBar, "When a keyboard is connected and the on-screen one is closed. A button brings it back.") { v -> set { it.copy(hideKeyBar = v) } }
+        RowDivider()
         ToggleRow("Key Repeat", s.keyRepeat) { v -> set { it.copy(keyRepeat = v) } }
         SearchHint(s.keyRepeat, "Key Repeat", "Delay Until Repeat", "Key Repeat Interval", "Repeat Held Letters")
         Reveal(s.keyRepeat) {

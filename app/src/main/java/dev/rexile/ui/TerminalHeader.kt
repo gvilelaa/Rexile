@@ -69,7 +69,7 @@ private fun rememberLinkNews(c: Controller, hub: HostHub, link: LinkState): Link
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun TerminalHeader(c: Controller, hub: HostHub, st: HostState, at: Screen.Terminal, s: SessionView?, tab: Tab?, pane: Pane?, ink: Ink, embedded: Boolean, dock: (@Composable () -> Unit)? = null) {
+internal fun TerminalHeader(c: Controller, hub: HostHub, st: HostState, at: Screen.Terminal, s: SessionView?, tab: Tab?, pane: Pane?, ink: Ink, embedded: Boolean, dock: (@Composable () -> Unit)? = null, bar: BarSwitch? = null) {
     var tabMenu by remember { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 5.dp)) {
         // Leave the title and overflow button usable in narrow split-screen windows.
@@ -82,6 +82,8 @@ internal fun TerminalHeader(c: Controller, hub: HostHub, st: HostState, at: Scre
                 if (s != null && tab != null) TabMenu(c, hub, s, tab, pane, tabMenu) { tabMenu = false }
             }
             if (dock != null && dockSpace >= 160.dp) Box(Modifier.widthIn(max = dockSpace)) { dock() }
+            // The dock has this one too, where there's a dock.
+            else if (bar != null) Box(Modifier.padding(end = 6.dp)) { RoundButton(bar.icon, bar.label, bar.flip, size = 44.dp, container = ink.chip, tint = ink.text) }
             MoreActions(c, hub, st, at, s, pane, ink)
         }
     }

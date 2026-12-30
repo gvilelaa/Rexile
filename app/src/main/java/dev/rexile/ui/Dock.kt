@@ -36,13 +36,19 @@ internal const val SLOT = 48
 /** How wide a pane's place in the dock is, in dp. */
 private const val PLACE = 44
 
+/** Brings the key bar back next to a hardware keyboard, or puts it away again if it's [shown]. */
+internal class BarSwitch(val shown: Boolean, val flip: () -> Unit) {
+    val label get() = if (shown) "Hide key bar" else "Show key bar"
+    val icon get() = if (shown) Glyphs.ChevronDown else Glyphs.Keyboard
+}
+
 /**
  * Every pane of the session, one tap away, with a line between tabs. The one on screen has its name next to it when
  * there's room. Holding one shows what it can do. In a [low] window it sits in the header.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, current: String, ink: Ink, generatedTitles: Boolean, low: Boolean = false, modifier: Modifier = Modifier) {
+internal fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, current: String, ink: Ink, generatedTitles: Boolean, low: Boolean = false, bar: BarSwitch? = null, modifier: Modifier = Modifier) {
     val panes = remember(s) { c.panesOf(s) }
     val i = panes.indexOfFirst { it.blockId == current }
     // A line between two tabs takes 7 dp, and there's one for each time the tab changes on the way.
@@ -53,7 +59,7 @@ internal fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, cu
     val online = st.link == LinkState.Online
     BoxWithConstraints(modifier.then(if (low) Modifier.widthIn(max = 320.dp) else Modifier.fillMaxWidth()).height(SLOT.dp).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
         val rest = panes.size * PLACE + (if (panes.isEmpty()) 0 else lines(panes.lastIndex)) * 7 + 6
-        val beside = 90 + 8 + if (stop != null) 52 else 0
+        val beside = 90 + 8 + (if (stop != null) 52 else 0) + if (bar != null) 45 else 0
         // What the name can have. A sliver of a word says nothing.
         val minimum = with(LocalDensity.current) { 45.sp.toDp().value + 15 }
         val room = (maxWidth.value.toInt() - beside - rest).coerceAtMost(150).takeIf { it >= minimum && i >= 0 && !low } ?: 0
@@ -79,6 +85,7 @@ internal fun Dock(c: Controller, hub: HostHub, st: HostState, s: SessionView, cu
                     }
                 }
                 DockButton(Glyphs.Panels, "Arrange panes", ink) { c.arranging = true }
+                if (bar != null) DockButton(bar.icon, bar.label, ink, onClick = bar.flip)
             }
         }
     }

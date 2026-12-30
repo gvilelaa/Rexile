@@ -13,6 +13,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
@@ -92,17 +93,25 @@ private sealed interface Above {
  * The keys under the terminal, and over them the [dock], the keys that suit the program, or a panel that one of the keys
  * opened. The dock and the program's keys are as tall as each other, so the terminal has one size with the keyboard
  * and one without. [stop] interrupts an agent that works. In a [low] window there's one row for everything. When Return
- * [startsLine], a key that sends stands by itself, where it shows with the keyboard down too.
+ * [startsLine], a key that sends stands by itself, where it shows with the keyboard down too. While a hardware keyboard
+ * has the place of the keys they're [hidden], and the dock stays.
  */
 @Composable
 internal fun KeyBar(
     view: TerminalView?, settings: Settings, keyboardUp: Boolean, ink: Ink, suggestions: List<Suggestion>, stop: Suggestion?, composing: Boolean,
     blockActions: Boolean, onBlockActions: () -> Unit, onComposer: () -> Unit, onPalette: () -> Unit, onOwnKeys: () -> Unit, low: Boolean = false, dock: (@Composable () -> Unit)?, hasDraft: Boolean = false,
-    shortcuts: Boolean = true, startsLine: Boolean = false, onSend: (Suggestion) -> Unit = {},
+    shortcuts: Boolean = true, startsLine: Boolean = false, hidden: Boolean = false, onSend: (Suggestion) -> Unit = {},
 ) {
     var panel by remember(view, shortcuts) { mutableStateOf<BarKey?>(null) }
     androidx.activity.compose.BackHandler(enabled = panel != null && view != null) { panel = null }
-    fun toggle(key: BarKey) { panel = if (panel == key) null else key }
+    // Whoever pressed a key here with a mouse or the Tab key goes on typing in the terminal.
+    val focused = remember { booleanArrayOf(false) }
+    val loses = remember(hidden) { hidden && focused[0] }
+    LaunchedEffect(hidden) {
+        if (hidden) panel = null
+        if (loses) view?.requestFocus()
+    }
+    fun toggle(key: BarKey) { if (!hidden) panel = if (panel == key) null else key }
     var tick by remember { mutableIntStateOf(0) }
     DisposableEffect(view) {
         view?.mods?.onChange = { tick++ }
@@ -111,7 +120,7 @@ internal fun KeyBar(
     val feel = LocalFeel.current
     val echo = remember { KeyEcho() }
     fun send(s: Suggestion) { if (shortcuts) { feel(if (s == stop) Feel.Confirm else Feel.Key); onSend(s) } }
-    val above = panel?.let(Above::Panel) ?: when {
+    val above = panel?.takeUnless { hidden }?.let(Above::Panel) ?: when {
         keyboardUp && (!settings.suggestedKeys || low) -> Above.Nothing
         keyboardUp && suggestions.isNotEmpty() -> Above.Keys
         dock != null -> Above.Dock
@@ -143,34 +152,42 @@ internal fun KeyBar(
                     }
                 }
             }
-            BoxWithConstraints(Modifier.fillMaxWidth().height(KEY_ROW.dp).padding(horizontal = 8.dp).padding(top = 5.dp), contentAlignment = Alignment.TopCenter) {
-                val wide = maxWidth >= 640.dp
-                // Three groups, as on the desktop's phone app: actions, keys, then the arrows and the keyboard.
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-                    KeyGroup(ink) {
-                        Key("", "Command Palette", ink, null, icon = commandGlyph, onTap = { feel(Feel.Key); onPalette() })
-                        if (blockActions) Key("", "Block shortcuts", ink, null, icon = Glyphs.Keyboard, onTap = { feel(Feel.Key); onBlockActions() })
-                        else Key("", if (hasDraft) "Composer, resume draft" else "Composer", ink, null, icon = Glyphs.Compose, held = if (composing) Held.Open else Held.No, badge = hasDraft, onTap = { feel(Feel.Key); onComposer() })
-                    }
-                    val scroll = rememberScrollState()
-                    Box(Modifier.weight(1f, fill = !wide).clip(CircleShape).background(ink.chip)) {
-                        Row(Modifier.fadeOverflow(scroll).horizontalScroll(scroll).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                            // A key held across a pane switch must never repeat into the next pane.
-                            key(view) { BarKeys(view, settings, ink, echo, panel, tick, shortcuts, startsLine, ::toggle) }
-                            // In a window with no height to spare, they go on in the same line.
-                            if (low && keyboardUp && settings.suggestedKeys && suggestions.isNotEmpty()) key(view, suggestions) {
-                                Box(Modifier.padding(horizontal = 6.dp).size(1.dp, 18.dp).background(ink.line))
-                                Row(Modifier.padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { suggestions.forEach { s -> SmallKey(s, ink, echo) { send(s) } } }
+            AnimatedVisibility(
+                !hidden, Modifier.fillMaxWidth().onFocusChanged { focused[0] = it.hasFocus }, label = "keys",
+                enter = if (still) EnterTransition.None else expandVertically(Motion.size(), Alignment.Top) + fadeIn(tween(160, 40)),
+                exit = if (still) ExitTransition.None else shrinkVertically(Motion.size(), Alignment.Top) + fadeOut(tween(90)),
+            ) {
+                // On its way out it presses nothing, so it can't leave a modifier behind.
+                val target = view.takeUnless { hidden }
+                BoxWithConstraints(Modifier.fillMaxWidth().height(KEY_ROW.dp).padding(horizontal = 8.dp).padding(top = 5.dp), contentAlignment = Alignment.TopCenter) {
+                    val wide = maxWidth >= 640.dp
+                    // Three groups, as on the desktop's phone app: actions, keys, then the arrows and the keyboard.
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+                        KeyGroup(ink) {
+                            Key("", "Command Palette", ink, null, icon = commandGlyph, onTap = { feel(Feel.Key); onPalette() })
+                            if (blockActions) Key("", "Block shortcuts", ink, null, icon = Glyphs.Keyboard, onTap = { feel(Feel.Key); onBlockActions() })
+                            else Key("", if (hasDraft) "Composer, resume draft" else "Composer", ink, null, icon = Glyphs.Compose, held = if (composing) Held.Open else Held.No, badge = hasDraft, onTap = { feel(Feel.Key); onComposer() })
+                        }
+                        val scroll = rememberScrollState()
+                        Box(Modifier.weight(1f, fill = !wide).clip(CircleShape).background(ink.chip)) {
+                            Row(Modifier.fadeOverflow(scroll).horizontalScroll(scroll).padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                // A key held across a pane switch must never repeat into the next pane.
+                                key(target) { BarKeys(target, settings, ink, echo, panel, tick, shortcuts, startsLine, ::toggle) }
+                                // In a window with no height to spare, they go on in the same line.
+                                if (low && keyboardUp && settings.suggestedKeys && suggestions.isNotEmpty()) key(target, suggestions) {
+                                    Box(Modifier.padding(horizontal = 6.dp).size(1.dp, 18.dp).background(ink.line))
+                                    Row(Modifier.padding(end = 4.dp), horizontalArrangement = Arrangement.spacedBy(5.dp)) { suggestions.forEach { s -> SmallKey(s, ink, echo) { send(s) } } }
+                                }
                             }
                         }
+                        if (startsLine) key(target) { Key("", "Send", ink, echo, icon = Glyphs.SendHorizontal, tone = ink.tone(rx.accent), onTap = { feel(Feel.Key); target?.send(KeyInput("enter")) }) }
+                        key(target) { KeyGroup(ink) {
+                            // A tablet has the room for arrows that need no dragging.
+                            if (wide) listOf(BarKey.Left, BarKey.Down, BarKey.Up, BarKey.Right).filter { it.id !in settings.barKeys }.forEach { PlainKey(it, target, settings, ink, echo) }
+                            if (BarKey.Joystick.id in settings.barKeys) Joystick(settings, ink, echo, panel == BarKey.Joystick, { feel(Feel.Key); toggle(BarKey.Joystick) }) { dir, again -> feel(if (again) Feel.Tick else Feel.Key); target?.send(KeyInput(dir)) }
+                            Key("", if (keyboardUp) "Hide keyboard" else "Show keyboard", ink, null, icon = if (keyboardUp) Glyphs.KeyboardHide else Glyphs.Keyboard, onTap = { feel(Feel.Key); if (keyboardUp) target?.hideKeyboard() else target?.showKeyboard() })
+                        } }
                     }
-                    if (startsLine) key(view) { Key("", "Send", ink, echo, icon = Glyphs.SendHorizontal, tone = ink.tone(rx.accent), onTap = { feel(Feel.Key); view?.send(KeyInput("enter")) }) }
-                    key(view) { KeyGroup(ink) {
-                        // A tablet has the room for arrows that need no dragging.
-                        if (wide) listOf(BarKey.Left, BarKey.Down, BarKey.Up, BarKey.Right).filter { it.id !in settings.barKeys }.forEach { PlainKey(it, view, settings, ink, echo) }
-                        if (BarKey.Joystick.id in settings.barKeys) Joystick(settings, ink, echo, panel == BarKey.Joystick, { feel(Feel.Key); toggle(BarKey.Joystick) }) { dir, again -> feel(if (again) Feel.Tick else Feel.Key); view?.send(KeyInput(dir)) }
-                        Key("", if (keyboardUp) "Hide keyboard" else "Show keyboard", ink, null, icon = if (keyboardUp) Glyphs.KeyboardHide else Glyphs.Keyboard, onTap = { feel(Feel.Key); if (keyboardUp) view?.hideKeyboard() else view?.showKeyboard() })
-                    } }
                 }
             }
         }

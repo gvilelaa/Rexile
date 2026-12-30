@@ -27,6 +27,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 - Select files across folders and review the quoted paths before inserting them. Transitions respect reduced motion.
 - Turn on **Hide Keyboard After Sending** in **Settings > Keyboard** to make room for the reply when you send a message or run a command. Shift on the key bar now also works with the keyboard’s own Enter.
 - Turn on **Return Starts a New Line** in **Settings > Keyboard** to write several lines to Codex, Claude Code, OpenCode and Pi. The key bar gets a key that sends.
+- **Hide Key Bar** in **Settings > Keyboard** gives the key bar’s row to the terminal while a hardware keyboard is connected. A button brings it back.
 - Choose in **Pane details** whether a pane keeps its size when the keyboard opens. The view then moves to the prompt, and the program isn’t resized.
 - **Keep Screen On While Working** in **Settings > Terminal** keeps the screen on while an agent or program in view is busy, for up to 5, 15 or 30 minutes after your last touch. Off by default.
 - Import several SSH keys and choose which ones each host gets. Removing a key says which hosts sign in with it. Existing logins keep working.

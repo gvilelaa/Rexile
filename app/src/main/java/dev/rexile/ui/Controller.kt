@@ -177,6 +177,12 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
     /** Whether the keyboard was up when a terminal was last left. */
     var keyboardWasUp = false
 
+    /** Whether a hardware keyboard stands in for the key bar, as [Settings.hideKeyBar] wants. */
+    var keyBarSpare by mutableStateOf(false)
+
+    /** Whether someone wants the bar next to that keyboard. It lasts until the keyboard goes. */
+    var keyBarAsked by mutableStateOf(false)
+
     fun push(s: Screen) {
         direction = 1
         if (current != s) stack.add(s)
@@ -1011,6 +1017,8 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
             add("$TERMINAL.reset", "Reset Terminal", "Terminal", "", shell, run = at { p -> attempt { p.hub.terminal(p.session.id, p.pane.blockId, "reset") } })
             add("client.keyboard.show", "Show Keyboard", "Terminal", "type input", inTerminal) { terminal?.showKeyboard() }
             add("client.keyboard.hide", "Hide Keyboard", "Terminal", "dismiss", inTerminal) { terminal?.hideKeyboard() }
+            add("client.key_bar.show", "Show Key Bar", "Terminal", "hardware keyboard touch keys", { inTerminal() && keyBarSpare && !keyBarAsked }) { keyBarAsked = true }
+            add("client.key_bar.hide", "Hide Key Bar", "Terminal", "hardware keyboard touch keys", { inTerminal() && keyBarSpare && keyBarAsked }) { keyBarAsked = false }
 
             add("session.new", "New Session…", "Session", "create start", args = listOf(Arg("label", words), Arg("command", words, about = "What to run in it."))) { a -> anyHub()?.let { h -> if (a != null) createSession(h, a.str("label").orEmpty(), a.str("command")) else newSessionOn = h } }
             add("session.next", "Next Session", "Session", "cycle", inTerminal) { stepSession(1) }
