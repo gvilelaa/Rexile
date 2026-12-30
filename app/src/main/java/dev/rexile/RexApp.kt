@@ -156,9 +156,29 @@ class Graph(private val app: Application) {
     private val connectivity = app.getSystemService(ConnectivityManager::class.java)
     private var networkWatcher: ConnectivityManager.NetworkCallback? = null
 
+    /** What the histories of the hosts were told last. Android repeats itself each time that the app starts to watch. */
+    private var toldNetwork: Pair<Network?, PhoneNetwork?>? = null
+
+    @Synchronized private fun tellNetwork(network: Network?, now: PhoneNetwork?) {
+        if (toldNetwork == network to now) return
+        toldNetwork = network to now
+        hubList.value.forEach { if (it.host.enabled) it.history.network(now) }
+    }
+
+    private fun NetworkCapabilities.kind() = PhoneNetwork(
+        when {
+            hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Carrier.Wifi
+            hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Carrier.Mobile
+            hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> Carrier.Ethernet
+            else -> Carrier.Other
+        },
+        vpn = hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+    )
+
     private fun watchNetwork() {
         if (networkWatcher != null) return
         network.value = connectivity.activeNetwork != null
+        if (!network.value) tellNetwork(null, null)
         networkWatcher = object : ConnectivityManager.NetworkCallback() {
             private var validated = false
             private var addresses: Any? = null
@@ -172,10 +192,12 @@ class Graph(private val app: Application) {
 
             override fun onLost(network: Network) {
                 this@Graph.network.value = false
+                tellNetwork(null, null)
             }
 
             // A network can be there for a while before it leads anywhere, as behind a sign-in page.
             override fun onCapabilitiesChanged(network: Network, c: NetworkCapabilities) {
+                tellNetwork(network, c.kind())
                 val now = c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                 if (now && !validated) scope.launch { nudge() }
                 validated = now

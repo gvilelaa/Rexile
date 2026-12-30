@@ -56,5 +56,5 @@ body:
     id: report
     attributes:
       label: Diagnostics
-      description: Optional. Settings > Developer > Diagnostics > Copy debug info. It has your server addresses and no passwords, keys or terminal text. Remove the addresses before you paste it.
+      description: Optional. Settings > Developer > Diagnostics > Copy debug info. It has your server addresses and no passwords, keys or terminal text. Remove the addresses before you paste it. For lost connections, add Connection History > Copy history, which has no names or addresses.
       render: text

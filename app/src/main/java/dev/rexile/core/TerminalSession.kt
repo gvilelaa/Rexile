@@ -155,11 +155,12 @@ class TerminalSession(
                     hub.want(sessionId, blockId, on)
                 }
                 if (on) {
+                    hub.history.wanted(blockId)
                     streamState.value = if (terminal.value == null) StreamState.Loading else StreamState.Reconnecting
                     run()
                 } else {
                     // Whoever looks at it next sees a screen from before, until the stream goes on.
-                    streamState.compareAndSet(StreamState.Live, StreamState.Reconnecting)
+                    if (streamState.compareAndSet(StreamState.Live, StreamState.Reconnecting)) hub.history.parked(blockId)
                     // After the server's retention window a new snapshot is inevitable. Keep the
                     // last screen for instant display, but stop the decoder waiting for more input.
                     val s = parked ?: return@collectLatest
@@ -223,6 +224,7 @@ class TerminalSession(
             var early: DataChannel? = null
             var openedAt = 0L
             var reason: String? = null
+            var cause: Throwable? = null
             try {
                 val kept = parked
                 parked = null
@@ -267,9 +269,12 @@ class TerminalSession(
                     if (!closed && stream != null && !stream.failed.isCompleted && stream.term === terminal.value) parked = stream
                     throw e
                 }
+                cause = e
             } catch (e: Throwable) {
                 reason = e.message
+                cause = e
                 if (e is RexException && (e.code == "not_found" || e.code == "session_not_found")) {
+                    hub.history.ended(blockId)
                     streamState.value = StreamState.Ended
                     return
                 }
@@ -281,7 +286,9 @@ class TerminalSession(
             }
             if (openedAt != 0L && System.nanoTime() - openedAt > 20_000_000_000L) failures = 0
             failures++
+            if (cause == null) hub.history.dropped(blockId) else hub.history.missed(blockId)
             if (failures >= 3) {
+                hub.history.stuck(blockId, cause)
                 error.value = reason ?: "The terminal took too long to answer."
                 streamState.value = StreamState.Failed
                 // Until someone asks for another try, the host comes back, or some time has gone by.
@@ -321,6 +328,16 @@ class TerminalSession(
         return Stream(t, pump, failed, welcome.token, welcome.retainMs)
     }
 
+    /** The terminal that was live last. The same one again means that its stream went on. */
+    private var lived: NativeTerminal? = null
+
+    /** Call it with the lock on this. */
+    private fun live(t: NativeTerminal) {
+        hub.history.returned(blockId, resumed = t === lived)
+        lived = t
+        streamState.value = StreamState.Live
+    }
+
     /** Whether the current stream has a connection. Guarded by this, because the decoder's thread reads it. */
     private var connected = false
 
@@ -331,7 +348,7 @@ class TerminalSession(
     @Synchronized
     private fun connected(t: NativeTerminal) {
         connected = true
-        if (!closed && terminal.value === t) streamState.value = StreamState.Live
+        if (!closed && terminal.value === t) live(t)
     }
 
     @Synchronized
@@ -348,7 +365,7 @@ class TerminalSession(
             val previous = terminal.value
             terminal.value = t
             // The decoder can get here after the connection has dropped, or even after the program has ended.
-            if (connected) streamState.value = StreamState.Live
+            if (connected) live(t)
             error.value = null
             previous
         }
@@ -392,6 +409,7 @@ class TerminalSession(
             dropped(s)
             val code = channel.closed.await()
             Log.i(TAG, "Stream dropped with $code after ${s.received} bytes")
+            if (code != 4000) hub.history.dropped(blockId, code)
             when (code) {
                 4000 -> {
                     streamState.value = StreamState.Ended
@@ -411,8 +429,10 @@ class TerminalSession(
         var wait = 300L
         while (true) {
             val left = (s.until - System.nanoTime()) / 1_000_000
-            if (left <= 0) return null
-            val route = withTimeoutOrNull(left) { hub.way() } ?: return null
+            val route = (if (left <= 0) null else withTimeoutOrNull(left) { hub.way() }) ?: run {
+                hub.history.unresumed(blockId)
+                return null
+            }
             val channel = DataChannel.dial(route, TERMINAL_PROTOCOL)
             try {
                 val w = coroutineScope {
@@ -428,12 +448,14 @@ class TerminalSession(
                 return channel
             } catch (e: Handshake.Rejected) {
                 Log.i(TAG, "Resume at ${s.received} bytes refused, reason ${e.reason}")
+                hub.history.unresumed(blockId, e.reason)
                 return null
             } catch (e: CancellationException) {
                 if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
             } catch (e: Throwable) {
                 Log.i(TAG, "Resume attempt failed: ${e.message}")
             }
+            hub.history.missed(blockId)
             withTimeoutOrNull(wait) { hub.hints.first() }
             wait = (wait * 2).coerceAtMost(5_000)
         }
@@ -614,6 +636,8 @@ class TerminalSession(
         val wasOwning = owning.value
         closed = true
         hub.want(sessionId, blockId, false)
+        hub.history.forget(blockId)
+        lived = null
         watchers.clear()
         if (wasOwning) hub.post("session.disown_block") {
             put("session_id", sessionId)

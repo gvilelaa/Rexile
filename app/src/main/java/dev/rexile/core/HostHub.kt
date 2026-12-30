@@ -143,6 +143,9 @@ class HostHub(
     private val signalFlow = MutableSharedFlow<HubSignal>(extraBufferCapacity = 64)
     val signals: SharedFlow<HubSignal> = signalFlow
 
+    /** What happened to the connections, for Diagnostics. */
+    val history = History()
+
     /** What each key does here, once the server has worked it out from its config file. */
     private val keys = MutableStateFlow<Keymap?>(null)
     val keymap: StateFlow<Keymap?> = keys
@@ -263,6 +266,7 @@ class HostHub(
     /** While the app is away, only what's worth a notification matters. The rest waits until someone looks. */
     @Volatile var background = false
         set(v) {
+            if (host.enabled) { if (v) history.leave() else history.back() }
             val pending = synchronized(refreshing) {
                 field = v
                 if (v) return
@@ -355,6 +359,7 @@ class HostHub(
 
     fun start() {
         if (runner?.isActive == true) return
+        history.start()
         runner = scope.launch { run() }
     }
 
@@ -362,6 +367,7 @@ class HostHub(
     fun stop(clean: Boolean) {
         val job = runner ?: return
         runner = null
+        history.stop(away = !clean)
         val l = live.value
         live.value = null
         way.value = null
@@ -404,6 +410,7 @@ class HostHub(
             // A server that's been out of reach for a while stays marked so, instead of flickering with every attempt.
             if (attempt < GIVE_UP) mutable.update { it.copy(link = if (it.views.isEmpty() && it.connectedAt == 0L) LinkState.Connecting else LinkState.Reconnecting) }
             val started = System.currentTimeMillis()
+            history.attempt()
             val error = try {
                 session()
             } catch (e: CancellationException) {
@@ -415,6 +422,7 @@ class HostHub(
             // its value. A deliberate restart must not count as a network drop.
             if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
             currentCoroutineContext().ensureActive()
+            history.failed(error)
             val connectedAt = mutable.value.connectedAt
             if (connectedAt >= started && System.currentTimeMillis() - connectedAt > 20_000) attempt = 0
             attempt++
@@ -600,7 +608,10 @@ class HostHub(
             live.value = l
             outbox.keys.toList()
         }.forEach { launch { settle(l, it) } }
-        fun online() = mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
+        fun online() {
+            history.connected(Way.of(l.route))
+            mutable.update { it.copy(link = LinkState.Online, error = null, connectedAt = System.currentTimeMillis()) }
+        }
         // With every session known from before there's something to show already, and the rest catches up.
         val known = sessions.all { it in views || it in mine }
         if (known) online()

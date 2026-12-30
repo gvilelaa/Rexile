@@ -34,6 +34,12 @@ It skips message history at hidden-input prompts and when **Incognito Keyboard**
 Android backups and device transfers exclude app data. Uninstalling removes that data.
 Files already saved to Downloads remain on the device.
 
+### Connection history
+
+For each host, Diagnostics lists the last 100 changes of its connection since Rexile started: the kind of network, trips
+to the background and how each terminal came back. The list stays in memory and only leaves the phone if you copy it.
+The copy numbers hosts and terminals. It has no names, addresses, server messages or terminal text.
+
 ### Attachments and downloads
 
 Rexile keeps temporary copies in its private cache for the camera, pasted pictures, uploads from document

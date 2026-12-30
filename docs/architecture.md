@@ -177,6 +177,19 @@ does. All three become the same key, with the bar's latched modifiers. Text with
 
 Some things can't be told apart. A menu without numbers, a plain question such as `Name:` and a shell line that goes on
 after `\` look like any other line, and so does an agent inside tmux look like any full-screen program.
+## Connection history
+
+Each `HostHub` has a [`History`](../app/src/main/java/dev/rexile/core/History.kt) for Diagnostics, with its last 100 events.
+`Graph` reports changes of network. `HostHub` and `TerminalSession` report where a connection or stream breaks or comes back.
+Output, keys and frames never get there, and nothing runs to keep it.
+
+- **One outage is one entry.** Retries raise the count of an entry, until the network changes or the app comes or goes.
+  A stream that breaks again within a minute counts the same way.
+- **Switching tabs isn't an event,** unless the server refuses to resume the stream.
+- **An event can't hold text.** `Trouble` reduces an error to a fixed list and a number. Add a kind there instead of keeping
+  a message, because people paste the report into public issues.
+- **It's lost with the process.** Saving it would write to disk in the background and keep a diary of when the phone was used.
+  The report says when the history began, which shows that Android ended the app.
 
 ## From bytes to pixels
 

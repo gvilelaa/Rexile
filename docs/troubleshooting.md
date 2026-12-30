@@ -4,6 +4,7 @@
 
 Open **Settings > Developer > Diagnostics**. Find the affected host and check the route and last error.
 After changing the connection settings, tap **Reconnect** to retry immediately.
+**Connection History** shows when the connection dropped, why, and how each terminal came back.
 
 ## Connecting
 
@@ -119,4 +120,5 @@ Uninstalling removes saved hosts, credentials and settings. Make sure you can re
 
 [Open an issue](https://github.com/gvilelaa/Rexile/issues/new/choose) with the version from **Settings > About > Copy
 version info**. **Copy debug info** in Diagnostics helps too. It has server addresses, so remove those first. It has no
-passwords, keys or terminal text.
+passwords, keys or terminal text. For a connection that drops or comes back late, add **Connection History > Copy history**
+for that host. That one has no names or addresses.

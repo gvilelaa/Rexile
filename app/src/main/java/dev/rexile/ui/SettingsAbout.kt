@@ -3,6 +3,8 @@ package dev.rexile.ui
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -21,9 +23,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.BuildConfig
+import dev.rexile.core.Event
+import dev.rexile.core.HISTORY_LIMIT
+import dev.rexile.core.HistoryEntry
 import dev.rexile.core.HostHub
+import dev.rexile.core.HostState
 import dev.rexile.core.LinkState
+import dev.rexile.core.Return
 import dev.rexile.core.count
+import dev.rexile.core.words
 import dev.rexile.data.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -102,7 +110,58 @@ private fun HubFacts(c: Controller, h: HostHub) {
             SettingRow("Config file", k.path, value = if (k.problems.isEmpty()) null else count(k.problems.size, "problem"), onClick = { c.push(Screen.Settings("shortcuts")) })
             RowDivider()
         }
+        HistoryRow(c, h, st)
+        RowDivider()
         SettingRow("Reconnect", icon = { Icon(Glyphs.Refresh, null, Modifier.size(20.dp), tint = rx.accent) }, chevron = false, onClick = { h.restart() })
+    }
+}
+
+@Composable
+private fun HistoryRow(c: Controller, h: HostHub, st: HostState) {
+    val entries by h.history.entries.collectAsStateWithLifecycle()
+    var open by remember { mutableStateOf(false) }
+    SettingRow("Connection History", icon = { Icon(Glyphs.History, null, Modifier.size(20.dp), tint = rx.accent) }, value = count(entries.size, "event"), onClick = { open = true })
+    if (open) RexSheet({ open = false }, "Connection history", h.host.name, container = rx.page, scroll = false) {
+        if (entries.isEmpty()) EmptyState("Nothing yet", "Network changes, trips to the background and reconnections show up here.")
+        else LazyColumn(Modifier.weight(1f, fill = false).fillMaxWidth()) {
+            item {
+                Group(footer = "The last $HISTORY_LIMIT events since Rexile started, newest first. The copy has terminal numbers, and no names, addresses or terminal text.") {
+                    CopyRow("Copy history") { c.copy(c.historyReport(h, entries)) }
+                    RowDivider()
+                    SettingRow("Clear history", icon = null, danger = true, chevron = false, onClick = { h.history.clear() }) { Icon(Glyphs.Trash, null, Modifier.size(19.dp), tint = rx.danger) }
+                }
+            }
+            items(entries.asReversed(), { it.id }) { HistoryLine(it, st) }
+        }
+    }
+}
+
+@Composable
+private fun HistoryLine(e: HistoryEntry, st: HostState) {
+    val (what, facts) = remember(e) { e.event.words() }
+    val (icon, tint) = when (val it = e.event) {
+        is Event.Network -> if (it.now == null) Glyphs.WifiOff to rx.danger else Glyphs.Network to rx.secondary
+        Event.Away -> Glyphs.Moon to rx.secondary
+        is Event.Back -> Glyphs.Smartphone to rx.secondary
+        is Event.Connected -> Glyphs.CircleCheck to rx.success
+        is Event.Unreached, is Event.Stuck -> Glyphs.CircleX to rx.danger
+        is Event.Lost -> Glyphs.Unplug to rx.danger
+        is Event.Stopped -> Glyphs.Power to rx.secondary
+        is Event.Returned -> if (it.how == Return.Resumed) Glyphs.CircleCheck to rx.success else Glyphs.Refresh to rx.accent
+        is Event.Ended -> Glyphs.CircleStop to rx.secondary
+    }
+    // The name helps here, and only here. The report has the number alone.
+    val name = e.block?.let { id -> st.findBlock(id)?.let { paneName(it.third, st.blocks[id]) } }
+    val time = remember(e) {
+        val day = if (android.text.format.DateUtils.isToday(e.at)) "" else "MMM d, "
+        java.text.SimpleDateFormat("${day}HH:mm:ss", java.util.Locale.ENGLISH).format(java.util.Date(e.at))
+    }
+    Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 16.dp, vertical = 9.dp)) {
+        Icon(icon, null, Modifier.padding(top = 1.dp).size(18.dp), tint = tint)
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(what, style = MaterialTheme.typography.bodyMedium)
+            Text(listOfNotNull(time, name, facts).joinToString(" · "), Modifier.padding(top = 1.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
+        }
     }
 }
 

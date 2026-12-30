@@ -656,6 +656,12 @@ class Controller(val graph: Graph, val context: Context, val scope: CoroutineSco
         }
     }.trimEnd()
 
+    /** The history of one host for a bug report. Unlike [debugInfo] it can be pasted as it is. */
+    internal fun historyReport(hub: HostHub, entries: List<HistoryEntry>): String = dev.rexile.core.historyReport(
+        "Rexile ${dev.rexile.BuildConfig.VERSION_NAME}, Android ${android.os.Build.VERSION.RELEASE}",
+        graph.hubs.value.indexOf(hub) + 1, hub.history.since, entries,
+    )
+
     fun downloadFile(hub: HostHub, sessionId: String, blockId: String, path: String, archive: Boolean = false, save: Boolean = false) = attempt {
         val name = dev.rexile.core.plainText(path.trimEnd('/').substringAfterLast('/'))
         transferring("Downloading $name") { progress ->

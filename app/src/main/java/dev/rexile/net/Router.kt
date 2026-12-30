@@ -12,7 +12,11 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 /** An open way to one server. Every control and data connection of a host shares it. */
-class Route(val url: HttpUrl, val http: OkHttpClient, val description: String, val address: Address, private val closer: () -> Unit = {}) {
+class Route(
+    val url: HttpUrl, val http: OkHttpClient, val description: String, val address: Address, private val closer: () -> Unit = {},
+    /** Whether a web address goes through the embedded Tailscale node. */
+    val builtIn: Boolean = false,
+) {
     /** When anything last arrived this way, by [System.nanoTime]. A big download delays answers without the server being gone. */
     @Volatile var heardAt = System.nanoTime()
         private set
@@ -39,7 +43,7 @@ class Router(private val store: AppStore, private val tailscale: Tailscale, priv
             val url = address.toString().toHttpUrl()
             val socks = if (Address.isTailnet(address.host)) tailscale.proxy() else null
             if (socks != null) {
-                Route(url, base.newBuilder().dns(RemoteDns).socketFactory(SocksSocketFactory(socks)).build(), "Built-in Tailscale · $address", address)
+                Route(url, base.newBuilder().dns(RemoteDns).socketFactory(SocksSocketFactory(socks)).build(), "Built-in Tailscale · $address", address, builtIn = true)
             } else {
                 Route(url, base, "Direct · $address", address)
             }
