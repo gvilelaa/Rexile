@@ -3,7 +3,7 @@
 [Build locally](docs/building.md) · [Run checks](docs/testing.md) · [Open an issue](https://github.com/gvilelaa/Rexile/issues/new/choose)
 
 Contributions include fixes, documentation, reproducible bug reports and device testing.
-Follow the [code of conduct](CODE_OF_CONDUCT.md) and [report vulnerabilities privately](SECURITY.md#report-a-vulnerability).
+Please [report vulnerabilities privately](SECURITY.md#report-a-vulnerability).
 
 ## Before you write code
 

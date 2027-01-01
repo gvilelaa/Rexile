@@ -303,7 +303,7 @@ notification permissions and network failure scenarios.
 Small fixes can go straight to a pull request. For a new feature, [open an issue](https://github.com/gvilelaa/Rexile/issues/new/choose)
 to discuss the behavior. Include the Android and Rex versions you tested and use synthetic data in screenshots.
 
-[Contributing](CONTRIBUTING.md) · [Design guide](docs/design.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Release process](docs/releasing.md)
+[Contributing](CONTRIBUTING.md) · [Design guide](docs/design.md) · [Release process](docs/releasing.md)
 
 ## FAQ
 
