@@ -81,6 +81,13 @@ class RenderedRowsTest {
                     t.writeLocal("\u001b[4;1Hedited".encodeToByteArray())
                     checkRows()
                     assertEquals(4, checks.size)
+                    // Scroll a highlighted message to the top of an alternate screen.
+                    t.writeLocal(("\u001b[?1049h\u001b[2;1H\u001b[48;2;72;72;72m" + " ".repeat(57) +
+                        "\u001b[0m\u001b[3;1Hresponse").encodeToByteArray())
+                    checkRows()
+                    t.writeLocal("\u001b[1S".encodeToByteArray())
+                    checkRows()
+                    assertEquals(theme.background, cached.displayedBackground)
                     Log.i("COST", "hardware row checksums $checks")
                 } finally {
                     renderer.destroy()
