@@ -29,7 +29,7 @@ body:
     attributes:
       label: Rexile and device
       description: In Rexile, open Settings > About and tap "Copy version info".
-      placeholder: Rexile 0.9.1 (release), Google Pixel 9, Android 16 (API 36)
+      placeholder: Rexile 0.10.0 (release), Google Pixel 9, Android 16 (API 36)
     validations:
       required: true
   - type: input

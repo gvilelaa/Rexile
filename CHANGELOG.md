@@ -7,6 +7,8 @@ Release candidates use the **Unreleased** notes until the stable version ships.
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-01
+
 Pin tabs you return to often, jump to the next agent waiting for input and try the terminal before connecting a computer.
 
 ### Sessions and agents
@@ -392,7 +394,8 @@ Needs Android 10 or later and a Rex server on another machine.
 - [0.1.0-beta.1]: Tests for the protocol, addresses, themes, SSH and recovery after a drop.
 - [0.1.0-alpha.1]: The terminal, the Rex protocol, three routes and the main screens.
 
-[Unreleased]: https://github.com/gvilelaa/Rexile/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/gvilelaa/Rexile/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.10.0
 [0.9.1]: https://github.com/gvilelaa/Rexile/releases/tag/v0.9.1
 [0.9.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.9.0
 [0.8.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.8.0

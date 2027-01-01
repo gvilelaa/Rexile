@@ -40,22 +40,17 @@ The release APK runs on **Android 10 or later** (API 29) on **64-bit ARM** phone
 For live sessions, [install Rex](https://www.superlogical.com/rex/docs/installation) on the computer
 that runs your programs.
 
-| Download | What to expect |
-| --- | --- |
-| [Latest stable APK](https://github.com/gvilelaa/Rexile/releases/latest) | Recommended for daily use. The [0.9.1 guides](https://github.com/gvilelaa/Rexile/tree/v0.9.1/docs) cover the current stable release. |
-| [0.10.0-rc.3](https://github.com/gvilelaa/Rexile/releases/tag/v0.10.0-rc.3) | Try the interactive demo, pinned tabs, agent activity detection, model and effort choices, several SSH keys and the other changes [not in a stable version yet](CHANGELOG.md#unreleased). |
-
+Get the [latest stable APK](https://github.com/gvilelaa/Rexile/releases/latest) or read [what’s new in 0.10.0](CHANGELOG.md#0100---2027-01-01).
 Download the file ending in `-arm64-v8a.apk` and open it on Android. You may need to allow your browser
 or file manager to install apps. You can [verify the APK and signing certificate](SECURITY.md#check-that-an-apk-is-genuine)
 before installing.
 
-Both channels use the same app ID. Installing a newer release keeps your hosts and settings.
+Install the APK over your existing version to keep your hosts and settings, including when upgrading from a 0.10.0 release candidate.
 To look for one, tap **Check for updates** in **Settings > About**. Rexile never checks by itself.
-After installing a release candidate, wait for a newer build to return to stable without losing app data.
 
 ## Quick start
 
-On the release candidate, tap **Get started** to answer a sample agent request locally, or
+Tap **Get started** to answer a sample agent request locally, or
 **Skip the tour** to connect right away. Choose the route that fits your computer.
 
 ### Pair with Tailscale
@@ -315,7 +310,7 @@ to discuss the behavior. Include the Android and Rex versions you tested and use
 ### Can I use Rexile as a standalone SSH terminal?
 
 Live sessions require a Rex server. SSH provides a route to its socket. To try the interface before
-setting up a server, use the release candidate’s local demo.
+setting up a server, use the local demo.
 
 ### What happens if I lose Wi-Fi or close the app?
 

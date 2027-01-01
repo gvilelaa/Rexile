@@ -10,10 +10,6 @@ See [tested server versions](compatibility.md#which-server-do-i-need) if you nee
    [latest release](https://github.com/gvilelaa/Rexile/releases/latest).
 2. Open it. Android may ask you to allow installations from your browser or file manager.
 
-The [0.10.0 release candidate](https://github.com/gvilelaa/Rexile/releases/tag/v0.10.0-rc.3)
-adds the interactive demo described below. On [0.9.1](https://github.com/gvilelaa/Rexile/blob/v0.9.1/docs/getting-started.md),
-go straight to pairing. Android blocks downgrades, so choose the stable APK if you want to stay on that channel.
-
 To update, install the newer APK over the old one. Hosts and settings stay. To check a download first, see
 [Check that an APK is genuine](../SECURITY.md#check-that-an-apk-is-genuine).
 
