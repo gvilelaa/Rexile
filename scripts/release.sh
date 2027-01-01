@@ -58,6 +58,14 @@ notes() {
   printf '<details>\n<summary>Commits</summary>\n\n%s\n\n</details>\n' "$(git log --no-merges --reverse --format='- %h %s' "$previous..HEAD")"
 }
 
+check_licenses() {
+  local name
+  for name in ghostty-MIT tailscale-BSD jsch-BSD; do
+    unzip -p "$1" "assets/licenses/$name.txt" | cmp -s - "app/src/main/assets/licenses/$name.txt" ||
+      die "Missing or outdated license in $1 ($name). Rebuild the APK."
+  done
+}
+
 build() {
   unpublished
   local props=keystore.properties
@@ -83,6 +91,7 @@ build() {
     ${lineage:+--lineage "$lineage" --rotation-min-sdk-version 28 --v1-signing-enabled false --v2-signing-enabled false} --v4-signing-enabled false \
     --out "$out" app/build/outputs/apk/release/app-arm64-v8a-release.apk
   "$tools/apksigner" verify --min-sdk-version 29 "$out"
+  check_licenses "$out"
   (cd dist && sha256sum "$apk" | tee SHA256SUMS.txt)
 }
 
@@ -92,6 +101,7 @@ publish() {
   git fetch -q origin
   [ "$(git rev-parse HEAD)" = "$(git rev-parse '@{upstream}')" ] || die "Push this branch first, so the tag points at a commit that's on GitHub."
   (cd dist && sha256sum -c --quiet SHA256SUMS.txt)
+  check_licenses "dist/$apk"
   local body kind=()
   body="$(notes)"
   [[ "$version" == *-* ]] && kind=(--prerelease --latest=false)

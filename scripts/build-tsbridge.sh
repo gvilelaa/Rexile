@@ -4,10 +4,14 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)}"
-work="$(mktemp -d)"
+# gomobile records the local module directory even with -trimpath. Build a
+# temporary copy so that the APK never contains the checkout path.
+work="$(mktemp -d /tmp/rexile.XXXXXXXX)"
 trap 'rm -rf "$work"' EXIT
 
-cd "$root/tsbridge"
+mkdir "$work/tsbridge"
+cp -R "$root/tsbridge/." "$work/tsbridge/"
+cd "$work/tsbridge"
 go build -o "$work/bin/" golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
 export PATH="$work/bin:$PATH"
 

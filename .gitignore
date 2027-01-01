@@ -16,3 +16,11 @@ app/libs/*.aar
 app/libs/*.jar
 app/src/main/cpp/ghostty/
 dist/
+
+# Local planning and credentials
+/tasks/
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx

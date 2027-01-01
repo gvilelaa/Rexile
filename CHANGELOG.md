@@ -7,6 +7,8 @@ Release candidates use the **Unreleased** notes until the stable version ships.
 
 ## [Unreleased]
 
+- Read the Ghostty, Tailscale and JSch licenses offline in **Settings → About**.
+
 ## [0.10.0] - 2027-01-01
 
 Pin tabs you return to often, jump to the next agent waiting for input and try the terminal before connecting a computer.

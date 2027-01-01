@@ -177,9 +177,9 @@ private fun Fact(value: String, name: String, modifier: Modifier) = Column(modif
 private class Work(val name: String, val terms: String, val by: String, val text: List<String> = emptyList(), val link: String? = null)
 
 private val works = listOf(
-    Work("libghostty-vt", "MIT", "Mitchell Hashimoto, Ghostty contributors", link = "https://github.com/ghostty-org/ghostty/blob/main/LICENSE"),
-    Work("Tailscale tsnet", "BSD-3-Clause", "Tailscale Inc", link = "https://github.com/tailscale/tailscale/blob/main/LICENSE"),
-    Work("JSch", "BSD-3-Clause", "JCraft, Jeremy Norris, Matthias Wiedemann", link = "https://github.com/mwiede/jsch/blob/master/LICENSE.txt"),
+    Work("libghostty-vt", "MIT", "Mitchell Hashimoto, Ghostty contributors", listOf("licenses/ghostty-MIT.txt")),
+    Work("Tailscale tsnet", "BSD-3-Clause", "Tailscale Inc", listOf("licenses/tailscale-BSD.txt")),
+    Work("JSch", "BSD-3-Clause", "JCraft, Jeremy Norris, Matthias Wiedemann", listOf("licenses/jsch-BSD.txt")),
     Work("OkHttp", "Apache-2.0", "Square", link = "https://github.com/square/okhttp/blob/master/LICENSE.txt"),
     Work("ZXing", "Apache-2.0", "ZXing authors", link = "https://github.com/zxing/zxing/blob/master/LICENSE"),
     Work("Bouncy Castle", "MIT", "Legion of the Bouncy Castle", link = "https://www.bouncycastle.org/about/license/"),

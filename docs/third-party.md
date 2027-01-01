@@ -17,6 +17,11 @@ Rexile's own code is under [Apache-2.0](../LICENSE). What it includes keeps its 
 
 `gradle/libs.versions.toml` and `tsbridge/go.mod` have the versions.
 
+The APK includes the license texts for [Ghostty](../app/src/main/assets/licenses/ghostty-MIT.txt),
+[Tailscale](../app/src/main/assets/licenses/tailscale-BSD.txt) and [JSch](../app/src/main/assets/licenses/jsch-BSD.txt).
+Read them offline in **Settings → About**. When updating these dependencies, compare the bundled
+texts with the licenses at the pinned revisions.
+
 ## Fonts and icons
 
 | What | License |

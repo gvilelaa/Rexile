@@ -24,6 +24,7 @@
     <application
         android:name=".RexApp"
         android:allowBackup="false"
+        android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_neon"
@@ -43,8 +44,9 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="rex" android:host="pair" />
-                <data android:scheme="rex" android:host="session" />
+                <data android:scheme="rex" />
+                <data android:host="pair" />
+                <data android:host="session" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
