@@ -204,6 +204,32 @@ class NativeTerminal {
         val nextImageFrame get() = meta[23]
         val atBottom get() = scrollOffset + scrollLen >= scrollTotal
 
+        /** A highlighted message can scroll through both top corners without changing the program's theme. */
+        internal fun edgeColor(matchProgramBackground: Boolean): Int {
+            if (!matchProgramBackground || !altScreen || cols == 0 || rows < 2) return background
+
+            fun rowColor(y: Int): Int {
+                val left = cells.get(index(0, y) + 2)
+                return if (left != 0 && left == cells.get(index(cols - 1, y) + 2)) left else background
+            }
+
+            // Find the majority candidate without allocating a histogram on each draw.
+            var candidate = background
+            var votes = 0
+            for (y in 0 until rows) {
+                val color = rowColor(y)
+                if (votes == 0) candidate = color
+                votes += if (color == candidate) 1 else -1
+            }
+            if (candidate == background || votes == 0) return background
+            // Allow toolbars and prompts, but require matching edges on at least three quarters of the grid.
+            var exceptions = rows / 4
+            for (y in 0 until rows) {
+                if (rowColor(y) != candidate && --exceptions < 0) return background
+            }
+            return candidate
+        }
+
         internal fun visibleHash(y: Int) = if (y < 0 && overscanAbove == 0) 0L else hash(y)
 
         /** Compare the screen to the recorded rows, ignoring only dirty flags and the hidden scrollbar. */

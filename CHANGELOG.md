@@ -23,6 +23,7 @@ Pin tabs you return to often, jump to the next agent waiting for input and try t
 
 ### Terminal and setup
 
+- Scrolling past highlighted messages in Codex and Claude Code keeps the terminal margins and app bars in the current theme.
 - Explore an interactive demo, then connect over SSH with clearer setup guidance.
 - Recover drafts, navigate terminal matches and use touch controls on small screens. Wider screens get an adaptive sidebar.
 - Select files across folders and review the quoted paths before inserting them. Transitions respect reduced motion.

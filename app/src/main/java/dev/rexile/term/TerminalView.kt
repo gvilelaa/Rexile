@@ -476,7 +476,7 @@ class TerminalView(context: Context) : View(context) {
             if (preview == null && t === term) reader.drawn()
         }
         if (lines != null) limitScroll(m, lines, f.scrollOffset - before)
-        val edge = edgeColor()
+        val edge = f.edgeColor(settings.matchProgramBackground)
         if (edge != lastBackground) {
             lastBackground = edge
             post { onBackground?.invoke(edge) }
@@ -502,8 +502,7 @@ class TerminalView(context: Context) : View(context) {
         if (zoom != 1f) canvas.scale(zoom, zoom, 0f, zoomY)
         canvas.translate(pad.toFloat(), gridTop)
         canvas.scale(scale, scale)
-        // A highlighted status bar may reach both corners. Its color belongs
-        // in the margins only, never under transparent cells in the grid.
+        // Keep the program color in the margins, never under transparent cells in the grid.
         if (edge != f.background) {
             fill.color = f.background
             fill.style = Paint.Style.FILL
@@ -619,14 +618,6 @@ class TerminalView(context: Context) : View(context) {
     }
 
     private val inputMethods get() = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-
-    /** The color of a full-screen program's edge, so its picture runs to the edge of the phone. */
-    private fun edgeColor(): Int {
-        val f = frame
-        if (!f.altScreen || f.cols == 0 || !settings.matchProgramBackground) return f.background
-        val c = f.cells.get(f.index(0, 0) + 2)
-        return if (c != 0 && c == f.cells.get(f.index(f.cols - 1, 0) + 2)) c else f.background
-    }
 
     private fun matchRows(m: CellMetrics) {
         val f = frame
