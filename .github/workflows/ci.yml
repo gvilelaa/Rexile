@@ -46,7 +46,7 @@ jobs:
       - name: Select checks
         id: changes
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD~1' }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: scripts/ci-changes.sh "$BASE" >> "$GITHUB_OUTPUT"
       - name: Look for Tailscale
         id: aar
@@ -143,8 +143,6 @@ jobs:
           key: *ghostty-key
           fail-on-cache-miss: true
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        with:
-          cache-read-only: false
       # setup-gradle caches whole tasks. Keep the project state needed to recompile
       # individual files when the task inputs change. Only assembly writes DEX state.
       - name: Restore incremental Kotlin and DEX outputs
@@ -234,8 +232,6 @@ jobs:
           key: *aar-key
           fail-on-cache-miss: true
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        with:
-          cache-read-only: false
       - name: Restore incremental Kotlin and DEX outputs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
