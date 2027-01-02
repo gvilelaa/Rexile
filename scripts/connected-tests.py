@@ -26,7 +26,7 @@ TIMES = ROOT / "scripts" / "connected-times.json"
 APP = "dev.rexile.debug"
 RUNNER = APP + ".test/androidx.test.runner.AndroidJUnitRunner"
 # What clearing the app and starting the tests again costs, and a test nobody has timed yet.
-CLASS_SECONDS, NEW_TEST_SECONDS = 3.0, 8.0
+CLASS_SECONDS, NEW_TEST_SECONDS = 3.5, 8.0
 MISSING = re.compile(r"No Rex server|No (second )?SSH server|No made-up rex")
 OK, STARTED, ERROR, FAILED, IGNORED, ASSUMED = 0, 1, -1, -2, -3, -4
 
@@ -52,15 +52,27 @@ def results(output):
 
 
 def split(tests, times, count):
-    """Gives each test to the shard with the least to do, longest first, and keeps a class together where that's free."""
-    load, shards = [0.0] * count, [[] for _ in range(count)]
-    for test in sorted(tests, key=lambda t: (-times.get(t, NEW_TEST_SECONDS), t)):
-        name = test.split("#")[0]
-        new = [0 if any(t.split("#")[0] == name for t in shard) else CLASS_SECONDS for shard in shards]
-        best = min(range(count), key=lambda i: (load[i] + new[i], i))
-        load[best] += new[best] + times.get(test, NEW_TEST_SECONDS)
-        shards[best].append(test)
-    return shards
+    """Cuts the tests, class by class, into shards of about the same length, so that few classes start twice."""
+    ordered = sorted(tests)
+
+    def fill(limit):
+        shards, load, last = [[]], 0.0, None
+        for test in ordered:
+            name, seconds = test.split("#")[0], times.get(test, NEW_TEST_SECONDS)
+            cost = seconds + (CLASS_SECONDS if name != last else 0)
+            if shards[-1] and load + cost > limit:
+                shards.append([])
+                load, cost = 0.0, seconds + CLASS_SECONDS
+            shards[-1].append(test)
+            load, last = load + cost, name
+        return shards
+
+    low, high = 0.0, sum(times.get(t, NEW_TEST_SECONDS) + CLASS_SECONDS for t in ordered)
+    while high - low > 0.5:
+        middle = (low + high) / 2
+        low, high = (low, middle) if len(fill(middle)) <= count else (middle, high)
+    shards = fill(high)
+    return shards + [[] for _ in range(count - len(shards))]
 
 
 class Device:
@@ -135,7 +147,7 @@ def main():
     print("%d of %d tests, in %d classes" % (len(mine), len(tests), len(classes)), flush=True)
 
     passed, skipped, failed, flaky, took = [], [], {}, [], {}
-    with tempfile.TemporaryDirectory(prefix="rexile-", ignore_cleanup_errors=True) as folder:
+    with tempfile.TemporaryDirectory(prefix="rx", ignore_cleanup_errors=True) as folder:
         running = []
         try:
             running, extras = start_servers(pathlib.Path(folder), options.port, options.ssh_port)
