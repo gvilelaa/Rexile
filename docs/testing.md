@@ -56,9 +56,14 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 ./gradlew :app:connectedDebugAndroidTest
 ```
 
+`TestApp.kt` has what the tests share. Each one sets up and cleans up by itself.
+
 | Test | What it checks |
 | --- | --- |
-| `LiveServerTest` | Streams, input order, layouts, files, forwards, undo, reported and inferred agent status, reconnects during submission, terminal states while a stream resumes, alerts and actions |
+| `LiveServerTest` | Streams, input order, layouts, undo, reconnects and actions |
+| `LiveFilesTest` | Folders, uploads, downloads, port forwards and a connection that's lost during a submission |
+| `LiveAgentTest` | Reported and inferred agent status, and alerts |
+| `LiveStreamTest` | Terminal states while a stream drops and resumes |
 | `AlertActionsTest` | An alert answers only its own question. Its timeout leaves the next question available, including on Android 10. |
 | `AccessibilityTest` | What a screen reader gets: the lines of a terminal, their actions, new output, secrets, the names and sizes of keys, and other ways than gestures. It runs with TalkBack on or off. What's read out by itself is skipped without TalkBack, unless you pass `explore=true` on an emulator. |
 | `TypeAheadTest` | What was typed during an outage arrives once and in order, or not at all when the prompt, the program or the pane has changed |
@@ -84,7 +89,8 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
 | `UpdateCheckTest` | The states of the update check in About, its links and its request, against a stand-in for GitHub on the device. `captureUpdates=true` takes screenshots. |
 | `StorageTest` | Migrations, interrupted writes, retry, SSH keys that outlive a failed write, a lost list or a broken Keystore, insufficient space and cleanup of failed downloads |
-| `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent, slow and [large](#large-histories) histories, saved layouts and recovery from partial and full network loss |
+| `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent histories, saved layouts and recovery from partial and full network loss |
+| `HistoryCostTest` | Slow, interrupted and [large](#large-histories) histories |
 | `BackgroundTrafficTest` | What each host costs in bytes off screen, on opening, after drops and on coming back. [Skipped](#background-traffic) without `traffic`. |
 | `TerminalMemoryTest` | That terminals, decoders, buffers and images all go when panes close, during a restore, a turn or with a second window too. See [memory after closing](#memory-after-closing). Needs a debug build. |
 | `DeadConnectionTest` | Typing into a connection that died or paused: when the loss shows, and which keys arrive. [Comparing policies](#unanswered-keys) is optional. |
@@ -200,7 +206,7 @@ into them (`lost`). A connection that the app gives up on takes its unanswered k
 
 ### Slow networks
 
-`NetworkCostTest` always restores a history that takes over a minute at 10 KiB/s. Add this to send 3 MiB, with and
+`HistoryCostTest` always restores a history that takes over a minute at 10 KiB/s. Add this to send 3 MiB, with and
 without a cut, and to check that a stream that dies alone is noticed. The two tests take about 15 minutes.
 
 ```
@@ -211,13 +217,13 @@ The `COST` lines in the log have the time to the first screen and to the last li
 
 ### Large histories
 
-`NetworkCostTest#largeHistoriesStayWithinTheirLimits` restores 96 MiB of images by default, twice what the app keeps. It
+`HistoryCostTest#largeHistoriesStayWithinTheirLimits` restores 96 MiB of images by default, twice what the app keeps. It
 checks that the screen comes before the end, that memory follows what the app keeps, that every line and pixel is right
 and that closing gives it all back. Name other histories to reach what the server's limits allow:
 
 ```sh
 adb shell am instrument -r -w -e rexServer http://10.0.2.2:7399 -e largeHistory all -e largeRounds 3 \
-  -e class dev.rexile.NetworkCostTest#largeHistoriesStayWithinTheirLimits \
+  -e class dev.rexile.HistoryCostTest#largeHistoriesStayWithinTheirLimits \
   dev.rexile.debug.test/androidx.test.runner.AndroidJUnitRunner
 adb logcat -d -s COST:I
 ```

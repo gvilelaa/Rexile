@@ -44,18 +44,22 @@ flowchart TB
 
 ## The main objects
 
-- **`Graph`** owns process-wide services and manages connection lifetimes.
+- **`Graph`** owns process-wide services and manages connection lifetimes. `PortForwards` keeps the open ports for it, and
+  `RexTheme` follows a computer's theme.
 - **`HostHub`** is everything the app knows about one server, kept live over one control connection. It publishes an
-  immutable `HostState` as a `StateFlow`, and reconnects by itself.
+  immutable `HostState` as a `StateFlow`, and reconnects by itself. `HostMirror` fills that state from reads and events, and
+  `HostCommands.kt` has what the app asks a server to do.
 - **`TerminalSession`** shows one block: its output stream, its size and the input that goes to it.
 - **`NativeTerminal`** wraps one Ghostty terminal.
+- **`TerminalView`** draws a terminal and scrolls it. What has a state of its own is next to it: `TerminalKeys`, `MouseInput`,
+  `SelectionMenu`, `CursorPainter`, `PlacedImages` and `ScrollBar`.
 - **`Controller`** has the navigation and every action that the palette, menus, key bindings and other devices can run.
-  An action exists once, and each way to start it leads there.
+  An action exists once, in `ActionCatalog.kt`, and each way to start it leads there.
 
 ### Command palette
 
-[Palette.kt](../app/src/main/java/dev/rexile/ui/Palette.kt) builds the visible sections from the
-current pane, enabled actions and recent activity. An empty search in **All** shows a short list.
+[PalettePages.kt](../app/src/main/java/dev/rexile/ui/PalettePages.kt) builds the visible sections from the
+current pane, enabled actions and recent activity. `PaletteFrame.kt` draws them. An empty search in **All** shows a short list.
 Typing or selecting a filter opens the wider catalog.
 
 [PaletteNavigation.kt](../app/src/main/java/dev/rexile/ui/PaletteNavigation.kt) keeps remote paths

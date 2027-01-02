@@ -26,7 +26,7 @@ These shared components provide consistent sizing, interaction states, haptics a
 
 | For | Use | In |
 | --- | --- | --- |
-| A page | `Page`, `PageTitle`, `Group`, `SettingRow` and the other rows | `Components.kt` |
+| A page | `Page`, `PageTitle`, `Group`, `SettingRow` and the other rows | `Components.kt`, `Rows.kt` |
 | Something over the page | `RexSheet` for doing, `RexDialog` for one question, `Menu` for choosing | `Parts.kt`, `Components.kt` |
 | Typing | `RexField`, `SearchField` | `Parts.kt` |
 | Buttons | `BigButton` (one solid one for each screen), `RoundButton`, `IconTap`, `ActionTile`, `Chip` | `Components.kt` |
