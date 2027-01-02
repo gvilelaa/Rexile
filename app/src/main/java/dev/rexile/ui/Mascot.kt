@@ -221,7 +221,7 @@ internal fun Modifier.petted(p: Petting): Modifier {
         awaitEachGesture {
             awaitFirstDown()
             if (waitForUpOrCancellation() == null) return@awaitEachGesture
-            tap(false)
+            tap()
             scope.launch {
                 p.happy = true
                 if (moving) p.bounce.hop()

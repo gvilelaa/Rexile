@@ -17,8 +17,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -42,6 +42,8 @@ internal data class Ask(val hub: HostHub, val s: SessionView, val row: TabRow, v
  * Who waits for an answer, the one that has waited longest first. A new one goes to the end, so that nothing moves
  * under a finger that's about to answer. Failures come after them.
  */
+private val askOrder = compareBy<Ask>({ it.failed }, { it.status.updatedAt })
+
 internal fun asks(states: List<SessionRows>, generated: Boolean, several: Boolean): List<Ask> = states.flatMap { (hub, st, sessions) ->
     sessions.flatMap { (s, tabs) ->
         tabs.filter { it.state == ActivityState.Blocked || it.state == ActivityState.Error }.flatMap { row ->
@@ -51,7 +53,7 @@ internal fun asks(states: List<SessionRows>, generated: Boolean, several: Boolea
             }
         }
     }
-}.sortedWith(compareBy({ it.failed }, { it.status.updatedAt }))
+}.sortedWith(askOrder)
 
 /** The failures that were put aside, wherever that was done, until they say something new. */
 private val aside = mutableStateMapOf<String, Long>()
@@ -74,7 +76,7 @@ internal class AskDesk(private val scope: CoroutineScope) {
 
     fun shown(now: List<Ask>): List<Ask> {
         val rest = now.filter { a -> aside[a.key] != a.status.updatedAt && held.none { it.key == a.key } }
-        return if (held.isEmpty()) rest else (held + rest).sortedWith(compareBy({ it.failed }, { it.status.updatedAt }))
+        return if (held.isEmpty()) rest else (held + rest).sortedWith(askOrder)
     }
 }
 

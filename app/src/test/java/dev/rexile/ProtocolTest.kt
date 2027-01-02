@@ -2,20 +2,6 @@ package dev.rexile
 
 import dev.rexile.core.*
 import dev.rexile.ui.TabRow
-import dev.rexile.core.ActivityState
-import dev.rexile.core.BlockInfo
-import dev.rexile.core.Handshake
-import dev.rexile.core.KeyInput
-import dev.rexile.core.ProcessInfo
-import dev.rexile.core.ProgramStatus
-import dev.rexile.core.Programs
-import dev.rexile.core.RexJson
-import dev.rexile.core.listeningPorts
-import dev.rexile.core.ago
-import dev.rexile.core.parseProgramStatus
-import dev.rexile.core.parseSessionView
-import dev.rexile.core.shortenHome
-import dev.rexile.core.str
 import kotlinx.serialization.json.JsonObject
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -212,30 +198,30 @@ class ProtocolTest {
     }
 
     @Test fun textFromProgramsIsDisarmed() {
-        assertEquals("Approve rm -rf /tmp/x?", dev.rexile.core.plainText("Approve \u202Erm -rf\u202C\u200B /tmp/x?\u0007"))
-        assertEquals("one two", dev.rexile.core.plainText(" one\ntwo "))
+        assertEquals("Approve rm -rf /tmp/x?", plainText("Approve \u202Erm -rf\u202C\u200B /tmp/x?\u0007"))
+        assertEquals("one two", plainText(" one\ntwo "))
         // Joiners hold emoji together.
-        assertEquals("👩\u200D💻", dev.rexile.core.plainText("👩\u200D💻"))
+        assertEquals("👩\u200D💻", plainText("👩\u200D💻"))
     }
 
     @Test fun progressStandsInForAStatus() {
-        fun report(s: String) = dev.rexile.core.parseProgress(RexJson.parseToJsonElement(s) as kotlinx.serialization.json.JsonObject)
+        fun report(s: String) = parseProgress(RexJson.parseToJsonElement(s) as JsonObject)
         val half = report("""{"state":"set","progress":50}""")
-        val info = dev.rexile.core.BlockInfo(report = half)
-        assertEquals(dev.rexile.core.ActivityState.Working, info.status?.state)
+        val info = BlockInfo(report = half)
+        assertEquals(ActivityState.Working, info.status?.state)
         assertEquals(50, info.status?.progress)
         assertEquals(null, report("""{"state":"remove"}"""))
         assertEquals(null, report("""{"state":"indeterminate"}""")!!.progress)
         // A real status says more, even an idle one.
-        val idle = dev.rexile.core.ProgramStatus("", dev.rexile.core.ActivityState.Idle, null, null, null, null, null, 1)
+        val idle = ProgramStatus("", ActivityState.Idle, null, null, null, null, null, 1)
         assertEquals(null, info.copy(statuses = mapOf("" to idle)).status)
     }
 
     @Test fun progressLastsUntilItsProgramEnds() {
-        fun process(name: String, pid: Int?) = dev.rexile.core.ProcessInfo(name, "/usr/bin/$name", name, null, "/tmp", pid = pid)
+        fun process(name: String, pid: Int?) = ProcessInfo(name, "/usr/bin/$name", name, null, "/tmp", pid = pid)
         val shell = process("bash", 10)
-        val half = dev.rexile.core.ProgressReport(dev.rexile.core.ActivityState.Working, 50)
-        val prompt = dev.rexile.core.BlockInfo(report = half).withProcess(shell)
+        val half = ProgressReport(ActivityState.Working, 50)
+        val prompt = BlockInfo(report = half).withProcess(shell)
         // The first process that's known of can't have replaced another.
         assertEquals(half, prompt.report)
         val script = prompt.withProcess(process("make", 20), listOf(10))

@@ -1,7 +1,6 @@
 package dev.rexile
 
 import dev.rexile.data.Settings
-import dev.rexile.data.decodeSettings
 import dev.rexile.net.Advice
 import dev.rexile.net.Release
 import dev.rexile.net.Updates
@@ -13,6 +12,11 @@ import dev.rexile.net.parseReleases
 import dev.rexile.net.plainNotes
 import dev.rexile.ui.Verdict
 import dev.rexile.ui.verdict
+import java.io.OutputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,11 +31,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.OutputStream
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.concurrent.thread
 
 class UpdateTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)

@@ -23,7 +23,6 @@ class ThemeTest {
         all.forEach { assertEquals(it.name, 16, it.ansi.size) }
         (Themes.popular + Themes.renamed.values).forEach { assertNotNull(it, Themes.find(it)) }
         Themes.renamed.keys.forEach { assertNull(it, Themes.find(it)) }
-        assertEquals(Themes.library.first { it.name == "Nord" }, Themes.find("Nord"))
         assertEquals(Themes.popular.toList(), Themes.library.take(Themes.popular.size).map { it.name })
         assertTrue(Themes.library.all { Themes.find(it.name) === it })
     }

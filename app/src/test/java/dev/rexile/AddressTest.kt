@@ -1,8 +1,6 @@
 package dev.rexile
 
 import dev.rexile.data.Settings
-import dev.rexile.data.decodeSettings
-import dev.rexile.data.encodeSettings
 import dev.rexile.net.Address
 import dev.rexile.net.DeviceKey
 import dev.rexile.net.RexLink
@@ -10,7 +8,6 @@ import dev.rexile.term.BoxDrawing
 import dev.rexile.term.Links
 import dev.rexile.term.Themes
 import dev.rexile.term.parseHex
-import dev.rexile.ui.fuzzy
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -96,7 +93,6 @@ class AddressTest {
         assertEquals(0xFFEEEEEE.toInt(), g.foreground)
         assertTrue(g.isDark)
         assertNull(Themes.fromGhostty("x", "font-size = 12"))
-        assertEquals(g.ansi, Themes.fromGhostty("x", Themes.toGhostty(g))!!.ansi)
         fun color(r: String) = "<dict><key>Red Component</key><real>$r</real><key>Green Component</key><real>0</real><key>Blue Component</key><real>0</real></dict>"
         val i = Themes.fromIterm("i", "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>Background Color</key>${color("0")}<key>Foreground Color</key>${color("1")}</dict></plist>".encodeToByteArray())!!
         assertEquals(0xFFFF0000.toInt(), i.foreground)
@@ -127,12 +123,6 @@ class AddressTest {
         assertEquals(Settings(fontSize = 9f), decodeSettings("""{"fontSize":9,"fromTheFuture":[1]}"""))
     }
 
-    @Test fun ranksMatches() {
-        assertTrue(fuzzy("split", "Split Right") > fuzzy("split", "Unsplit"))
-        assertTrue(fuzzy("spr", "Split Right") > 0)
-        assertEquals(0, fuzzy("xyz", "Split Right"))
-    }
-
     @Test fun loginsBecomeSshAddresses() {
         for (t in listOf("you@studio", " ssh you@studio ", "ssh://you@studio", "ssh://you@studio/")) assertEquals("ssh://you@studio", Address.fromLogin(t))
         assertEquals("ssh://you@studio:2222", Address.fromLogin("ssh -p 2222 you@studio"))
@@ -140,7 +130,7 @@ class AddressTest {
         assertEquals("ssh://you@studio:2222", Address.fromLogin("you@studio:2222"))
         for (t in listOf("", "studio", "@studio", "you@", "you@studio -p", "you@studio -p x", "you@studio uptime")) {
             val e = runCatching { Address.fromLogin(t) }.exceptionOrNull()
-            org.junit.Assert.assertTrue("$t gave $e", e is IllegalArgumentException && !e.message.isNullOrBlank())
+            assertTrue("$t gave $e", e is IllegalArgumentException && !e.message.isNullOrBlank())
         }
     }
 }

@@ -32,7 +32,7 @@ import org.junit.runner.RunWith
 class AlertActionsTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val args = InstrumentationRegistry.getArguments()
-    private val server = args.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val graph get() = context.graph
@@ -56,7 +56,7 @@ class AlertActionsTest {
         val made = other.newSession("alerts")
         session = made.first
         block = made.second
-        activity = InstrumentationRegistry.getInstrumentation().startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        activity = launchApp()
         graph.store.updateSettings { it.copy(notifyActivity = true, followRex = false) }
         graph.store.hosts.update { listOf(Host(name = "bench", addresses = listOf(net.url))) }
         phone = withTimeout(5_000) { graph.hubs.first { it.isNotEmpty() }.first() }

@@ -14,6 +14,7 @@ import dev.rexile.core.*
 import dev.rexile.data.AppStore
 import dev.rexile.data.BoldBrightPref
 import dev.rexile.data.ColorSchemePref
+import dev.rexile.data.Host
 import dev.rexile.data.Settings
 import dev.rexile.net.Address
 import dev.rexile.net.LocalNetwork
@@ -26,11 +27,11 @@ import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
 import dev.rexile.ui.Answers
+import dev.rexile.ui.Controller
 import dev.rexile.ui.Shortcuts
 import dev.rexile.ui.Unfinished
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
-import dev.rexile.ui.Controller
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.put
 
@@ -56,7 +57,7 @@ val Context.graph: Graph get() = (applicationContext as RexApp).graph
 data class PendingPrompt(val hub: HostHub, val request: HubSignal.Prompt)
 
 /** The app's long-lived objects, and the rules for when to be connected. */
-@OptIn(kotlinx.coroutines.FlowPreview::class)
+@OptIn(FlowPreview::class)
 class Graph(private val app: Application) {
     private val errors = CoroutineExceptionHandler { _, e -> android.util.Log.w("Rexile", "Background task failed", e) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + errors)
@@ -180,6 +181,11 @@ class Graph(private val app: Application) {
         hubList.value.forEach { if (it.host.enabled) it.history.network(now) }
     }
 
+    /** A host added later hears what the others already did. */
+    @Synchronized private fun tellNetwork(hub: HostHub) {
+        toldNetwork?.let { (_, now) -> if (hub.host.enabled) hub.history.network(now) }
+    }
+
     private fun NetworkCapabilities.kind() = PhoneNetwork(
         when {
             hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Carrier.Wifi
@@ -268,7 +274,7 @@ class Graph(private val app: Application) {
     private fun nudge() = hubList.value.forEach { if (it.state.value.link != LinkState.Online) it.nudge() }
 
     /** Tries one address of a host that's still being edited, and leaves nothing behind on the server. */
-    suspend fun probe(host: dev.rexile.data.Host, address: String): Probe = withContext(Dispatchers.IO) {
+    suspend fun probe(host: Host, address: String): Probe = withContext(Dispatchers.IO) {
         probe(router, host, address, clientInfo())
     }
 
@@ -276,102 +282,19 @@ class Graph(private val app: Application) {
         "Rexile", BuildConfig.VERSION_NAME, settings.value.deviceLabel.ifBlank { Build.MODEL ?: "Android" },
     )
 
-    /** The host that Rex's theme last came from. */
-    private var themeSource: String? = null
-    private val themeSync = kotlinx.coroutines.sync.Mutex()
+    val rexTheme = RexTheme(this)
 
-    /** With several hosts, the first in the list that knows a computer's theme decides. */
-    private fun followsRex(hub: HostHub): Boolean {
-        if (!settings.value.followRex || hub.background) return false
-        val hosts = store.hosts.value.filter { it.enabled }.map { it.id }
-        val mine = hosts.indexOf(hub.host.id)
-        val source = hosts.indexOf(themeSource)
-        return mine >= 0 && (source < 0 || mine <= source || hub(themeSource)?.state?.value?.link != LinkState.Online)
-    }
-
-    /** Terminals wait for this as they open, so only the first theme from a computer takes their time. */
-    private suspend fun importTheme(hub: HostHub) {
-        if (!followsRex(hub)) return
-        if (settings.value.rexScheme.isEmpty()) syncTheme(hub) else scope.launch { runCatching { syncTheme(hub) } }
-    }
-
-    /** Takes the theme of Rex on a computer. The server only knows it as the colors of the terminals that the computer shows. */
-    private suspend fun syncTheme(hub: HostHub): Boolean = themeSync.withLock {
-        if (!followsRex(hub)) return false
-        // The client list and layouts are independent. Start both on the initial connection.
-        val clients = hub.clients()
-        hub.awaitViews()
-        val panes = hub.state.value.sessions.flatMap { session ->
-            session.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { session.id to it }
-        }
-        val computers = clients.filter { it.kind == "app" && it.app != "Rexile" && it.platform !in setOf("ios", "android") && it.id != hub.clientId }.associateBy { it.id }
-        for ((sid, pane) in panes.filter { it.second.owner in computers }.take(3)) {
-            val colors = try {
-                hub.readTheme(sid, pane.blockId, pane.owner)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                null
-            }
-            if (colors != null) return useRexTheme(hub, colors, computers.getValue(pane.owner!!).name)
-        }
-        // With Rex closed, a terminal keeps the last colors it had. Later on, they might as well be this phone's.
-        if (settings.value.rexScheme.isNotEmpty()) return false
-        val (sid, pane) = panes.firstOrNull { it.second.owner == null } ?: return false
-        val colors = hub.readTheme(sid, pane.blockId) ?: return false
-        if (Themes.builtIn.any { it.looksLike(colors) }) return false
-        useRexTheme(hub, colors, hub.host.name)
-    }
-
-    private suspend fun useRexTheme(hub: HostHub, colors: TermTheme, from: String): Boolean {
-        val known = kotlinx.coroutines.withContext(Dispatchers.Default) { Themes.recognize(colors, (Themes.builtIn + Themes.library).asSequence()) }
-        return kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
-            if (!followsRex(hub)) return@withContext false
-            themeSource = hub.host.id
-            val theme = known?.takeIf { !it.custom } ?: store.themes.value.firstOrNull { it.looksLike(colors) && it.cursor == colors.cursor } ?: run {
-                // One for each mode, replaced as the computer changes, so that they don't pile up.
-                val old = store.themes.value.firstOrNull { it.fromRex && it.isDark == colors.isDark }
-                val base = known?.name ?: "Rex · $from"
-                val taken = (themes() - setOfNotNull(old)).map { it.name }.toSet()
-                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base $it" }.first { it !in taken }
-                (known ?: colors).copy(name = name, fromRex = true).also { new -> store.themes.update { l -> (if (old == null) l else l - old) + new } }
-            }
-            store.updateSettings { s ->
-                val scheme = if (theme.isDark) "dark" else "light"
-                val n = if (theme.isDark) s.copy(darkTheme = theme.name) else s.copy(lightTheme = theme.name)
-                n.copy(
-                    rexScheme = scheme, rexFrom = from,
-                    // Only when it changes over there, so that a mode chosen here stays until then.
-                    colorScheme = if (s.rexScheme == scheme) s.colorScheme else if (theme.isDark) ColorSchemePref.Dark else ColorSchemePref.Light,
-                )
-            }
-            true
-        }
-    }
-
-    /** Looks at every connected host again. Returns whether one of them had a theme. */
-    suspend fun syncThemes(): Boolean {
-        val order = store.hosts.value.map { it.id }
-        return hubList.value.filter { it.host.enabled && it.state.value.link == LinkState.Online }.sortedBy { order.indexOf(it.host.id) }.any { runCatching { syncTheme(it) }.getOrDefault(false) }
-    }
-
-    /** Turns following Rex on, and takes its light or dark mode too. */
-    suspend fun followRex(): Boolean {
-        themeSource = null
-        store.updateSettings { it.copy(followRex = true, rexScheme = "") }
-        return syncThemes()
-    }
-
-    private fun syncHosts(list: List<dev.rexile.data.Host>) {
+    private fun syncHosts(list: List<Host>) {
         val old = hubList.value.associateBy { it.host.id }
         if (old.isEmpty() && list.isNotEmpty()) {
             scope.launch(Dispatchers.IO) { Fonts.load(app, store.fontDir, settings.value.font) }
         }
         val next = list.map { h ->
             old[h.id]?.also { it.configure(h) } ?: HostHub(
-                h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer?.value }, ::importTheme, { network.value },
+                h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer?.value }, rexTheme::onConnect, { network.value },
             ).also { hub ->
                 if (ConnectionService.running && !foreground.value) hub.background = true
+                tellNetwork(hub)
                 watch(hub)
             }
         }
@@ -384,14 +307,14 @@ class Graph(private val app: Application) {
         hubList.value = next
         val run = foreground.value || ConnectionService.running
         next.forEach { if (!it.host.enabled) it.stop(clean = true) else if (run) it.start() }
-        syncForwards()
+        ports.sync()
     }
 
     private var visibleActivities = 0
 
     fun enterForeground() {
         if (++visibleActivities != 1) return
-        expireForwards()
+        ports.expire()
         watchNetwork()
         open.values.forEach { if (it.holders > 0) it.stream(true) }
         foreground.value = true
@@ -402,7 +325,7 @@ class Graph(private val app: Application) {
             hubList.value.filter { it.host.enabled }.forEach { it.start() }
         }
         // A connection that lasted since the last time doesn't bring the theme along.
-        if (settings.value.rexScheme.isNotEmpty()) scope.launch { syncThemes() }
+        if (settings.value.rexScheme.isNotEmpty()) scope.launch { rexTheme.syncAll() }
         ConnectionService.stop(app)
     }
 
@@ -641,84 +564,7 @@ class Graph(private val app: Application) {
 
     // ---- Port forwarding ----
 
-    private val forwards = HashMap<String, PortForwarder>()
-    private val access = mutableMapOf<String, ForwardAccess>()
-    private var expiry: Job? = null
-    val activeForwards = MutableStateFlow<Map<String, Int>>(emptyMap())
-
-    private fun syncForwards() {
-        val want = hubList.value.flatMap { h -> h.host.forwards.filter { it.enabled && h.host.enabled }.map { Triple("${h.host.id}/${it.id}/${it.localPort}/${it.remoteHost}/${it.remotePort}", h, it) } }
-        for ((key, grant) in access.toMap()) {
-            if (hubList.value.none { grant.matches(it.host) }) closeForward(key)
-        }
-        forwards.keys.filter { it !in access && want.none { w -> w.first == it } }.forEach { forwards.remove(it)?.close() }
-        for ((key, hub, f) in want) if (key !in forwards) {
-            runCatching { PortForwarder(hub, f.remoteHost, f.remotePort, f.localPort, scope) }.getOrNull()?.let { forwards[key] = it }
-        }
-        activeForwards.value = forwards.mapValues { it.value.localPort }
-    }
-
-    /** An open port on this phone, and where on a server it leads. */
-    data class Forward(val key: String, val host: String, val remote: Int, val local: String)
-
-    fun forwards(): List<Forward> = forwards.map { (key, f) -> Forward(key, f.hostName, f.remotePort, f.authority) }.sortedWith(compareBy({ it.host }, { it.remote }))
-
-    private fun expireForwards() {
-        val now = SystemClock.elapsedRealtime()
-        access.filterValues { it.expired(now) }.keys.forEach { closeForward(it) }
-    }
-
-    private fun scheduleExpiry() {
-        expiry?.cancel()
-        val next = access.values.mapNotNull { it.until }.minOrNull() ?: return
-        expiry = scope.launch {
-            delay((next - SystemClock.elapsedRealtime()).coerceAtLeast(1))
-            expiry = null
-            expireForwards()
-            scheduleExpiry()
-        }
-    }
-
-    /** Reusing a link must never create a listener or silently renew permission. */
-    fun forwarded(hub: HostHub, port: Int): String? {
-        expireForwards()
-        val key = "auto/${hub.host.id}/$port"
-        return forwards[key]?.authority?.takeIf { access[key]?.matches(hub.host) == true }
-    }
-
-    internal fun forward(hub: HostHub, grant: ForwardAccess): String {
-        check(this.hub(hub.host.id) === hub && grant.matches(hub.host)) { "The host changed. Open the port again." }
-        expireForwards()
-        val port = grant.port
-        val key = "auto/${hub.host.id}/$port"
-        val f = forwards.getOrPut(key) {
-            PortForwarder(hub, "127.0.0.1", port, 0, scope, grant.loopback) {
-                !grant.expired(SystemClock.elapsedRealtime())
-            }.also { access[key] = grant }
-        }
-        if (grant.until == null) access.getValue(key).keep()
-        scheduleExpiry()
-        activeForwards.value = forwards.mapValues { it.value.localPort }
-        return f.authority
-    }
-
-    /** A failed browser launch must not leave a newly created port open. */
-    internal fun revoke(grant: ForwardAccess) {
-        access.entries.firstOrNull { it.value === grant }?.key?.let(::closeForward)
-    }
-
-    /** Closes a port. One that's saved with its host is turned off there, so that it stays closed. */
-    fun closeForward(key: String) {
-        if (key.startsWith("auto/")) {
-            access.remove(key)
-            forwards.remove(key)?.close()
-            activeForwards.value = forwards.mapValues { it.value.localPort }
-            return
-        }
-        val (hostId, id) = key.split('/')
-        val host = store.hosts.value.firstOrNull { it.id == hostId } ?: return
-        store.putHost(host.copy(forwards = host.forwards.map { if (it.id == id) it.copy(enabled = false) else it }))
-    }
+    internal val ports = PortForwards(store, hubList, scope)
 
     fun needsTailscale(address: String): Boolean =
         runCatching { Address.candidates(address) }.getOrDefault(emptyList()).any { it is Address.Web && Address.isTailnet(it.host) || it is Address.Ssh && Address.isTailnet(it.host) }

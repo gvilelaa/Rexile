@@ -93,7 +93,10 @@ the transfer, including on cancellation. The phone shares or saves the archive w
   its owner.
 - A new terminal stream has a `resize` message in the snapshot, with the terminal's `owner`, and then a `theme` message.
   It lists only what differs from the built-in colors, and a terminal with none has no such message. Both come after
-  the whole history, so reading them costs as much as opening the terminal.
+  the whole history, so reading them costs as much as opening the terminal. All terminals of an owner have the same colors,
+  so read the smallest: `format` as `vt` with `max_bytes` 1 answers with the `total` in about 100 bytes.
+- `format` with `extra_palette` starts with all 256 colors of the palette, some 8 KB, but never has the background, the
+  foreground or the cursor. Solarized and others share a palette between light and dark, so it can't tell those apart.
 - The name of the theme isn't sent, nor are the selection's colors or the cursor's text color.
 
 ## Connection setup and round trips

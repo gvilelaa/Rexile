@@ -1,6 +1,7 @@
 package dev.rexile.ui
 
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -168,7 +169,7 @@ internal fun ThemesPage(c: Controller, s: Settings, set: ((Settings) -> Settings
                             }
                             ToggleRow("Match Rex on Your Computer", s.followRex, source) { on ->
                                 if (!on) set { it.copy(followRex = false) } else c.attempt {
-                                    if (c.graph.followRex()) desk.themeDark = c.graph.isDark()
+                                    if (c.graph.rexTheme.followRex()) desk.themeDark = c.graph.isDark()
                                     else c.toast("No theme found yet. Open a terminal in Rex on your computer.")
                                 }
                             }
@@ -380,7 +381,7 @@ internal val largeRuns = runs(
 )
 
 /** Draws themes as small terminals. All of them share one paint, so that hundreds can fly past. */
-internal class Board(face: android.graphics.Typeface) {
+internal class Board(face: Typeface) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply { typeface = face; textSize = 100f }
     private val advance = (paint.measureText("M") / 100f).takeIf { it > 0f } ?: 0.6f
 
@@ -422,7 +423,7 @@ internal fun rememberBoard(c: Controller): Board {
     val context = LocalContext.current
     val settings by c.graph.settings.collectAsStateWithLifecycle()
     val font = settings.font
-    val board by produceState(remember { Board(android.graphics.Typeface.MONOSPACE) }, font) {
+    val board by produceState(remember { Board(Typeface.MONOSPACE) }, font) {
         value = withContext(Dispatchers.IO) { Board(Fonts.load(context, c.graph.store.fontDir, font).regular) }
     }
     return board

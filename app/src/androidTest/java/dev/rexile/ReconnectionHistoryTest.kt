@@ -16,6 +16,8 @@ import dev.rexile.core.Return
 import dev.rexile.core.StreamState
 import dev.rexile.core.TerminalSession
 import dev.rexile.core.Trouble
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.data.AppStore
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Host
@@ -24,6 +26,10 @@ import dev.rexile.net.Router
 import dev.rexile.net.SshPrompts
 import dev.rexile.net.Tailscale
 import dev.rexile.term.Themes
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,10 +47,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URI
-import java.net.URL
 
 /** The history in Diagnostics, against a real server behind relays that decide which streams may go on. */
 @RunWith(AndroidJUnit4::class)
@@ -52,7 +54,7 @@ class ReconnectionHistoryTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val automation = instrumentation.uiAutomation
-    private val server = InstrumentationRegistry.getArguments().getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val relays = ArrayList<StreamRelay>()
 
@@ -222,12 +224,15 @@ class ReconnectionHistoryTest {
         val relay = relay()
         val secret = "zebra-private"
         val hosts = listOf(Host(name = "$secret laptop", addresses = listOf(relay.url)), Host(name = "$secret desk", addresses = listOf(relay().url)))
-        hosts.forEach(graph.store::putHost)
         lateinit var activity: android.app.Activity
         instrumentation.addMonitor(MainActivity::class.java.name, null, false).let { m ->
             show()
             activity = checkNotNull(instrumentation.waitForMonitorWithTimeout(m, 10_000))
         }
+        // Added with the app already watching the network, as a person would. They have to hear about it too.
+        SystemClock.sleep(1_000)
+        hosts.forEach(graph.store::putHost)
+        runBlocking { until("the app has the hosts") { hosts.all { graph.hub(it.id) != null } } }
         try {
             runBlocking {
                 val c = withTimeout(10_000) { graph.activeWindow.first { it != null }!! }

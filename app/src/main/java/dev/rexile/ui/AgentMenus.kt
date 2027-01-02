@@ -17,8 +17,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.buildJsonObject
-import kotlinx.serialization.json.put
 
 /** Why the menu can't go on from here. Nothing is sent after any of these. */
 internal enum class Halt {
@@ -279,13 +277,8 @@ internal class PaneMenuIo(private val session: TerminalSession, private val here
         check()
         // Keys that wait for the connection would arrive after this one, whatever they were meant for.
         if (hub.hasTypedAhead(session.blockId)) throw Halted(Halt.Away)
-        val payload = buildJsonObject {
-            put("session_id", session.sessionId)
-            put("block_id", session.blockId)
-            put("key", key.toJson())
-        }
         val sent = try {
-            hub.callNow(listOf("client.key" to payload), link = link)
+            hub.callNow(listOf("client.key" to key.payload(session.sessionId, session.blockId)), link = link)
         } catch (_: TimeoutCancellationException) {
             false
         } catch (_: RexException) {

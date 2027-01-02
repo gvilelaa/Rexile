@@ -2,10 +2,9 @@ package dev.rexile
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
-import android.view.View
-import android.view.ViewGroup
+import android.os.Build
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ApplicationProvider
@@ -15,19 +14,18 @@ import dev.rexile.core.HostHub
 import dev.rexile.core.KeyInput
 import dev.rexile.core.LinkState
 import dev.rexile.core.StreamState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
-import dev.rexile.term.TerminalView
 import dev.rexile.ui.Controller
 import java.io.File
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.put
@@ -52,7 +50,7 @@ class AgentMenuSheetTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation = instrumentation.uiAutomation
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val agents = arguments.getString("agents")
     private val graph = context.graph
     private val original = graph.settings.value
@@ -65,8 +63,6 @@ class AgentMenuSheetTest {
     private var session = ""
     private var block = ""
 
-    private suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
-
     @Before fun open() = runBlocking {
         assumeTrue("Hosts of its own", graph.store.hosts.value.isEmpty())
         automation.setOnAccessibilityEventListener { e -> if (e.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) told += e.text.joinToString(" ") }
@@ -74,7 +70,7 @@ class AgentMenuSheetTest {
         val at = URI(server)
         net = BadNetwork(at.host, at.port)
         graph.store.putHost(Host(name = "bench", addresses = listOf(net!!.url)))
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        activity = launchApp()
         hub = withTimeout(8_000) { graph.hubs.first { it.isNotEmpty() }.first() }
         assumeTrue("No Rex server at $server", withTimeoutOrNull(10_000) { hub.state.first { it.link == LinkState.Online } } != null)
         c = withTimeout(5_000) { graph.activeWindow.first { it != null }!! }
@@ -105,14 +101,7 @@ class AgentMenuSheetTest {
         delay(300)
     }
 
-    private suspend fun view(): TerminalView {
-        fun all(v: View): TerminalView? = (v as? TerminalView)?.takeIf { it.session()?.blockId == block } ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { all(g.getChildAt(it)) } }
-        return withTimeout(8_000) {
-            var v: TerminalView? = null
-            while (v == null) { v = ui { all(activity!!.window.decorView) }; if (v == null) delay(50) }
-            v
-        }
-    }
+    private suspend fun view() = activity!!.window.decorView.awaitTerminal(block)
 
     private suspend fun screen(of: String = block, sid: String = session) = hub.previewEnd(sid, of, 9_000, "text").orEmpty()
     private suspend fun sees(text: String) {
@@ -153,7 +142,7 @@ class AgentMenuSheetTest {
         var found: AccessibilityNodeInfo? = null
         while (found == null) {
             delay(100)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache() else automation.serviceInfo = automation.serviceInfo
+            if (Build.VERSION.SDK_INT >= 34) automation.clearCache() else automation.serviceInfo = automation.serviceInfo
             val fits = { n: AccessibilityNodeInfo -> n.text?.toString() == name || n.contentDescription?.toString() == name }
             found = automation.windows.firstNotNullOfOrNull { node(it.root, fits) } ?: node(automation.rootInActiveWindow, fits)
         }
@@ -193,7 +182,7 @@ class AgentMenuSheetTest {
         gets("draft")
         ask()
         highlighted("Ash-6")
-        if (android.os.Build.VERSION.SDK_INT >= 30) assertEquals("Selected, in use", row("Ash-6").stateDescription?.toString())
+        if (Build.VERSION.SDK_INT >= 30) assertEquals("Selected, in use", row("Ash-6").stateDescription?.toString())
         capture("claude")
         tap("Oak-5")
         gets("draftPDD")
@@ -358,7 +347,7 @@ class AgentMenuSheetTest {
             withTimeoutOrNull(12_000) { while (find("In use", 300) == null) delay(100) } ?: fail("$name ${ui { c.agentMenu }} ${hub.state.value.blocks[block]?.status}:\n${screen()}")
             delay(700)
             capture("real-$name")
-            android.util.Log.i("AGENT", "$name menu\n${screen()}")
+            Log.i("AGENT", "$name menu\n${screen()}")
             val second = Regex("""2\. (\S+(?: \S+)*?)(?: {2,}| ✔|\n)""").find(screen())!!.groupValues[1]
             tap(second)
             if (name == "claude") {
@@ -374,7 +363,7 @@ class AgentMenuSheetTest {
             }
             gone()
             tells("says: ")
-            android.util.Log.i("AGENT", "$name told $told\n${screen()}")
+            Log.i("AGENT", "$name told $told\n${screen()}")
             assertTrue(screen(), "for this session only" in screen().replace(Regex("\\s+"), " "))
             if (name == "claude") sees("my draft")
             told.clear()

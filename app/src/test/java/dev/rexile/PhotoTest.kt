@@ -8,13 +8,14 @@ import dev.rexile.ui.jpegHeader
 import dev.rexile.ui.jpegName
 import dev.rexile.ui.smallerCopy
 import dev.rexile.ui.wholeHeic
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayInputStream
-import java.io.InputStream
 
 class PhotoTest {
     private fun segment(marker: Int, vararg body: Int) = byteArrayOf(0xFF.toByte(), marker.toByte(), ((body.size + 2) shr 8).toByte(), (body.size + 2).toByte()) + body.map { it.toByte() }
@@ -77,8 +78,8 @@ class PhotoTest {
         assertNotNull(copy(4032, 3024, 4_000_000, progressive = true))
     }
 
-    private fun box(type: String, vararg body: ByteArray): ByteArray = java.nio.ByteBuffer.allocate(8 + body.sumOf { it.size }).putInt(8 + body.sumOf { it.size }).put(type.toByteArray()).also { b -> body.forEach(b::put) }.array()
-    private fun ints(vararg n: Int): ByteArray = java.nio.ByteBuffer.allocate(4 * n.size).also { b -> n.forEach(b::putInt) }.array()
+    private fun box(type: String, vararg body: ByteArray): ByteArray = ByteBuffer.allocate(8 + body.sumOf { it.size }).putInt(8 + body.sumOf { it.size }).put(type.toByteArray()).also { b -> body.forEach(b::put) }.array()
+    private fun ints(vararg n: Int): ByteArray = ByteBuffer.allocate(4 * n.size).also { b -> n.forEach(b::putInt) }.array()
     private fun type(major: String, vararg others: String) = box("ftyp", major.toByteArray(), ints(0), others.joinToString("").toByteArray())
     private fun meta(vararg sizes: Pair<Int, Int>, mirrored: Boolean = false) = box(
         "meta", ints(0), box("hdlr", ByteArray(24)),

@@ -1,5 +1,6 @@
 package dev.rexile.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -26,11 +27,11 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.*
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.ensureActive
 
 private val kinds: Map<String, ImageVector> by lazy {
     buildMap {
@@ -69,9 +70,9 @@ internal fun fileIcon(name: String): ImageVector {
 
 /** Keep results scoped to the request. Old rows must never respond to Enter while the next folder loads. */
 @Composable
-private fun listing(p: Controller.Place, files: Boolean, folder: String, refresh: Int, prefix: String = ""): Result<HostHub.Listing>? =
+private fun listing(p: Controller.Place, files: Boolean, folder: String, refresh: Int, prefix: String = ""): Result<Listing>? =
     key(folder, refresh, prefix) {
-        var result by remember { mutableStateOf<Result<HostHub.Listing>?>(null) }
+        var result by remember { mutableStateOf<Result<Listing>?>(null) }
         LaunchedEffect(Unit) {
             if (prefix.isNotEmpty()) delay(140)
             result = try {
@@ -370,8 +371,8 @@ private fun Crumbs(path: List<Pair<String, String>>, modifier: Modifier, clearTo
 internal fun SmallChip(text: String, icon: ImageVector, on: Boolean? = null, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val feel = LocalFeel.current
-    val back by androidx.compose.animation.animateColorAsState(if (on == true) rx.accentSoft else rx.control, moving(Motion.tint()), label = "chip")
-    val ink by androidx.compose.animation.animateColorAsState(if (on == true) rx.accent else rx.secondary, moving(Motion.tint()), label = "chip ink")
+    val back by animateColorAsState(if (on == true) rx.accentSoft else rx.control, moving(Motion.tint()), label = "chip")
+    val ink by animateColorAsState(if (on == true) rx.accent else rx.secondary, moving(Motion.tint()), label = "chip ink")
     Row(
         Modifier.springy(source, 0.94f).clip(CircleShape).background(back)
             .then(if (on != null) Modifier.toggleable(on, source, LocalIndication.current, role = Role.Switch) { feel(if (it) Feel.On else Feel.Off); onClick() } else Modifier.clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick))

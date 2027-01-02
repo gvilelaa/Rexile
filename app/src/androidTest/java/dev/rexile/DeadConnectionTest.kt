@@ -13,6 +13,8 @@ import dev.rexile.core.LinkState
 import dev.rexile.core.StreamState
 import dev.rexile.core.TerminalSession
 import dev.rexile.core.UploadItem
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.core.upload
 import dev.rexile.data.AppStore
 import dev.rexile.data.Host
@@ -50,7 +52,7 @@ import org.junit.runner.RunWith
 class DeadConnectionTest {
     private val context: android.content.Context = ApplicationProvider.getApplicationContext()
     private val args = InstrumentationRegistry.getArguments()
-    private val server = args.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val router = Router(AppStore(context), Tailscale(context), SshPrompts())
     private lateinit var setup: HostHub

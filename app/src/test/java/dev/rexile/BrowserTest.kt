@@ -1,6 +1,6 @@
 package dev.rexile
 
-import dev.rexile.core.HostHub.DirEntry
+import dev.rexile.core.DirEntry
 import dev.rexile.core.RexJson
 import dev.rexile.core.canArchive
 import dev.rexile.ui.BrowserQuery
@@ -17,6 +17,8 @@ import dev.rexile.ui.parentPath
 import dev.rexile.ui.quote
 import dev.rexile.ui.shellPaths
 import dev.rexile.ui.shortcutMethod
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -27,8 +29,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.ByteArrayInputStream
-import java.io.ByteArrayOutputStream
 
 class BrowserTest {
     @Test fun enterCannotOpenAnUnrequestedFileWhileTheFolderIsStillLoading() {

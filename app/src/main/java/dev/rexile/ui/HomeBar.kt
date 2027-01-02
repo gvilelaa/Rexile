@@ -35,15 +35,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -71,7 +71,8 @@ internal class Finder(searching: Boolean = false, query: String = "", show: Show
 
     /** Leaves the search. The filter stays, and says so over the bar. */
     fun stop() { searching = false; query = "" }
-    fun clear() { stop(); show = Show.All; host = null }
+    fun clear() { stop(); showAll() }
+    fun showAll() { show = Show.All; host = null }
 
     companion object {
         val Saver = listSaver<Finder, Any?>({ listOf(it.searching, it.query, it.show.name, it.host) }) { Finder(it[0] as Boolean, it[1] as String, Show.valueOf(it[2] as String), it[3] as String?) }
@@ -88,6 +89,10 @@ private class Drawn(private val k: Float, private val rest: Float) : Shape {
 }
 
 private val BAR = 60.dp
+
+/** Whether the margins have to shrink. A search also has the keyboard under it. */
+@Composable
+private fun lowRoom(find: Finder) = roomHeight() < if (find.searching) 665.dp else 480.dp
 
 /**
  * Everything that the list needs a thumb for, in one bar: the settings, the two views, the search and what's new. While
@@ -116,7 +121,7 @@ internal fun HomeBar(c: Controller, activity: Boolean, find: Finder, drag: NewDr
             },
         ) { search ->
             // What fades has its margins inside, so that its shadow has room there and isn't cut off.
-            val low = roomHeight() < (if (find.searching) 665.dp else 480.dp)
+            val low = lowRoom(find)
             val room = Modifier.padding(horizontal = if (roomWidth() < 360.dp) 10.dp else 16.dp)
                 .padding(top = if (low) 4.dp else 10.dp, bottom = if (low) 4.dp else 12.dp).fillMaxWidth()
             if (search) SearchBar(find, hubs, room, onMove, onOpen) else Bar(c, activity, find, drag, hubs, states, tally, condensed, room)
@@ -135,29 +140,26 @@ private fun FilterPill(find: Finder, hubs: List<HostHub>) {
         Row(Modifier.clickable(role = Role.Button, onClickLabel = "Change the filter") { find.searching = true }.padding(start = 16.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Glyphs.Filter, null, Modifier.size(15.dp), tint = rx.accent)
             Text("Only ${last.replaceFirstChar { if (find.show != Show.All) it.lowercase() else "$it" }}", Modifier.padding(start = 9.dp).weight(1f, fill = false), style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), color = rx.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconTap(Glyphs.Close, "Show everything", { find.show = Show.All; find.host = null }, tint = rx.accent, size = 15.dp, reach = 40.dp)
+            IconTap(Glyphs.Close, "Show everything", find::showAll, tint = rx.accent, size = 15.dp, reach = 40.dp)
         }
     }
 }
 
 @Composable
 internal fun SearchHeading(count: Int, agents: Boolean, find: Finder, modifier: Modifier) {
-    val low = roomHeight() < (if (find.searching) 665.dp else 480.dp)
+    val low = lowRoom(find)
     Row(modifier.fillMaxWidth().padding(start = 8.dp, bottom = if (low) 0.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
         val noun = if (agents) "agent" else "tab"
         Text(dev.rexile.core.count(count, noun), Modifier.weight(1f).semantics { heading(); liveRegion = LiveRegionMode.Polite },
             style = if (low) MaterialTheme.typography.titleMedium else MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (find.filtered) Text("Reset filters", Modifier.clip(CircleShape).clickable(role = Role.Button) {
-            find.show = Show.All
-            find.host = null
-        }.padding(horizontal = 12.dp, vertical = 12.dp), color = rx.accent, style = MaterialTheme.typography.labelLarge)
+        if (find.filtered) Text("Reset filters", Modifier.clip(CircleShape).clickable(role = Role.Button, onClick = find::showAll).padding(horizontal = 12.dp, vertical = 12.dp), color = rx.accent, style = MaterialTheme.typography.labelLarge)
     }
 }
 
 @Composable
 private fun SearchBar(find: Finder, hubs: List<HostHub>, modifier: Modifier, onMove: (Int) -> Unit, onOpen: () -> Unit) {
     val focus = remember { FocusRequester() }
-    val low = roomHeight() < (if (find.searching) 665.dp else 480.dp)
+    val low = lowRoom(find)
     var menu by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Floating(modifier, RoundedCornerShape(if (low) 24.dp else 28.dp), elevation = 10.dp) {
@@ -303,7 +305,7 @@ private fun Views(c: Controller, activity: Boolean, needs: Int, states: List<Ses
     val unread = states.any { s -> s.state.blocks.values.any { it.unread } }
     var options by remember { mutableStateOf(false) }
     val tap = LocalTap.current
-    fun to(on: Boolean) { if (on != activity) { tap(false); c.graph.store.updateSettings { it.copy(activityView = on) } } }
+    fun to(on: Boolean) { if (on != activity) { tap(); c.graph.store.updateSettings { it.copy(activityView = on) } } }
     BoxWithConstraints(modifier) {
         val compact = maxWidth < 151.dp || LocalDensity.current.fontScale > 1.3f && maxWidth < 225.dp
         Row(

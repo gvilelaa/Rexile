@@ -226,8 +226,6 @@ private fun Addresses(c: Controller, d: HostDraft, error: String?, refused: Int)
                         l.trying = false
                     }
                 }
-            } catch (e: CancellationException) {
-                throw e
             } finally {
                 store.setSecret("ssh-password:probe", null)
                 store.setSecret("proxy-password:probe", null)

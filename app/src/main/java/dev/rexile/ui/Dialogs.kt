@@ -22,7 +22,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -226,13 +225,11 @@ private fun RelayNotice(c: Controller, name: String) = RexDialog(
 /** Something to type on a computer, which a tap copies. */
 @Composable
 internal fun Command(c: Controller, text: String, modifier: Modifier = Modifier) {
-    var times by remember { mutableIntStateOf(0) }
-    var done by remember { mutableStateOf(false) }
+    val (done, say) = rememberDone()
     val source = remember { MutableInteractionSource() }
     val feel = LocalFeel.current
-    LaunchedEffect(times) { if (times > 0) { done = true; delay(1_500); done = false } }
     Row(
-        modifier.padding(top = 8.dp).fillMaxWidth().springy(source, 0.98f).clip(RoundedCornerShape(14.dp)).background(rx.well).clickable(source, LocalIndication.current, onClickLabel = "Copy", role = Role.Button) { feel(Feel.Key); c.copy(text); times++ }
+        modifier.padding(top = 8.dp).fillMaxWidth().springy(source, 0.98f).clip(RoundedCornerShape(14.dp)).background(rx.well).clickable(source, LocalIndication.current, onClickLabel = "Copy", role = Role.Button) { feel(Feel.Key); c.copy(text); say() }
             .heightIn(min = 48.dp).padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall.copy(fontFamily = LocalMono.current), color = rx.content)
@@ -247,15 +244,15 @@ private enum class Sending { No, Going, Done, Half }
 @Composable
 private fun HandoffSheet(c: Controller, at: Screen.Terminal) {
     val hub = c.graph.hub(at.hostId) ?: return
-    var clients by remember { mutableStateOf<List<HostHub.PeerClient>?>(null) }
+    var clients by remember { mutableStateOf<List<PeerClient>?>(null) }
     var look by remember { mutableIntStateOf(0) }
     LaunchedEffect(at, look) { clients = null; clients = runCatching { hub.clients().filter { it.kind == "app" && it.id != hub.clientId } }.getOrElse { if (it is CancellationException) throw it; emptyList() } }
-    var to by remember { mutableStateOf<HostHub.PeerClient?>(null) }
+    var to by remember { mutableStateOf<PeerClient?>(null) }
     var state by remember { mutableStateOf(Sending.No) }
     var problem by remember { mutableStateOf<String?>(null) }
     val feel = LocalFeel.current
     fun close() { if (c.handoff == at) c.handoff = null }
-    fun send(p: HostHub.PeerClient) {
+    fun send(p: PeerClient) {
         if (state != Sending.No) return
         to = p
         state = Sending.Going
@@ -264,7 +261,7 @@ private fun HandoffSheet(c: Controller, at: Screen.Terminal) {
             try {
                 hub.focusBlock(at.sessionId, at.blockId)
             } catch (e: Exception) {
-                if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                if (e.stops) throw e
                 state = Sending.No
                 problem = "${hub.host.name} didn’t answer, so nothing was handed off. Try again."
                 feel(Feel.Reject)
@@ -320,7 +317,7 @@ private fun HandoffSheet(c: Controller, at: Screen.Terminal) {
     }
 }
 
-private fun deviceIcon(p: HostHub.PeerClient): ImageVector = "${p.platform} ${p.name}".lowercase().let { s ->
+private fun deviceIcon(p: PeerClient): ImageVector = "${p.platform} ${p.name}".lowercase().let { s ->
     when {
         "ipad" in s || "tablet" in s -> Glyphs.MonitorSmartphone
         "ios" in s || "iphone" in s || "android" in s || "phone" in s -> Glyphs.Smartphone

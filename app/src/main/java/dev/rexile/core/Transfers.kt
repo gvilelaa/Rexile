@@ -272,6 +272,12 @@ internal class TarTrailer {
 }
 
 /**
+ * Each connection through a tunnel holds a thread while it reads from its local client. On the threads that everything else
+ * shares, a page that keeps many open could leave none for the terminals.
+ */
+private val tunnels = Dispatchers.IO.limitedParallelism(128)
+
+/**
  * Listens on this phone and carries each connection to a host and port as the
  * server sees them, like ssh -L. It works over any route, because it runs
  * through the Rex server itself.
@@ -301,7 +307,7 @@ class PortForwarder(
     private val lock = kotlinx.coroutines.sync.Mutex()
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
 
-    private val job: Job = scope.launch(Dispatchers.IO) {
+    private val job: Job = scope.launch(tunnels) {
         try {
             while (isActive) {
                 val s = server.accept()

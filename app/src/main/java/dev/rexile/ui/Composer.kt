@@ -56,6 +56,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.*
 import dev.rexile.data.Settings
+import java.io.File
+import java.io.IOException
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -64,9 +67,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
-import kotlin.math.abs
 
 /** Closing the card or changing tabs keeps unfinished input in its original window and pane. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -115,7 +115,7 @@ internal class ComposerDraft {
  */
 private suspend fun secret(hub: HostHub, sessionId: String, blockId: String): Boolean =
     if (Programs.find(hub.state.value.blocks[blockId]?.copy(statuses = emptyMap(), report = null)).agent) false
-    else runCatching { hub.terminal(sessionId, blockId, "input_mode", 700).let { !it.bool("echo") && it.bool("canonical") } }.getOrElse { if (it is CancellationException && it !is TimeoutCancellationException) throw it; true }
+    else runCatching { hub.terminal(sessionId, blockId, "input_mode", 700).let { !it.bool("echo") && it.bool("canonical") } }.getOrElse { if (it.stops) throw it; true }
 
 /** Holding the button is easy to miss, so the composer says so until someone has sent a few messages. */
 private var sends by mutableIntStateOf(0)
@@ -269,7 +269,7 @@ internal fun Composer(c: Controller, hub: HostHub, sessionId: String, blockId: S
                 draft.smaller = false
                 if (c.current == Screen.Terminal(hub.host.id, sessionId, pane) && draft.text.isEmpty() && files.isEmpty()) onSent()
             } catch (e: Exception) {
-                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                if (e.stops) throw e
                 val why = when {
                     target.pathsMayBePresent -> "File paths may already be in the terminal. Check before retrying."
                     attempted -> "The message may have arrived. Check the terminal before retrying."

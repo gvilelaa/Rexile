@@ -3,8 +3,10 @@ package dev.rexile
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Base64
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
@@ -16,6 +18,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
+import dev.rexile.core.newTab
+import dev.rexile.core.split
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
@@ -43,18 +49,9 @@ class KeepScreenOnTest {
     private val context = instrumentation.targetContext
     private val store = context.graph.store
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val power = context.getSystemService(PowerManager::class.java)
-    private val emulator = android.os.Build.HARDWARE in setOf("ranchu", "goldfish")
-
-    private fun <T> main(f: () -> T): T {
-        var out: Result<T>? = null
-        instrumentation.runOnMainSync { out = runCatching(f) }
-        return out!!.getOrThrow()
-    }
-
-    private fun shell(command: String): String =
-        android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
+    private val emulator = Build.HARDWARE in setOf("ranchu", "goldfish")
 
     /** Which activities of the app have a window with the flag. */
     private fun flagged(): Set<String> = shell("dumpsys window windows").split(Regex("(?m)^  Window #")).drop(1).mapNotNull { w ->
@@ -107,7 +104,7 @@ class KeepScreenOnTest {
         store.updateSettings { settings.copy(onboardingComplete = true, setupFinished = true, opening = false, tipsRead = 100, defaults = before.defaults) }
         val host = Host(name = "Screen", addresses = listOf(net.url))
         store.putHost(host)
-        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val activity = launchApp()
         try {
             withTimeout(150_000) {
                 val c = context.graph.activeWindow.first { it != null }!!
@@ -177,7 +174,7 @@ class KeepScreenOnTest {
             printf '\033[2J\033[H• Running the test\n\033]0;⠇ Print a test | work\007'; read -rsn1 k
             printf '\033[2J\033[H• Tests passed.\n\n  Worked for 10s • 19:41\n\033]0;Print a test | work\007'; read -rsn1 k
         """.trimIndent()
-        val encoded = android.util.Base64.encodeToString(script.toByteArray(), android.util.Base64.NO_WRAP)
+        val encoded = Base64.encodeToString(script.toByteArray(), Base64.NO_WRAP)
         say("(exec -a codex bash <(echo $encoded | base64 -d))")
         withTimeout(8_000) { hub.state.first { it.blocks[bid]?.program?.logo == "codex" } }
         expect("spinner in the title", "MainActivity")
@@ -369,7 +366,7 @@ class KeepScreenOnTest {
         var second: Controller? = null
         try {
             hub.state.first { it.findBlock(other) != null }
-            if (android.os.Build.VERSION.SDK_INT >= 34) {
+            if (Build.VERSION.SDK_INT >= 34) {
                 shell("dumpsys activity service SystemUIService WMShell splitscreen moveToSideStage ${activity.taskId} 0")
                 delay(1_500)
             }

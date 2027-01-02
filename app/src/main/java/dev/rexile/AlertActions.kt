@@ -198,11 +198,7 @@ internal object LateAnswer {
         }
     }
 
-    private fun press(a: Asked, key: KeyInput) = "client.key" to buildJsonObject {
-        put("session_id", a.sessionId)
-        put("block_id", a.blockId)
-        put("key", key.toJson())
-    }
+    private fun press(a: Asked, key: KeyInput) = "client.key" to key.payload(a.sessionId, a.blockId)
 
     /** What runs there and what it says, as the server has it now, and whether what runs there is what said it. */
     private suspend fun standing(hub: HostHub, a: Asked): Pair<BlockInfo, Boolean>? = coroutineScope {

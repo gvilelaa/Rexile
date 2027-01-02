@@ -13,6 +13,9 @@ import dev.rexile.core.ClientInfo
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.arr
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
+import dev.rexile.core.newTab
 import dev.rexile.core.objects
 import dev.rexile.core.str
 import dev.rexile.data.AppStore
@@ -21,6 +24,8 @@ import dev.rexile.data.Settings
 import dev.rexile.net.Router
 import dev.rexile.net.SshPrompts
 import dev.rexile.net.Tailscale
+import java.net.URI
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -35,7 +40,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.net.URI
 
 /**
  * What the whole app transfers for each host: on opening, off screen, after drops and on coming back. The numbers go to
@@ -46,7 +50,7 @@ class BackgroundTrafficTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
     private val args = InstrumentationRegistry.getArguments()
-    private val server = URI(args.getString("rexServer") ?: "http://10.0.2.2:7399")
+    private val server = URI(rexServer)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val graph = context.graph
 
@@ -146,7 +150,7 @@ class BackgroundTrafficTest {
             val up = net.bytesUp.get()
             val down = net.bytesDown.get()
             val kinds = tally.take().entries.sortedByDescending { it.value.bytes }.joinToString { "${it.key} ×${it.value.messages}=${it.value.bytes}B" }
-            log("traffic phase=$phase host=$number load=$load ssh=$ssh s=%.1f times=$times up=${up}B down=${down}B KBh=%.1f conns=${net.connections} alerts=${alerts.size} | $kinds".format(java.util.Locale.ROOT, seconds, (up + down) * 3.6 / seconds))
+            log("traffic phase=$phase host=$number load=$load ssh=$ssh s=%.1f times=$times up=${up}B down=${down}B KBh=%.1f conns=${net.connections} alerts=${alerts.size} | $kinds".format(Locale.ROOT, seconds, (up + down) * 3.6 / seconds))
             net.reset()
             alerts.clear()
         }
@@ -165,7 +169,7 @@ class BackgroundTrafficTest {
             val now = read()
             val (up, down, sent, got) = List(4) { now[it] - last[it] }
             last = now
-            log("android phase=$phase direct=$direct s=%.1f up=${up}B down=${down}B packets=$sent/$got KBh=%.1f".format(java.util.Locale.ROOT, seconds, (up + down) * 3.6 / seconds))
+            log("android phase=$phase direct=$direct s=%.1f up=${up}B down=${down}B packets=$sent/$got KBh=%.1f".format(Locale.ROOT, seconds, (up + down) * 3.6 / seconds))
         }
     }
 

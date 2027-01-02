@@ -3,15 +3,12 @@ package dev.rexile
 import android.app.Activity
 import android.content.ComponentCallbacks
 import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import android.view.InputDevice
 import android.view.KeyEvent
-import android.view.View
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -22,7 +19,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.StreamState
+import dev.rexile.core.closeSession
 import dev.rexile.core.int
+import dev.rexile.core.newSession
+import dev.rexile.core.split
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
@@ -32,11 +32,9 @@ import dev.rexile.ui.Controller
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URI
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -64,7 +62,7 @@ class HiddenKeyBarTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation = instrumentation.uiAutomation
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val graph = context.graph
     private val original = graph.settings.value
     private var activity: Activity? = null
@@ -76,15 +74,13 @@ class HiddenKeyBarTest {
 
     private val resizes get() = net!!.sent.entries.filter { it.key.endsWith(".resize") }.sumOf { it.value.get() }
 
-    private suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
-
     @Before fun open() = runBlocking {
         assumeTrue("Hosts of its own", graph.store.hosts.value.isEmpty())
         graph.store.updateSettings { Settings(onboardingComplete = true, setupFinished = true, opening = false, tipsRead = 100, defaults = 3, hideKeyBar = true) }
         val at = URI(server)
         net = BadNetwork(at.host, at.port)
         graph.store.putHost(Host(name = "bench", addresses = listOf(net!!.url)))
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        activity = launchApp()
         hub = withTimeout(8_000) { graph.hubs.first { it.isNotEmpty() }.first() }
         assumeTrue("No Rex server at $server", withTimeoutOrNull(10_000) { hub.state.first { it.link == LinkState.Online } } != null)
         c = withTimeout(5_000) { graph.activeWindow.first { it != null }!! }
@@ -117,14 +113,7 @@ class HiddenKeyBarTest {
         delay(300)
     }
 
-    private suspend fun view(of: String = block): TerminalView {
-        fun all(v: View): TerminalView? = (v as? TerminalView)?.takeIf { it.session()?.blockId == of } ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { all(g.getChildAt(it)) } }
-        return withTimeout(8_000) {
-            var v: TerminalView? = null
-            while (v == null) { v = ui { all(activity!!.window.decorView) }; if (v == null) delay(50) }
-            v
-        }
-    }
+    private suspend fun view(of: String = block) = activity!!.window.decorView.awaitTerminal(of)
 
     /** What Android tells a window when a keyboard comes or goes, or [folds] behind the screen. */
     private suspend fun plug(on: Boolean, folds: Boolean = false) {

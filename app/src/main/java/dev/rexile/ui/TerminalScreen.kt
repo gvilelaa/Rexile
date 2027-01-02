@@ -74,14 +74,14 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         LaunchedEffect(Unit) { c.home() }
         return
     }
-    val st by hub.state.collectAsStateWithLifecycle()
+    val st by hub.watchSession(at.sessionId, at.blockId)
     val settings by c.graph.settings.collectAsStateWithLifecycle()
     var ownKeys by remember { mutableStateOf<Pair<String, String>?>(null) }
     val theme = LocalTermTheme.current
     val found = st.findBlock(at.blockId)
     var active by remember { mutableStateOf<TerminalView?>(null) }
     var readingHistory by remember { mutableStateOf(false) }
-    val shell = found?.third?.creator == dev.rexile.core.TERMINAL
+    val shell = found?.third?.creator == TERMINAL
     val draftKey = at.hostId to at.blockId
     // Both come back with an activity that Android makes again. The next letters belong to the message, not to the shell.
     var composing by rememberSaveable(at) { mutableStateOf(false) }

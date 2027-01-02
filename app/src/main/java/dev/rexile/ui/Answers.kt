@@ -27,13 +27,14 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.rexile.core.*
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.serialization.json.add
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import java.io.IOException
 
 /**
  * Answers a program without opening its terminal. The words of the answers come from its screen, and it's read again
@@ -101,7 +102,7 @@ internal object Answers {
             val calls = keys(sessionId, blockId, steps(now, choice, info, st.os ?: hub.host.os ?: ServerOs.Mac)).map { "client.key" to it }
             if (hub.callNow(calls, link = link)) Outcome.Sent else Outcome.Away
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            if (e.stops) throw e
             Outcome.Unsure
         }
     }
@@ -111,13 +112,7 @@ internal object Answers {
             is Suggestion.Press -> KeyInput.parse(s.key)
             is Suggestion.Type -> KeyInput.text(s.text)
         }
-    }.map { key ->
-        buildJsonObject {
-            put("session_id", sessionId)
-            put("block_id", blockId)
-            put("key", key.toJson())
-        }
-    }
+    }.map { it.payload(sessionId, blockId) }
 
     /** An interrupt belongs to the running task that was on screen when Stop was tapped. */
     fun stop(c: Controller, hub: HostHub, sessionId: String, blockId: String, seen: HostState, steps: List<Suggestion.Step>) {
@@ -199,7 +194,7 @@ internal class Answering(
         given = choice
         feel(Feel.Confirm)
         c.attempt {
-            val out = runCatching { Answers.give(hub, sessionId, blockId, q, choice, expected, live) }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it; Answers.Outcome.Away }
+            val out = runCatching { Answers.give(hub, sessionId, blockId, q, choice, expected, live) }.getOrElse { if (it is CancellationException) throw it; Answers.Outcome.Away }
             when (out) {
                 Answers.Outcome.Sent -> {
                     if (choice.writes) onWrite()
@@ -285,17 +280,17 @@ internal fun AnswerButtons(q: Question, given: Choice?, modifier: Modifier = Mod
         }
         val pick = { c: Choice -> if (reading?.done == false && !c.declines) reading.all = true else onPick(c) }
         val short = q.choices.size <= 3 && q.choices.all { it.label.length <= 9 && it.detail == null }
-        if (short) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { q.choices.forEach { AnswerButton(it, it.selected, quiet, Modifier.weight(1f), true) { pick(it) } } }
-        else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { q.choices.forEach { AnswerButton(it, it.selected, quiet, Modifier.fillMaxWidth(), false) { pick(it) } } }
+        if (short) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { q.choices.forEach { AnswerButton(it, quiet, Modifier.weight(1f), true) { pick(it) } } }
+        else Column(verticalArrangement = Arrangement.spacedBy(6.dp)) { q.choices.forEach { AnswerButton(it, quiet, Modifier.fillMaxWidth(), false) { pick(it) } } }
     }
 }
 
 @Composable
-private fun AnswerButton(c: Choice, main: Boolean, quiet: Color, modifier: Modifier, centered: Boolean, onClick: () -> Unit) {
+private fun AnswerButton(c: Choice, quiet: Color, modifier: Modifier, centered: Boolean, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
-    val ink = if (main) rx.page else rx.content
+    val ink = if (c.selected) rx.page else rx.content
     Row(
-        modifier.springy(source, 0.97f).heightIn(min = 46.dp).clip(RoundedCornerShape(if (centered) 23.dp else 16.dp)).background(if (main) rx.content else quiet)
+        modifier.springy(source, 0.97f).heightIn(min = 46.dp).clip(RoundedCornerShape(if (centered) 23.dp else 16.dp)).background(if (c.selected) rx.content else quiet)
             .clickable(source, null, role = Role.Button, onClick = onClick).padding(horizontal = if (centered) 12.dp else 14.dp, vertical = 9.dp),
         if (centered) Arrangement.Center else Arrangement.Start, Alignment.CenterVertically,
     ) {

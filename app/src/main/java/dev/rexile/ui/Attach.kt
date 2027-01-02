@@ -1,12 +1,12 @@
 package dev.rexile.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipboardManager
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -74,12 +74,12 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import dev.rexile.core.plainText
+import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.IOException
 
 private val mediaPermissions = when {
     Build.VERSION.SDK_INT >= 34 -> arrayOf(Manifest.permission.READ_MEDIA_IMAGES, Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
@@ -290,7 +290,7 @@ fun AttachSheet(onClose: () -> Unit, onPicked: (List<Uri>) -> Unit) {
                     val blocked = asked && (context.activity()?.let { a -> mediaPermissions.none { a.shouldShowRequestPermissionRationale(it) } } == true)
                     AllowPhotos(blocked) {
                         if (blocked) launchPicker({ problem = "Couldn’t open Android settings. Try Library." }) {
-                            context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                            context.startActivity(appDetails(context))
                         } else askMedia.launch(mediaPermissions)
                     }
                 }
@@ -326,7 +326,7 @@ fun AttachSheet(onClose: () -> Unit, onPicked: (List<Uri>) -> Unit) {
     }
 }
 
-internal fun Context.activity(): android.app.Activity? = generateSequence(this) { (it as? android.content.ContextWrapper)?.baseContext }.firstNotNullOfOrNull { it as? android.app.Activity }
+internal fun Context.activity(): Activity? = generateSequence(this) { (it as? android.content.ContextWrapper)?.baseContext }.firstNotNullOfOrNull { it as? Activity }
 
 @Composable
 private fun AllowPhotos(blocked: Boolean, onAsk: () -> Unit) = Column(Modifier.fillMaxWidth().heightIn(min = 104.dp).clip(RoundedCornerShape(10.dp)).background(rx.control).padding(14.dp), verticalArrangement = Arrangement.Center) {
@@ -398,7 +398,7 @@ private fun length(ms: Long): String = (ms / 1000).let { if (it >= 3600) "%d:%02
 
 /** The picture of a photo or video, which comes in once it's read. */
 @Composable
-private fun Picture(uri: Uri, px: Int, modifier: Modifier = Modifier, onNone: () -> Unit = {}) {
+private fun Picture(uri: Uri, px: Int, onNone: () -> Unit = {}) {
     val context = LocalContext.current
     val picture by key(uri, px) {
         produceState<ImageBitmap?>(null) {
@@ -406,11 +406,11 @@ private fun Picture(uri: Uri, px: Int, modifier: Modifier = Modifier, onNone: ()
             if (value == null) onNone()
         }
     }
-    picture?.let { p -> Image(p, null, modifier.play(Unit, tween(200), first = true) { k -> alpha = k; scaleX = 1.06f - 0.06f * k; scaleY = scaleX }.fillMaxSize(), contentScale = ContentScale.Crop) }
+    picture?.let { p -> Image(p, null, Modifier.play(Unit, tween(200), first = true) { k -> alpha = k; scaleX = 1.06f - 0.06f * k; scaleY = scaleX }.fillMaxSize(), contentScale = ContentScale.Crop) }
 }
 
 @Composable
-internal fun Thumbnail(uri: Uri, size: Dp = 104.dp, onClick: () -> Unit) {
+internal fun Thumbnail(uri: Uri, size: Dp, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     Box(Modifier.size(size).springy(source, 0.92f).clip(RoundedCornerShape(10.dp)).background(rx.control).clickable(source, LocalIndication.current, role = Role.Button, onClick = onClick).semantics { contentDescription = "Attach recent screenshot" }) { Picture(uri, 288) }
 }

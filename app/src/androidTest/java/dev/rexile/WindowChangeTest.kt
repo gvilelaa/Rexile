@@ -28,8 +28,12 @@ import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.Rect4
 import dev.rexile.core.arr
+import dev.rexile.core.closeSession
 import dev.rexile.core.int
+import dev.rexile.core.newFloating
+import dev.rexile.core.newSession
 import dev.rexile.core.objects
+import dev.rexile.core.split
 import dev.rexile.core.str
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
@@ -39,6 +43,7 @@ import dev.rexile.term.TerminalView
 import dev.rexile.ui.Controller
 import dev.rexile.ui.PalettePage
 import dev.rexile.ui.Screen
+import dev.rexile.ui.sendFiles
 import java.io.File
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
@@ -57,7 +62,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -77,7 +81,7 @@ class WindowChangeTest {
     private val context = instrumentation.targetContext
     private val store = context.graph.store
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val folds = arguments.getString("foldDisplay") == "true" && Build.HARDWARE in listOf("ranchu", "goldfish")
 
     /** A phone's outer screen, and the inner one both ways. At 420 dpi they're 411, 841 and 701 dp wide. */
@@ -247,13 +251,6 @@ class WindowChangeTest {
 
     private fun shell(command: String): String = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command)).use { it.readBytes().decodeToString() }
 
-    private fun <T> main(f: () -> T): T {
-        if (Looper.getMainLooper().isCurrentThread) return f()
-        var out: Result<T>? = null
-        instrumentation.runOnMainSync { out = runCatching(f) }
-        return out!!.getOrThrow()
-    }
-
     private fun file(name: String, bytes: ByteArray): Uri =
         FileProvider.getUriForFile(context, "${context.packageName}.files", File(File(context.cacheDir, "downloads/windows").apply { mkdirs() }, name).apply { writeBytes(bytes) })
 
@@ -266,7 +263,7 @@ class WindowChangeTest {
         val host = Host(name = "Fold", addresses = listOf(net.url))
         store.putHost(host)
         if (folds) { shell("wm size 1080x2424"); shell("wm density 420"); delay(1_500) }
-        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val activity = launchApp()
         val app = context.applicationContext as Application
         var desk: Desk? = null
         val watch = object : Application.ActivityLifecycleCallbacks {

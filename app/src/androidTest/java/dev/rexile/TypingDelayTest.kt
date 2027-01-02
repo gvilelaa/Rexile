@@ -2,7 +2,6 @@ package dev.rexile
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
@@ -13,6 +12,8 @@ import dev.rexile.core.HostHub
 import dev.rexile.core.KeyInput
 import dev.rexile.core.LinkState
 import dev.rexile.core.StreamState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.data.BlinkPref
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
@@ -20,11 +21,9 @@ import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TerminalView
 import dev.rexile.ui.Feel
 import dev.rexile.ui.feel
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -40,21 +39,19 @@ import org.junit.runner.RunWith
 class TypingDelayTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val server = InstrumentationRegistry.getArguments().getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val graph = context.graph
     private val original = graph.settings.value
     private var activity: Activity? = null
     private lateinit var hub: HostHub
     private var made: Pair<String, String>? = null
 
-    private suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
-
     @Before fun open() = runBlocking {
         assumeTrue("Hosts of its own", graph.store.hosts.value.isEmpty())
         // A cursor that moves by itself draws the terminal too.
         graph.store.updateSettings { Settings(onboardingComplete = true, setupFinished = true, opening = false, tipsRead = 100, defaults = 3, cursorBlink = BlinkPref.Off, cursorSmooth = false) }
         graph.store.putHost(Host(name = "bench", addresses = listOf(server)))
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        activity = launchApp()
         hub = withTimeout(8_000) { graph.hubs.first { it.isNotEmpty() }.first() }
         assumeTrue("No Rex server at $server", withTimeoutOrNull(10_000) { hub.state.first { it.link == LinkState.Online } } != null)
     }

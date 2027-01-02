@@ -56,7 +56,7 @@ class Action(
         }
         for (a in args) {
             val v = given[a.name]
-            if (v == null || v is kotlinx.serialization.json.JsonNull) {
+            if (v == null || v is JsonNull) {
                 if (a.required) return "$name needs ${a.name}."
                 continue
             }

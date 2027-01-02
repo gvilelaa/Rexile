@@ -1,6 +1,6 @@
 package dev.rexile.ui
 
-import dev.rexile.core.HostHub.DirEntry
+import dev.rexile.core.DirEntry
 import dev.rexile.core.plainText
 
 internal fun quote(path: String) =

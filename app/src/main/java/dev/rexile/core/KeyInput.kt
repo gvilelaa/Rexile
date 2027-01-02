@@ -26,6 +26,13 @@ data class KeyInput(
         put("action", action)
     }
 
+    /** What client.key takes to press it in a block. */
+    fun payload(sessionId: String, blockId: String): JsonObject = buildJsonObject {
+        put("session_id", sessionId)
+        put("block_id", blockId)
+        put("key", toJson())
+    }
+
     companion object {
         private val named = mapOf(
             '`' to "backquote", '\\' to "backslash", '[' to "bracket_left", ']' to "bracket_right", ',' to "comma", '=' to "equal",

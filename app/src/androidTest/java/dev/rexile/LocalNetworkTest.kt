@@ -38,7 +38,7 @@ import org.junit.runner.RunWith
 class LocalNetworkTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val args = InstrumentationRegistry.getArguments()
-    private val server = args.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val restricted = args.getString("restricted") == "true"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val me = ClientInfo("Rexile", "test", "test")

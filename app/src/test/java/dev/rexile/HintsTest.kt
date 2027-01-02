@@ -43,7 +43,9 @@ class HintsTest {
     }
 
     @Test fun hasAdviceForWhatGoesWrong() {
-        assertTrue(Hints.advice("Nothing answered at that address.", ssh = false, tailnet = true, byRules = false).size == 3)
+        fun silence(ssh: Boolean) = Hints.advice("Nothing answered at that address.", ssh, tailnet = true, byRules = false).also { assertEquals(3, it.size) }
+        assertTrue(silence(ssh = false).any { "rex server start" in it })
+        assertTrue(silence(ssh = true).none { "rex server start" in it })
         assertTrue(Hints.advice("Something new", ssh = false, tailnet = false, byRules = false).isNotEmpty())
     }
 }

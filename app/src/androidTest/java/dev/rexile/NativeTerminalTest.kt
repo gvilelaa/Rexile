@@ -2,14 +2,16 @@ package dev.rexile
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.data.Settings
 import dev.rexile.term.Fonts
-import dev.rexile.term.TerminalView
 import dev.rexile.term.Links
 import dev.rexile.term.NativeTerminal
+import dev.rexile.term.TerminalView
 import dev.rexile.term.Themes
+import java.io.ByteArrayOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -373,8 +375,8 @@ class NativeTerminalTest {
             val random = java.util.Random(1)
             repeat(40) { i ->
                 random.nextBytes(pixels)
-                val data = android.util.Base64.encode(pixels, android.util.Base64.NO_WRAP)
-                val out = java.io.ByteArrayOutputStream(data.size + 65_536)
+                val data = Base64.encode(pixels, Base64.NO_WRAP)
+                val out = ByteArrayOutputStream(data.size + 65_536)
                 for (at in data.indices step 4096) {
                     val more = if (at + 4096 < data.size) 1 else 0
                     out.write((if (at == 0) "\u001b_Ga=T,q=2,f=24,s=1024,v=1024,c=8,r=4,i=${i + 1},m=$more;" else "\u001b_Gm=$more;").encodeToByteArray())
@@ -403,7 +405,7 @@ class NativeTerminalTest {
     }
 
     @Test fun decodesPngsAndDrawsThem() {
-        val png = java.io.ByteArrayOutputStream().also { o -> Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF00FF00.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, o) }.toByteArray()
+        val png = ByteArrayOutputStream().also { o -> Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF00FF00.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, o) }.toByteArray()
         InstrumentationRegistry.getInstrumentation().runOnMainSync {
             val context = InstrumentationRegistry.getInstrumentation().targetContext
             for (z in listOf(0, -1)) {

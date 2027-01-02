@@ -1,59 +1,56 @@
 package dev.rexile.ui
 
 import android.os.PowerManager
-import androidx.compose.animation.animateContentSize
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.unit.LayoutDirection
-import dev.rexile.core.ServerOs
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.rexile.core.KeySpec
 import dev.rexile.core.Program
+import dev.rexile.core.ServerOs
 
 /**
  * The window's size in pixels, from its own layout. It follows split-screen and freeform resizing even when the device
@@ -170,12 +167,12 @@ fun WorkingDots(color: Color = rx.tertiary) {
     var time by remember { mutableLongStateOf(0L) }
     val moving = animated()
     if (moving) Ticks(80) { time = it }
-    androidx.compose.foundation.Canvas(Modifier.size(21.dp, 5.dp).semantics { contentDescription = "Working" }) {
+    Canvas(Modifier.size(21.dp, 5.dp).semantics { contentDescription = "Working" }) {
         val r = size.height / 2
         repeat(3) { i ->
             val at = ((time - i * 150L).mod(1_120L)) / 560f
             val a = if (!moving) 1f else 0.3f + 0.7f * (if (at < 1f) at else 2f - at)
-            drawCircle(color, r, androidx.compose.ui.geometry.Offset(r + i * 8.dp.toPx(), r), alpha = a)
+            drawCircle(color, r, Offset(r + i * 8.dp.toPx(), r), alpha = a)
         }
     }
 }
@@ -185,11 +182,11 @@ fun WorkingDots(color: Color = rx.tertiary) {
 fun Spinner(modifier: Modifier, color: Color, stroke: Dp) {
     var time by remember { mutableLongStateOf(0L) }
     if (animated()) Ticks(40) { time = it }
-    androidx.compose.foundation.Canvas(modifier.semantics { contentDescription = "Loading" }) {
+    Canvas(modifier.semantics { contentDescription = "Loading" }) {
         val w = stroke.toPx()
         drawArc(
-            color, time.mod(1_000L) * 0.36f, 270f, false, androidx.compose.ui.geometry.Offset(w / 2, w / 2), androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
-            style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = androidx.compose.ui.graphics.StrokeCap.Round),
+            color, time.mod(1_000L) * 0.36f, 270f, false, Offset(w / 2, w / 2), Size(size.width - w, size.height - w),
+            style = androidx.compose.ui.graphics.drawscope.Stroke(w, cap = StrokeCap.Round),
         )
     }
 }
@@ -236,7 +233,7 @@ fun RoundButton(
     Box(modifier) {
         Floating(Modifier.springy(source, 0.9f), color = back, elevation = elevation) {
             Box(
-                Modifier.size(size).combinedClickable(source, androidx.compose.foundation.LocalIndication.current, role = Role.Button, onLongClick = onLongClick, onClick = onClick).semantics { contentDescription = label },
+                Modifier.size(size).combinedClickable(source, LocalIndication.current, role = Role.Button, onLongClick = onLongClick, onClick = onClick).semantics { contentDescription = label },
                 contentAlignment = Alignment.Center,
             ) { SwapIcon(icon, ink, iconModifier.size(size * 0.46f)) }
         }
@@ -293,7 +290,7 @@ fun Chip(text: String, on: Boolean, onClick: () -> Unit, icon: ImageVector? = nu
     val back by animateColorAsState(if (on) rx.content else rx.control, moving(Motion.tint()), label = "chip")
     val ink by animateColorAsState(if (on) rx.page else rx.content, moving(Motion.tint()), label = "chip ink")
     Row(
-        Modifier.springy(source, 0.94f).heightIn(min = 40.dp).clip(CircleShape).background(back).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(false); onClick() }.padding(horizontal = 13.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
+        Modifier.springy(source, 0.94f).heightIn(min = 40.dp).clip(CircleShape).background(back).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(); onClick() }.padding(horizontal = 13.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) Icon(icon, null, Modifier.padding(end = 6.dp).size(15.dp), tint = ink)
         Text(text, color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 1)
@@ -315,7 +312,7 @@ fun <T> Segments(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> U
             drawRoundRect(thumb, Offset(left * w, 0f), Size((slide.end - slide.start + 1) * w, size.height), CornerRadius(10.dp.toPx()))
         },
     ) {
-        options.forEach { (v, label) -> Segment(label, v == selected, Modifier.weight(1f)) { if (v != selected) tap(false); onSelect(v) } }
+        options.forEach { (v, label) -> Segment(label, v == selected, Modifier.weight(1f)) { if (v != selected) tap(); onSelect(v) } }
     }
 }
 
@@ -324,7 +321,7 @@ private fun Segment(label: String, on: Boolean, modifier: Modifier, onClick: () 
     val source = remember { MutableInteractionSource() }
     val ink by animateColorAsState(if (on) rx.content else rx.secondary, moving(Motion.tint()), label = "segment")
     Box(modifier.fillMaxHeight().heightIn(min = 38.dp).clip(RoundedCornerShape(10.dp)).selectable(on, source, null, role = Role.RadioButton, onClick = onClick).padding(horizontal = 4.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-        Text(label, Modifier.springy(source, 0.92f), color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(11.sp, 14.sp, 0.5.sp))
+        Text(label, Modifier.springy(source, 0.92f), color = ink, style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp), maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, autoSize = TextAutoSize.StepBased(11.sp, 14.sp, 0.5.sp))
     }
 }
 
@@ -387,7 +384,7 @@ fun ActionTile(title: String, icon: ImageVector, modifier: Modifier = Modifier, 
         Arrangement.Center, Alignment.CenterHorizontally,
     ) {
         SwapIcon(icon, ink, Modifier.size(20.dp))
-        Swap(title, Modifier.padding(top = 6.dp), 0.96f) { Text(it, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(11.sp, 12.sp, 0.5.sp)) }
+        Swap(title, Modifier.padding(top = 6.dp), 0.96f) { Text(it, style = MaterialTheme.typography.labelMedium, color = ink, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(11.sp, 12.sp, 0.5.sp)) }
     }
 }
 
@@ -409,149 +406,11 @@ fun Group(title: String? = null, footer: String? = null, modifier: Modifier = Mo
     }
 }
 
-@Composable
-fun RowDivider(inset: Dp = 16.dp) = HorizontalDivider(Modifier.padding(start = inset, end = 16.dp), thickness = 0.75.dp, color = rx.strokeSubtle)
-
-@Composable
-fun SettingRow(
-    title: String, subtitle: String? = null, icon: @Composable (() -> Unit)? = null, value: String? = null, onClick: (() -> Unit)? = null,
-    chevron: Boolean = onClick != null, danger: Boolean = false, source: MutableInteractionSource = remember { MutableInteractionSource() }, action: String? = null, trailing: @Composable (RowScope.() -> Unit)? = null,
-) = RowBody(title, subtitle, icon, value, if (onClick != null) Modifier.clickable(source, LocalIndication.current, role = Role.Button, onClickLabel = action, onClick = onClick) else Modifier, chevron, danger, source, trailing)
-
-@Composable
-private fun RowBody(title: String, subtitle: String?, icon: @Composable (() -> Unit)?, value: String?, press: Modifier, chevron: Boolean, danger: Boolean, source: MutableInteractionSource, trailing: @Composable (RowScope.() -> Unit)?) = Row(
-    Modifier.fillMaxWidth().spotted(title).then(press).heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically,
-) {
-    if (icon != null) {
-        Box(Modifier.springy(source, 0.9f)) { icon() }
-        Spacer(Modifier.width(14.dp))
-    }
-    val stacked = value != null && (LocalDensity.current.fontScale > 1.2f || value.length > 18 ||
-        roomWidth() < 360.dp)
-    Column(Modifier.weight(1f)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = if (danger) rx.danger else rx.content)
-        if (subtitle != null) Text(subtitle, Modifier.padding(top = 2.dp), style = MaterialTheme.typography.bodySmall, color = rx.secondary)
-        if (stacked && value != null) Text(value, Modifier.padding(top = 3.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 3, overflow = TextOverflow.Ellipsis)
-    }
-    if (!stacked && value != null) Text(value, Modifier.padding(start = 12.dp).widthIn(max = 150.dp), style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-    if (trailing != null) trailing()
-    if (chevron) Icon(Glyphs.ChevronRight, null, Modifier.leaning(source).padding(start = 6.dp).size(17.dp), tint = rx.tertiary)
-}
-
-/** A switch whose thumb leans the way it will go while it's held. [row] is what else presses it, such as the row it's in. */
-@Composable
-fun Toggle(checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier, row: MutableInteractionSource? = null) {
-    val own = remember { MutableInteractionSource() }
-    val touched by own.collectIsPressedAsState()
-    val rowTouched by (row ?: own).collectIsPressedAsState()
-    val at = animateFloatAsState(if (checked) 1f else 0f, moving(spring(0.74f, 640f)), label = "toggle")
-    val held = animateFloatAsState(if (touched || rowTouched) 1f else 0f, moving(spring(0.8f, 900f)), label = "held")
-    val feel = LocalFeel.current
-    val off = rx.pressed
-    val on = rx.accent
-    val thumbOff = if (rx.isDark) rx.secondary else Color.White
-    val thumbOn = rx.onAccent
-    Canvas(modifier.toggleable(checked, own, null, role = Role.Switch) { feel(if (it) Feel.On else Feel.Off); onChange(it) }.minimumInteractiveComponentSize().size(50.dp, 30.dp)) {
-        val k = at.value
-        val tone = k.coerceIn(0f, 1f)
-        drawRoundRect(lerp(off, on, tone), cornerRadius = CornerRadius(size.height / 2))
-        val inset = 3.5.dp.toPx()
-        val tall = size.height - inset * 2
-        val wide = tall + 5.dp.toPx() * held.value
-        val x = inset + (size.width - inset * 2 - wide) * k
-        val left = if (layoutDirection == LayoutDirection.Rtl) size.width - x - wide else x
-        drawRoundRect(lerp(thumbOff, thumbOn, tone), Offset(left, inset), Size(wide, tall), CornerRadius(tall / 2))
-        // The mark writes itself in the thumb once it's most of the way there.
-        val mark = ((k - 0.55f) / 0.45f).coerceIn(0f, 1f)
-        if (mark > 0f) {
-            val u = tall / 24f
-            val o = Offset(left + (wide - tall) / 2, inset)
-            val a = o + Offset(7.2f * u, 12.4f * u)
-            val b = o + Offset(10.7f * u, 15.8f * u)
-            val c = o + Offset(17f * u, 8.8f * u)
-            val stroke = 2.4f * u
-            drawLine(on, a, a + (b - a) * (mark / 0.35f).coerceAtMost(1f), stroke, StrokeCap.Round)
-            if (mark > 0.35f) drawLine(on, b, b + (c - b) * ((mark - 0.35f) / 0.65f), stroke, StrokeCap.Round)
-        }
-    }
-}
-
-/** The whole row is the switch, for a finger and for a screen reader alike. */
-@Composable
-fun ToggleRow(title: String, checked: Boolean, subtitle: String? = null, onChange: (Boolean) -> Unit) {
-    val source = remember { MutableInteractionSource() }
-    val feel = LocalFeel.current
-    RowBody(
-        title, subtitle, null, null, Modifier.toggleable(checked, source, LocalIndication.current, role = Role.Switch) { feel(if (it) Feel.On else Feel.Off); onChange(it) }, chevron = false, danger = false, source,
-    ) { Box(Modifier.padding(start = 12.dp).clearAndSetSemantics {}) { Toggle(checked, onChange, row = source) } }
-}
-
-@Composable
-fun <T> ChoiceRows(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) = options.forEachIndexed { i, (v, label) ->
-    if (i > 0) RowDivider()
-    val tap = LocalTap.current
-    val source = remember { MutableInteractionSource() }
-    RowBody(
-        label, null, null, null, Modifier.selectable(v == selected, source, LocalIndication.current, role = Role.RadioButton) { if (v != selected) tap(false); onSelect(v) }, chevron = false, danger = false, source,
-    ) { Tick(v == selected) }
-}
-
-/** A row that copies something, and says so where it was tapped. */
-@Composable
-fun CopyRow(title: String, subtitle: String? = null, onCopy: () -> Unit) {
-    var times by remember { mutableIntStateOf(0) }
-    var done by remember { mutableStateOf(false) }
-    val tap = LocalTap.current
-    LaunchedEffect(times) { if (times > 0) { done = true; kotlinx.coroutines.delay(1_500); done = false } }
-    SettingRow(title, subtitle, chevron = false, action = "Copy", onClick = { tap(false); onCopy(); times++ }) {
-        SwapIcon(if (done) Glyphs.Check else Glyphs.Copy, if (done) rx.success else rx.secondary, Modifier.padding(start = 12.dp).size(19.dp))
-    }
-}
-
-/** Choices that are too many for a line. The row shows the current one, and a tap lists them all. */
-@Composable
-fun <T> MenuRow(title: String, options: List<Pair<T, String>>, selected: T, subtitle: String? = null, onSelect: (T) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    SettingRow(title, subtitle, onClick = { open = true }, chevron = false) {
-        Box {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Swap(options.firstOrNull { it.first == selected }?.second.orEmpty(), Modifier.padding(start = 12.dp), 0.94f) { Text(it, style = MaterialTheme.typography.bodyMedium, color = rx.secondary, maxLines = 1) }
-                Icon(Glyphs.UpDown, null, Modifier.padding(start = 6.dp).size(14.dp), tint = rx.tertiary)
-            }
-            Menu(open, { open = false }) { options.forEach { (v, label) -> item(label, if (v == selected) Glyphs.Check else null) { onSelect(v) } } }
-        }
-    }
-}
-
-/** A few choices that fit on one line under their name. */
-@Composable
-fun <T> SegmentRow(title: String, options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit) = Column(Modifier.fillMaxWidth().spotted(title).padding(horizontal = 16.dp, vertical = 13.dp)) {
-    Text(title, Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.bodyLarge)
-    Segments(options, selected, onSelect)
-}
-
-@Composable
-fun SliderRow(title: String, value: Float, range: ClosedFloatingPointRange<Float>, steps: Int = 0, show: (Float) -> String, live: Boolean = false, onChange: (Float) -> Unit) {
-    var at by remember(value) { mutableFloatStateOf(value) }
-    Column(Modifier.fillMaxWidth().spotted(title).padding(start = 16.dp, end = 16.dp, top = 13.dp, bottom = 7.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
-            Text(show(at), Modifier.clip(RoundedCornerShape(8.dp)).background(rx.control).padding(horizontal = 8.dp, vertical = 2.dp), style = MaterialTheme.typography.labelMedium.copy(fontFamily = LocalMono.current), color = rx.secondary)
-        }
-        RexSlider(at, { v -> at = v; if (live) onChange(v) }, range, steps = steps, label = title, say = show, onDone = { onChange(at) })
-    }
-}
-
 /** An icon on a tile of the app's own colors. It gets another tone only to say something, such as yellow for what needs a look. */
 @Composable
 fun IconTile(icon: ImageVector, size: Dp = 34.dp, tint: Color = rx.content, back: Color = rx.control) = Box(
     Modifier.size(size).clip(RoundedCornerShape(size * 0.3f)).background(back).border(0.75.dp, rx.sheen, RoundedCornerShape(size * 0.3f)), contentAlignment = Alignment.Center,
 ) { SwapIcon(icon, tint, Modifier.size(size * 0.54f)) }
-
-/** The same tile. It had a gradient of its own once, which [from] and [to] still say. */
-@Suppress("UNUSED_PARAMETER")
-@Composable
-fun IconTile(icon: ImageVector, from: Long, to: Long, size: Dp = 34.dp) = IconTile(icon, size)
 
 /** Fades a list out under what floats over its end. */
 @Composable

@@ -7,6 +7,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.HostHub
 import dev.rexile.core.HostState
+import dev.rexile.core.sameWithin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -28,6 +29,15 @@ internal fun <T> HostHub.watch(vararg keys: Any?, pick: (HostState) -> T): State
     val flow = remember(this, *keys) { state.map(pick).distinctUntilChanged() }
     return flow.collectAsStateWithLifecycle(remember(this, *keys) { pick(state.value) })
 }
+
+/** What's known about a host, as one session's screen needs it. Only good for the blocks of that session. */
+@Composable
+internal fun HostHub.watchSession(sessionId: String, blockId: String): State<HostState> =
+    // Another session starts over. What the last one knew of it may be old, and would show for a frame.
+    key(this, sessionId, blockId) {
+        val flow = remember { state.distinctUntilChanged { a, b -> a.sameWithin(sessionId, blockId, b) } }
+        flow.collectAsStateWithLifecycle(remember { state.value })
+    }
 
 /**
  * Calls [step] about every [ms] milliseconds while the screen is in view. All steps of one length fall together, so any

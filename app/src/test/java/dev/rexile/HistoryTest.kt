@@ -14,19 +14,21 @@ import dev.rexile.core.historyReport
 import dev.rexile.core.span
 import dev.rexile.net.SignInRefused
 import dev.rexile.net.TailnetBlocked
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.IOException
-import java.util.TimeZone
 
 class HistoryTest {
     private var now = 1_000_000L
     // 2026-12-30 14:00:00 UTC
     private val history = History({ now }, { 1_798_639_200_000L - 1_000_000L + now })
     private val wifi = PhoneNetwork(Carrier.Wifi, false)
-    private val timeout = java.net.SocketTimeoutException("secret")
+    private val timeout = SocketTimeoutException("secret")
 
     private fun pass(ms: Long) { now += ms }
     private fun events() = history.entries.value.map { it.event }
@@ -98,7 +100,7 @@ class HistoryTest {
         online()
         pass(720_000)
         history.failed(timeout)
-        repeat(4) { tryAndFail(1_000, if (it == 3) java.net.ConnectException("10.0.0.7") else timeout); pass(2_000) }
+        repeat(4) { tryAndFail(1_000, if (it == 3) ConnectException("10.0.0.7") else timeout); pass(2_000) }
         assertEquals(listOf("Connection lost: connected for 12 min, no answer in time", "Couldn’t connect: 4 tries in 10 s, nothing answered"), lines().drop(1))
         history.dropped("a")
         history.returned("a", resumed = true)
@@ -186,7 +188,7 @@ class HistoryTest {
         val bad = "gv@mac.tail1234.ts.net 10.0.0.7 /home/gv token=s3cret\n2026-01-01 00:00:00  Forged: rm -rf ~"
         val errors = listOf(
             IOException(bad), IOException(bad, SignInRefused(bad, IOException(bad))), TailnetBlocked(bad, true), IllegalStateException(bad),
-            java.net.UnknownHostException(bad), java.net.ConnectException(bad), java.net.SocketTimeoutException(bad), javax.net.ssl.SSLHandshakeException(bad),
+            java.net.UnknownHostException(bad), ConnectException(bad), SocketTimeoutException(bad), javax.net.ssl.SSLHandshakeException(bad),
             RexException(bad, bad, 42), RexException("closed", bad, 1008), RexException("closed", bad, -1), RexException("http", bad, 502),
             RexException("forbidden", bad), RexException("snapshot", bad), Handshake.Rejected(5),
         )

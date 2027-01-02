@@ -23,17 +23,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.term.*
+import kotlin.math.abs
+import kotlin.math.floor
 
 @Composable
 fun ThemeEditorScreen(c: Controller, at: Screen.ThemeEditor) {
@@ -142,8 +144,8 @@ private fun EditorPreview(c: Controller, t: TermTheme, picked: String, tall: Dp,
             detectTapGestures { p ->
                 val (at, text, line) = place(size.width.toFloat(), size.height.toFloat(), board, density)
                 val cell = board.cell(text, line)
-                val col = kotlin.math.floor((p.x - at.x) / cell.width).toInt()
-                val row = kotlin.math.floor((p.y - at.y) / cell.height).toInt()
+                val col = floor((p.x - at.x) / cell.width).toInt()
+                val row = floor((p.y - at.y) / cell.height).toInt()
                 val hit = largeRuns.firstOrNull { it.row == row && col in it.col until it.col + it.text.length && it.text.isNotBlank() }
                 feel(Feel.Key)
                 // A second tap on something with two colors goes to the one behind it.
@@ -199,7 +201,7 @@ private fun ColorPicker(c: Controller, name: String, draft: ThemeDraft, short: B
     if (android.graphics.Color.HSVToColor(hsv) != color) {
         val next = FloatArray(3).also { android.graphics.Color.colorToHSV(color, it) }
         // Rounding to a color and back moves it by a hair, and that isn't a change.
-        if (kotlin.math.abs(next[1] - hsv[1]) > 0.02f || kotlin.math.abs(next[2] - hsv[2]) > 0.02f || next[1] > 0.05f && kotlin.math.abs(next[0] - hsv[0]) > 3f) hsv = next
+        if (abs(next[1] - hsv[1]) > 0.02f || abs(next[2] - hsv[2]) > 0.02f || next[1] > 0.05f && abs(next[0] - hsv[0]) > 3f) hsv = next
     }
     fun set(h: Float = hsv[0], s: Float = hsv[1], v: Float = hsv[2]) {
         hsv = floatArrayOf(h.coerceIn(0f, 359.9f), s.coerceIn(0f, 1f), v.coerceIn(0f, 1f))

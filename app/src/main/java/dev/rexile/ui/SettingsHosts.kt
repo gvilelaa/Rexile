@@ -4,11 +4,11 @@ import android.net.Uri
 import android.util.Base64
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,7 +33,9 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
+import dev.rexile.core.ListedHost
 import dev.rexile.core.count
+import dev.rexile.core.listedHosts
 import dev.rexile.data.DEVICE_KEY
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
@@ -116,7 +118,7 @@ private fun plainHost(a: String) = a.trim().trimEnd('/').substringAfter("://").s
 /** The servers that a connected one knows about and this device doesn't, such as those its init.lua declares. */
 @Composable
 private fun ListedHosts(c: Controller, hub: HostHub, link: LinkState, revision: Long, ids: Set<String>, mine: Set<String>) {
-    var listed by remember { mutableStateOf<List<HostHub.ListedHost>>(emptyList()) }
+    var listed by remember { mutableStateOf<List<ListedHost>>(emptyList()) }
     LaunchedEffect(link, revision) { if (link == LinkState.Online) listed = runCatching { hub.listedHosts() }.getOrDefault(emptyList()) }
     val new = listed.mapNotNull { l ->
         // A socket's path only means something on the computer that has it.

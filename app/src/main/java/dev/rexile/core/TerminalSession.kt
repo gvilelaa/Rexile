@@ -1,15 +1,16 @@
 package dev.rexile.core
 
+import android.os.SystemClock
 import android.util.Log
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TermTheme
+import java.util.concurrent.CopyOnWriteArraySet
+import kotlin.concurrent.thread
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
-import java.util.concurrent.CopyOnWriteArraySet
-import kotlin.concurrent.thread
 
 private const val TAG = "RexileStream"
 private val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(2))
@@ -268,7 +269,7 @@ class TerminalSession(
                 }
                 reason = "The terminal stream closed."
             } catch (e: CancellationException) {
-                if (e !is kotlinx.coroutines.TimeoutCancellationException) {
+                if (e.stops) {
                     // Out of sight, but perhaps not for long. Everything is kept, ready to go on from here.
                     if (!closed && stream != null && !stream.failed.isCompleted && stream.term === terminal.value) parked = stream
                     throw e
@@ -455,7 +456,7 @@ class TerminalSession(
                 hub.history.unresumed(blockId, e.reason)
                 return null
             } catch (e: CancellationException) {
-                if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+                if (e.stops) throw e
             } catch (e: Throwable) {
                 Log.i(TAG, "Resume attempt failed: ${e.message}")
             }
@@ -585,13 +586,13 @@ class TerminalSession(
      * waits for the connection or isn't sent at all.
      */
     fun key(e: KeyInput, prefix: List<String> = emptyList()): Boolean {
-        typedAt = android.os.SystemClock.uptimeMillis()
+        typedAt = SystemClock.uptimeMillis()
         return hub.type(Typed.key(sessionId, blockId, e, prefix), ::shown)
     }
 
     /** The same for a key that never waits. False if it wasn't sent. */
     internal fun keyNow(e: KeyInput): Boolean {
-        typedAt = android.os.SystemClock.uptimeMillis()
+        typedAt = SystemClock.uptimeMillis()
         return hub.typeNow(Typed.key(sessionId, blockId, e, emptyList()))
     }
 
@@ -632,7 +633,7 @@ class TerminalSession(
     }
 
     fun paste(text: String) {
-        typedAt = android.os.SystemClock.uptimeMillis()
+        typedAt = SystemClock.uptimeMillis()
         hub.type(Typed.paste(sessionId, blockId, text), ::shown)
     }
 
@@ -645,7 +646,7 @@ class TerminalSession(
         }
     }
 
-    suspend fun call(method: String, args: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}): JsonObject =
+    suspend fun call(method: String, args: JsonObjectBuilder.() -> Unit = {}): JsonObject =
         hub.terminal(sessionId, blockId, method, args = args)
 
     @Synchronized
