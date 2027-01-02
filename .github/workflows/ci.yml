@@ -73,31 +73,6 @@ jobs:
           if [[ "$GHOSTTY" != true ]]; then missing+=('"ghostty"'); fi
           echo "missing=[$(IFS=,; echo "${missing[*]}")]" >> "$GITHUB_OUTPUT"
 
-  tsbridge:
-    name: Tailscale bridge
-    needs: scripts
-    if: needs.scripts.outputs.bridge == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: tsbridge
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          sparse-checkout: tsbridge
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: tsbridge/go.mod
-          cache-dependency-path: |
-            tsbridge/go.mod
-            tsbridge/go.sum
-            tsbridge/build-tags.txt
-      - run: go vet ./...
-      - run: go test ./...
-      - run: go test -tags "$(paste -sd, build-tags.txt)" ./...
-
   # Only when a library isn't in the cache. Each one gets a runner of its own.
   native:
     name: Build ${{ matrix.library }}
@@ -142,7 +117,7 @@ jobs:
           key: *ghostty-key
 
   android:
-    name: Android build and checks
+    name: Android app
     needs: [scripts, native]
     if: ${{ !cancelled() && !failure() && needs.scripts.outputs.android == 'true' }}
     runs-on: ubuntu-latest
@@ -226,8 +201,35 @@ jobs:
         with:
           path: *cxx-paths
           key: ${{ steps.cxx.outputs.cache-primary-key }}
+
+  checks:
+    name: Android unit tests and lint
+    needs: [scripts, native]
+    if: ${{ !cancelled() && !failure() && needs.scripts.outputs.android == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Restore Tailscale
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/libs/tsbridge.aar
+          key: *aar-key
+          fail-on-cache-miss: true
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      - name: Restore incremental Kotlin and DEX outputs
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          key: debug-v3-${{ hashFiles('gradle/**', 'gradle.properties') }}-${{ github.sha }}
+          restore-keys: debug-v3-${{ hashFiles('gradle/**', 'gradle.properties') }}-
+          path: *incremental-paths
       - name: Run the unit tests and lint
-        if: ${{ !cancelled() }}
         run: ./gradlew "-Dorg.gradle.jvmargs=$GRADLE_JVM" --continue :app:testDebugUnitTest :app:lintDebug
       - name: Keep the reports
         if: failure()
@@ -238,7 +240,7 @@ jobs:
           retention-days: 7
 
   # Starts along with the build, so the emulators have booted by the time the APKs are there.
-  # With the Android job this is all that runs at once on a free plan, which allows 20.
+  # With the two Android jobs this is all that runs at once on a free plan, which allows 20.
   connected:
     name: Connected tests ${{ matrix.shard }}
     needs: [scripts, native]
@@ -246,7 +248,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
@@ -308,3 +310,28 @@ jobs:
         with:
           path: *android-paths
           key: *android-key
+
+  tsbridge:
+    name: Tailscale bridge
+    needs: scripts
+    if: needs.scripts.outputs.bridge == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: tsbridge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tsbridge
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tsbridge/go.mod
+          cache-dependency-path: |
+            tsbridge/go.mod
+            tsbridge/go.sum
+            tsbridge/build-tags.txt
+      - run: go vet ./...
+      - run: go test ./...
+      - run: go test -tags "$(paste -sd, build-tags.txt)" ./...

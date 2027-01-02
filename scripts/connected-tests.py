@@ -29,7 +29,7 @@ RUNNER = APP + ".test/androidx.test.runner.AndroidJUnitRunner"
 CLASS_SECONDS, NEW_TEST_SECONDS = 3.5, 8.0
 MISSING = re.compile(r"No Rex server|No (second )?SSH server|No made-up rex")
 # These mostly wait for a slow network or a server and draw little, so that two emulators can share a CI runner.
-WAITING = {"DeadConnectionTest", "HistoryCostTest", "LiveAgentTest", "LiveFilesTest", "LiveServerTest", "LiveStreamTest",
+WAITING = {"DeadConnectionTest", "HistoryCostTest", "LiveAgentTest", "LiveFilesTest", "LiveStreamTest",
            "NativeTerminalTest", "NetworkCostTest", "SshTest", "StorageTest"}
 OK, STARTED, ERROR, FAILED, IGNORED, ASSUMED = 0, 1, -1, -2, -3, -4
 

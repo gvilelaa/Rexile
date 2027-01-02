@@ -67,7 +67,7 @@ ci_passed() {
   gh run watch "$run" --exit-status --interval 5 > /dev/null || die "CI didn't pass: $(gh run view "$run" --json url --jq .url)"
   # A commit that changes no app code passes without these.
   jobs="$(gh run view "$run" --json jobs --jq '.jobs[] | select(.conclusion == "success") | .name')"
-  for job in "Android build and checks" "Connected tests 1"; do
+  for job in "Android app" "Android unit tests and lint" "Connected tests 1"; do
     grep -qxF "$job" <<< "$jobs" || die "CI skipped \"$job\" for this commit. Run all of it with: gh workflow run ci.yml --ref $(git branch --show-current)"
   done
 }

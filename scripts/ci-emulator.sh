@@ -10,7 +10,7 @@ export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools
 log="$RUNNER_TEMP/emulator.log"
 serial=emulator-5554
 # The last runners have a second emulator, and the tests that mostly wait. The others would only slow each other down.
-paired=3 second=emulator-5556
+paired=2 second=emulator-5556
 pair=$(( ${SHARD:-1} - (${SHARDS:-1} - paired) ))
 if (( ${SHARDS:-1} <= paired )); then pair=0; fi
 # avdmanager and the emulator look in different places when XDG_CONFIG_HOME is set.
@@ -71,7 +71,7 @@ case "${1:-}" in
     # The artifact is there as soon as the app job uploads it. If that job fails, there's nothing to wait for.
     dir="$RUNNER_TEMP/apks"
     until gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n apks -D "$dir" 2> /dev/null; do
-      app=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "Android build and checks") | .conclusion // ""' || true)
+      app=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "Android app") | .conclusion // ""' || true)
       if [[ -n "$app" && "$app" != success ]]; then echo "::error::The app wasn't built"; exit 1; fi
       (( SECONDS < 1200 )) || { echo "::error::No app after 20 minutes"; exit 1; }
       sleep 2
