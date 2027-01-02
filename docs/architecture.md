@@ -114,10 +114,24 @@ the acknowledgment of the one before it, which takes a round trip.
 - **Built-in Tailscale** uses an authenticated loopback SOCKS5 proxy provided by `tsbridge`.
   Rexile requests it for recognized tailnet addresses, including fully qualified `.ts.net` names
   and Tailscale IPs. If the proxy is unavailable, the router uses Android networking.
-- **SSH** opens a channel to the remote Rex socket. The SSH transport can use either the phone’s
+- **SSH** opens a channel to the remote Rex socket. [Channels share one login](#ssh-channels). The SSH transport can use either the phone’s
   VPN or the built-in proxy. Diagnostics labels the route **SSH** in both cases.
 
 See [Tailscale setup](getting-started.md#with-tailscale) for the two device identities.
+
+### SSH channels
+
+The control connection and every stream are channels of one SSH login, which JSch serves from one thread. By itself JSch gives
+each channel a fixed window of 128 KiB and renews it when it hands the bytes on, whether or not anyone has read them. A reader
+that stopped then held up that thread, and with it every other channel. [`ChannelInput`](../app/src/main/java/dev/rexile/net/ChannelInput.kt)
+takes the window over:
+
+- **The server may send more only once something has been read.** All that it may send fits in the channel’s buffer, so JSch’s thread never waits.
+- **The window grows from 128 KiB to 2 MiB,** doubling while most of it is read within each round trip, twice in a row. On a slow
+  network it stays small, because more would only put old output ahead of an echo.
+
+[`ChannelWindow`](../app/src/main/java/com/jcraft/jsch/ChannelWindow.kt) is in JSch’s own package to reach two of its fields. Check
+it when JSch is updated: `SshTest#aStalledStreamDoesNotHoldUpTheLogin` fails if JSch renews windows by itself again.
 
 ### The local network permission
 
@@ -162,6 +176,9 @@ and the server is only started if that's where it would listen.
 | Terminal and transfer data | Each socket queues 16 immutable chunks of up to 64 KiB plus the current WebSocket message. The native terminal accepts at most 512 KiB of unread input at a time. |
 | SSH socket search | One command per login, or one at a time while a server starts, with at most 64 KiB of output read and 20 seconds in all. Its errors are discarded. The channels that carry data have none of these limits. |
 | Terminal history | Restored page by page behind the first screen, and compressed as it arrives. The server's own limit of about 64 MiB of pages applies here too. Each screen keeps its newest 48 MiB of images, and older ones are skipped without storing them. |
+| SSH channels | A window of 128 KiB to 2 MiB each, renewed as it’s read. See [SSH channels](#ssh-channels). |
+| Forwarded ports | Up to 128 threads of their own for local clients, so that a page with many connections can’t take those of the terminals. |
+| Terminal screen | It follows the blocks of its own session with `watchSession`. Other sessions change several times a second while agents work. |
 | Session list | Keep one previous snapshot per displayed host. Rebuild a tab when it or any of its panes changes. Forget rows when their tabs leave the list. |
 | Cached resources | Eight terminal font families, 4 MiB of notification artwork and up to six warm terminals (two on low-RAM devices). Active panes stay open. Android trim callbacks release idle terminals and cached artwork. Closing terminals that received 1 MiB or more between them also asks malloc for its free memory, which jemalloc keeps. |
 

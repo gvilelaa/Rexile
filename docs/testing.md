@@ -83,13 +83,14 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 | `OnboardingTest` | Setup, permission refusal, switching SSH logins, choosing and removing SSH keys, pinned results, keyboard search, rapid arrow and Enter input, theme selection and comparison, file browsing and windows |
 | `PaneKeyboardTest` | The resizes that opening the keyboard sends, and the rows left in view, for panes that shrink and panes that keep their size. The split needs a window at least 600 dp wide. |
 | `ProgramIconTest` | That every program icon loads |
-| `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a server that stops answering, finding the Rex socket and starting a server that is stopped, slow, broken or out of bounds |
+| `SshTest` | Keys, which of them each host gets, jump hosts, host key refusal, a stream that nobody reads, a server that stops answering, finding the Rex socket and starting a server that is stopped, slow, broken or out of bounds |
 | `WindowChangeTest` | What survives a window that turns, folds or splits, and an activity that Android makes again: the pane, words being composed, drafts with files, uploads, answers, searches and dialogs. Also the resizes that each change sends, and that a floating pane keeps its size when it’s dragged. `foldDisplay=true` takes [the sizes of a foldable](#folding-screens). `captureWindows=true` takes screenshots. |
 | `LocalNetworkTest` | That a connection which Android blocks isn't blamed on the server or the sign-in. Most of it needs [the restriction](#local-network-restriction). |
 | `BridgeTest` | Start and stop the built-in bridge twice using a local test endpoint |
 | `UpdateCheckTest` | The states of the update check in About, its links and its request, against a stand-in for GitHub on the device. `captureUpdates=true` takes screenshots. |
 | `StorageTest` | Migrations, interrupted writes, retry, SSH keys that outlive a failed write, a lost list or a broken Keystore, insufficient space and cleanup of failed downloads |
 | `NetworkCostTest` | Traffic, large hosts, delayed readers, split-pane retention, concurrent histories, saved layouts and recovery from partial and full network loss |
+| `AppCostTest` | What the app costs around a terminal: reading the computer’s theme, how soon a terminal opens where there is none, and the main thread’s CPU time while agents work in other sessions. Needs an app without hosts, and a server without other sessions. |
 | `HistoryCostTest` | Slow, interrupted and [large](#large-histories) histories |
 | `BackgroundTrafficTest` | What each host costs in bytes off screen, on opening, after drops and on coming back. [Skipped](#background-traffic) without `traffic`. |
 | `TerminalMemoryTest` | That terminals, decoders, buffers and images all go when panes close, during a restore, a turn or with a second window too. See [memory after closing](#memory-after-closing). Needs a debug build. |

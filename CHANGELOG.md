@@ -9,6 +9,17 @@ Release candidates use the **Unreleased** notes until the stable version ships.
 
 - Read the Ghostty, Tailscale and JSch licenses offline in **Settings → About**.
 
+### Performance
+
+- Over SSH, terminals with a long history and file downloads load several times faster on a quick connection to a computer that’s far away.
+- Terminals open sooner on hosts where **Match Rex** has no theme to find. Only the first connection looks before opening them.
+- Coming back to the app uses far less data with **Match Rex** on. It reads the colors from the computer’s smallest terminal instead of the first one, which could have megabytes of history.
+- A terminal on screen uses less CPU while agents work in your other sessions.
+
+### Fixes
+
+- Over SSH, a terminal, download or forwarded port that stops reading no longer freezes the other terminals of that computer or drops its connection.
+
 ## [0.10.0] - 2027-01-01
 
 Pin tabs you return to often, jump to the next agent waiting for input and try the terminal before connecting a computer.
