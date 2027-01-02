@@ -6,8 +6,11 @@ image="system-images;android-36;google_apis;x86_64"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 log="$RUNNER_TEMP/emulator.log"
 serial=emulator-5554
+# avdmanager and the emulator look in different places when XDG_CONFIG_HOME is set.
+export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
 
 boot() {
+  mkdir -p "$ANDROID_AVD_HOME"
   (yes || true) | sdkmanager --install emulator platform-tools "$image" > /dev/null
   echo no | avdmanager create avd --force --name ci --package "$image" --device pixel_9 > /dev/null
   exec emulator -avd ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
@@ -19,6 +22,7 @@ case "${1:-}" in
     sudo chmod 666 /dev/kvm
     echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
     nohup "$0" boot > "$log" 2>&1 &
+    echo $! > "$RUNNER_TEMP/emulator.pid"
     ;;
   boot) boot ;;
   install)
@@ -31,8 +35,11 @@ case "${1:-}" in
       sleep 4
     done
     echo "The app came after ${SECONDS}s"
+    booting=$SECONDS
     until [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" == 1 ]]; do
-      (( SECONDS < 1500 )) || { tail -50 "$log"; echo "::error::The emulator didn't boot"; exit 1; }
+      if (( SECONDS > booting + 300 )) || ! kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2> /dev/null; then
+        tail -50 "$log"; echo "::error::The emulator didn't boot"; exit 1
+      fi
       sleep 1
     done
     echo "The emulator was ready after ${SECONDS}s"

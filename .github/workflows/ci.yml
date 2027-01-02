@@ -239,7 +239,7 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -259,13 +259,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci-emulator.sh install
       - name: Run the tests
+        id: tests
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: scripts/connected-tests.py emulator-5554 --shard "$SHARD/$SHARDS" --times times.json
       - name: Keep the log of the device
-        if: failure()
-        run: adb -s emulator-5554 logcat -d > logcat.txt
+        if: failure() && steps.tests.outcome == 'failure'
+        run: timeout 30 adb -s emulator-5554 logcat -d > logcat.txt
       - name: Keep the results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
