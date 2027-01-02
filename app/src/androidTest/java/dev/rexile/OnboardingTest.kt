@@ -251,8 +251,9 @@ class OnboardingTest {
             find("Work")
             captureWorkspace("ssh-host")
             assertEquals(listOf(home.id), keysOf(server))
-            // The other key can be above what a small screen shows. Its row goes on with the fingerprint.
+            // The other key can be on either side of what a small screen shows. Its row goes on with the fingerprint.
             scrollTo("Home desk", AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP, exact = false)
+            scrollTo("Home desk", exact = false)
             // The page that's on its way out has the same name on it, and no switch.
             var switch: AccessibilityNodeInfo? = null
             val until = SystemClock.uptimeMillis() + 4_000

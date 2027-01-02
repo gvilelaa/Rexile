@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs the connected tests on one emulator, with throwaway servers of their own. See "Connected tests" in docs/testing.md.
 
-Usage: scripts/connected-tests.py SERIAL [--group waiting] [--shard 2/12] [--port 7399] [--ssh-port 2299] [--only CLASS[#TEST][,...]] [--times FILE]
+Usage: scripts/connected-tests.py SERIAL [--shard 2/12] [--port 7399] [--ssh-port 2299] [--only CLASS[#TEST][,...]] [--times FILE]
 
 The debug and test APKs have to be installed. It clears the data of dev.rexile.debug before each class.
 Every shard lists the tests in the APK and splits them the same way, by the times in connected-times.json, so together
@@ -29,9 +29,6 @@ RUNNER = APP + ".test/androidx.test.runner.AndroidJUnitRunner"
 # What clearing the app and starting the tests again costs, and a test nobody has timed yet.
 CLASS_SECONDS, NEW_TEST_SECONDS = 3.5, 8.0
 MISSING = re.compile(r"No Rex server|No (second )?SSH server|No made-up rex")
-# These mostly wait for a slow network or a server and draw little, so that two emulators can share a CI runner.
-WAITING = {"DeadConnectionTest", "LiveAgentTest", "LiveFilesTest", "LiveStreamTest",
-           "NativeTerminalTest", "NetworkCostTest", "SshTest", "StorageTest"}
 OK, STARTED, ERROR, FAILED, IGNORED, ASSUMED = 0, 1, -1, -2, -3, -4
 
 
@@ -135,7 +132,6 @@ def start_servers(work, port, ssh_port):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("serial")
-    parser.add_argument("--group", choices=["waiting", "drawing"], help="only the classes in WAITING, or only the others")
     parser.add_argument("--shard", default="1/1")
     parser.add_argument("--port", type=int, default=7399)
     parser.add_argument("--ssh-port", type=int, default=2299)
@@ -149,8 +145,6 @@ def main():
 
     listed = results(device.instrument(["-e", "log", "true"], 120))
     tests = sorted({name for name, *_ in listed})
-    if options.group:
-        tests = [t for t in tests if (t.split("#")[0].split(".")[-1] in WAITING) == (options.group == "waiting")]
     if options.only:
         only = options.only.split(",")
         tests = [t for t in tests if t.split(".")[-1] in only or t.split("#")[0].split(".")[-1] in only]

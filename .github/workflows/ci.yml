@@ -263,9 +263,6 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    env:
-      SHARD: ${{ matrix.shard }}
-      SHARDS: ${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -295,11 +292,14 @@ jobs:
         run: scripts/ci-emulator.sh install
       - name: Run the tests
         id: tests
-        run: scripts/ci-emulator.sh test
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: scripts/connected-tests.py emulator-5554 --shard "$SHARD/$SHARDS" --times times.json
       - name: Keep the log of the device
         if: failure() && steps.tests.outcome == 'failure'
         run: |
-          cp "$RUNNER_TEMP"/emulator*.log .
+          cp "$RUNNER_TEMP/emulator.log" .
           timeout 30 adb -s emulator-5554 logcat -d > logcat.txt
       - name: Keep the results
         if: ${{ !cancelled() }}
@@ -307,9 +307,9 @@ jobs:
         with:
           name: connected-${{ matrix.shard }}
           path: |
-            times*.json
+            times.json
             logcat.txt
-            emulator*.log
+            emulator.log
           if-no-files-found: ignore
           retention-days: 7
       - name: Keep Android as it is after booting

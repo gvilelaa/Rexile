@@ -2,17 +2,12 @@
 # Prepares the emulator of a CI runner. Not for your own computer: it makes an AVD and changes /dev/kvm.
 #   start      starts it in the background, from the snapshot if the cache had one
 #   install    waits for it and for the APKs of the same workflow run
-#   test       runs the share of this runner, number $SHARD of $SHARDS
 #   snapshot   boots a new one and keeps its state, for the cache
 set -euo pipefail
 image="system-images;android-36;google_apis;x86_64"
 export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 log="$RUNNER_TEMP/emulator.log"
 serial=emulator-5554
-# The last runners have a second emulator, and the tests that mostly wait. The others would only slow each other down.
-paired=2 second=emulator-5556
-pair=$(( ${SHARD:-1} - (${SHARDS:-1} - paired) ))
-if (( ${SHARDS:-1} <= paired )); then pair=0; fi
 # avdmanager and the emulator look in different places when XDG_CONFIG_HOME is set.
 export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
 
@@ -31,20 +26,20 @@ boot() { # [EMULATOR_OPTION]...
   fi
   echo "Booting after ${SECONDS}s"
   # The other software renderer, swiftshader_indirect, goes offline in OnboardingTest.
-  exec emulator -avd ci -no-window -no-audio -no-boot-anim -no-metrics -gpu swangle \
-    -cores "$((pair > 0 ? 2 : 4))" -memory 2048 -partition-size 6144 -camera-back emulated -camera-front none "$@"
+  exec emulator -avd ci -port 5554 -no-window -no-audio -no-boot-anim -no-metrics -gpu swangle \
+    -cores 4 -memory 2048 -partition-size 6144 -camera-back emulated -camera-front none "$@"
 }
 
 in_background() {
-  nohup "$0" boot -port 5554 "$@" > "$log" 2>&1 &
+  nohup "$0" boot "$@" > "$log" 2>&1 &
   echo $! > "$RUNNER_TEMP/emulator.pid"
 }
 
-booted() { # [SERIAL PID_FILE]
-  local since=$SECONDS serial=${1:-$serial} pid=${2:-$RUNNER_TEMP/emulator.pid}
+booted() {
+  local since=$SECONDS
   until [[ "$(adb -s "$serial" shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" == 1 ]]; do
-    if (( SECONDS > since + 300 )) || ! kill -0 "$(cat "$pid")" 2> /dev/null; then
-      tail -n 50 "$RUNNER_TEMP"/emulator*.log; echo "::error::The emulator didn't boot"; exit 1
+    if (( SECONDS > since + 300 )) || ! kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2> /dev/null; then
+      tail -n 50 "$log"; echo "::error::The emulator didn't boot"; exit 1
     fi
     sleep 1
   done
@@ -56,17 +51,10 @@ case "${1:-}" in
     "$ANDROID_HOME/platform-tools/adb" start-server
     echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
     # Android starts as usual if the snapshot is missing or comes from another kind of processor.
-    if (( pair > 0 )); then
-      # Both run from the one AVD, and neither writes to it. Two that start at once often end at once.
-      in_background -read-only
-      nohup "$0" second > "$RUNNER_TEMP/emulator-second.log" 2>&1 &
-      echo $! > "$RUNNER_TEMP/second.pid"
-    else
-      in_background -no-snapshot-save
-    fi
+    # Android starts as usual if the snapshot is missing or comes from another kind of processor.
+    in_background -no-snapshot-save
     ;;
   boot) shift; boot "$@" ;;
-  second) booted; boot -port 5556 -read-only ;;
   install)
     # The artifact is there as soon as the app job uploads it. If that job fails, there's nothing to wait for.
     dir="$RUNNER_TEMP/apks"
@@ -81,26 +69,9 @@ case "${1:-}" in
     echo "The emulator was ready after ${SECONDS}s"
     grep -iE "^Booting|snapshot|Boot completed" "$log" || true
     adb -s "$serial" shell "wm size; wm density"
-    devices=("$serial")
-    if (( pair > 0 )); then booted "$second" "$RUNNER_TEMP/second.pid"; devices+=("$second"); fi
-    installing=()
-    for device in "${devices[@]}"; do
-      adb -s "$device" install -r -t "$dir"/debug/*.apk & installing+=($!)
-      adb -s "$device" install -r -t "$dir"/androidTest/debug/*.apk & installing+=($!)
-    done
-    for pid in "${installing[@]}"; do wait "$pid"; done
-    ;;
-  test)
-    tests="$(dirname "$0")/connected-tests.py"
-    if (( pair <= 0 )); then
-      exec "$tests" "$serial" --group drawing --shard "$SHARD/$((SHARDS - paired))" --times times.json
-    fi
-    "$tests" "$second" --group waiting --shard "$((2 * pair))/$((2 * paired))" --port 7400 --ssh-port 2309 --times times-second.json > second.log 2>&1 & other=$!
-    result=0
-    "$tests" "$serial" --group waiting --shard "$((2 * pair - 1))/$((2 * paired))" --times times.json || result=1
-    wait "$other" || result=1
-    cat second.log
-    exit "$result"
+    adb -s "$serial" install -r -t "$dir"/debug/*.apk & app=$!
+    adb -s "$serial" install -r -t "$dir"/androidTest/debug/*.apk
+    wait "$app"
     ;;
   snapshot)
     adb -s "$serial" emu kill || true
@@ -122,5 +93,5 @@ case "${1:-}" in
     while kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2> /dev/null; do sleep 1; done
     du -sh "$ANDROID_AVD_HOME"
     ;;
-  *) echo "usage: scripts/ci-emulator.sh start|install|test|snapshot" >&2; exit 2 ;;
+  *) echo "usage: scripts/ci-emulator.sh start|install|snapshot" >&2; exit 2 ;;
 esac
