@@ -27,7 +27,7 @@ boot() { # [EMULATOR_OPTION]...
   echo "Booting after ${SECONDS}s"
   # The other software renderer, swiftshader_indirect, goes offline in OnboardingTest.
   exec emulator -avd ci -port 5554 -no-window -no-audio -no-boot-anim -no-metrics -gpu swangle \
-    -cores 4 -memory 4096 -partition-size 6144 -camera-back emulated -camera-front none "$@"
+    -cores 4 -memory 3072 -partition-size 6144 -camera-back emulated -camera-front none "$@"
 }
 
 in_background() {
@@ -78,10 +78,17 @@ case "${1:-}" in
     booted
     # Android goes on starting things for a while, which every test run would otherwise share the processor with.
     sleep 45
+    # Less to compress, keep and download: no cached files in memory, and nothing in the blocks that aren't used.
+    adb -s "$serial" root > /dev/null
+    adb -s "$serial" wait-for-device
+    adb -s "$serial" shell "fstrim /data; sync; echo 3 > /proc/sys/vm/drop_caches"
+    adb -s "$serial" unroot > /dev/null
+    adb -s "$serial" wait-for-device
+    sleep 5
     adb -s "$serial" emu avd snapshot save default_boot
     adb -s "$serial" emu kill
     while kill -0 "$(cat "$RUNNER_TEMP/emulator.pid")" 2> /dev/null; do sleep 1; done
-    du -sh "$ANDROID_AVD_HOME"
+    du -ah "$ANDROID_AVD_HOME" | sort -rh | head -15
     ;;
   *) echo "usage: scripts/ci-emulator.sh start|install|snapshot" >&2; exit 2 ;;
 esac
