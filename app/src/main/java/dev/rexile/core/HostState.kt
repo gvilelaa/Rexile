@@ -76,6 +76,20 @@ data class HostState(
     }
 }
 
+/**
+ * Whether [next] looks the same to someone at [blockId] in [sessionId]. Agents in other sessions change their titles and
+ * progress several times a second, and none of that shows there.
+ */
+internal fun HostState.sameWithin(sessionId: String, blockId: String, next: HostState): Boolean {
+    if (this === next) return true
+    // The layouts are the same object unless one of them changed. A new pane can be there before its layout.
+    if (views !== next.views || order !== next.order || blocks[blockId] !== next.blocks[blockId]) return false
+    if (blocks !== next.blocks) for (tab in views[sessionId]?.tabs.orEmpty()) for (pane in tab.panes) {
+        if (blocks[pane.blockId] !== next.blocks[pane.blockId]) return false
+    }
+    return copy(blocks = next.blocks) == next
+}
+
 /** Something the server asked this app to do or show. */
 sealed interface HubSignal {
     data class Perform(val callId: String, val action: String, val args: JsonObject?, val sessionId: String?, val blockId: String?, val requester: String) : HubSignal

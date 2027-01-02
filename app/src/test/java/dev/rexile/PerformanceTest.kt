@@ -4,11 +4,18 @@ import dev.rexile.core.ActivityState
 import dev.rexile.core.BlockEdit
 import dev.rexile.core.BlockInfo
 import dev.rexile.core.HostState
+import dev.rexile.core.LinkState
+import dev.rexile.core.Pane
 import dev.rexile.core.ProgramStatus
+import dev.rexile.core.Rect4
+import dev.rexile.core.SessionView
+import dev.rexile.core.TERMINAL
+import dev.rexile.core.Tab
 import dev.rexile.core.needsAlertAfter
 import dev.rexile.core.patience
 import dev.rexile.core.reconnectDelay
 import dev.rexile.core.sameTitle
+import dev.rexile.core.sameWithin
 import dev.rexile.net.Pipe
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -33,6 +40,22 @@ class PerformanceTest {
         assertTrue(actual === actual.edited(mapOf("1" to listOf(read))))
         assertTrue(state === state.edited(emptyMap()))
         assertTrue("512" !in state.edited(changes, existingOnly = true).blocks)
+    }
+
+    @Test fun aSessionOnlyHearsOfItsOwnBlocks() {
+        fun view(id: String, vararg blocks: String) = SessionView(id, id, 1, "t$id", listOf(Tab("t$id", "", blocks.first(), null, blocks.map { Pane(it, "", TERMINAL, null, Rect4.Full, "l", floating = false, minimized = false) })))
+        val state = HostState(
+            link = LinkState.Online, order = listOf("a", "b"), views = mapOf("a" to view("a", "1", "2"), "b" to view("b", "3")),
+            blocks = listOf("1", "2", "3", "new").associateWith { BlockInfo(title = it) },
+        )
+        fun changed(id: String) = state.edited(mapOf(id to listOf<BlockEdit> { it.copy(title = "other") }))
+        fun same(next: HostState) = state.sameWithin("a", "1", next)
+        assertTrue(same(state) && same(changed("3")))
+        assertTrue(!same(changed("1")) && !same(changed("2")))
+        // A pane that isn't in the layout yet.
+        assertTrue(!state.sameWithin("a", "new", changed("new")))
+        assertTrue(!same(state.copy(link = LinkState.Reconnecting)) && !same(state.copy(connectedAt = 5)))
+        assertTrue(!same(state.copy(views = state.views + ("b" to view("b", "3", "4")))))
     }
 
     @Test fun retriesFurtherApartAndNeverWhenRefused() {

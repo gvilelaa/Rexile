@@ -74,7 +74,7 @@ fun TerminalScreen(c: Controller, at: Screen.Terminal, embedded: Boolean = false
         LaunchedEffect(Unit) { c.home() }
         return
     }
-    val st by hub.state.collectAsStateWithLifecycle()
+    val st by hub.watchSession(at.sessionId, at.blockId)
     val settings by c.graph.settings.collectAsStateWithLifecycle()
     var ownKeys by remember { mutableStateOf<Pair<String, String>?>(null) }
     val theme = LocalTermTheme.current

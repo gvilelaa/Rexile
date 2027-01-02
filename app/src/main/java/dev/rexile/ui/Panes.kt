@@ -188,7 +188,7 @@ private fun Modifier.gliding(r: Rect4, w: Dp, h: Dp, held: Boolean, how: PaneMot
 @Composable
 fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: String, hooks: PaneHooks) {
     val live = rememberLiveSplits(tab)
-    val st by hub.state.collectAsStateWithLifecycle()
+    val st by hub.watchSession(s.id, focused)
     val moved = remember(tab.id) { mutableStateMapOf<String, Rect4>() }
     val settings by c.graph.settings.collectAsStateWithLifecycle()
     val edge = edgeColor(settings)
