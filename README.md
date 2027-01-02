@@ -40,12 +40,12 @@ The release APK runs on **Android 10 or later** (API 29) on **64-bit ARM** phone
 For live sessions, [install Rex](https://www.superlogical.com/rex/docs/installation) on the computer
 that runs your programs.
 
-Get the [latest stable APK](https://github.com/gvilelaa/Rexile/releases/latest) or read [what’s new in 0.10.0](CHANGELOG.md#0100---2027-01-01).
+Get the [latest stable APK](https://github.com/gvilelaa/Rexile/releases/latest) or read [what’s new in 0.10.1](CHANGELOG.md#0101---2027-01-01).
 Download the file ending in `-arm64-v8a.apk` and open it on Android. You may need to allow your browser
 or file manager to install apps. You can [verify the APK and signing certificate](SECURITY.md#check-that-an-apk-is-genuine)
 before installing.
 
-Install the APK over your existing version to keep your hosts and settings, including when upgrading from a 0.10.0 release candidate.
+Install the APK over your existing version to keep your hosts and settings.
 To look for one, tap **Check for updates** in **Settings > About**. Rexile never checks by itself.
 
 ## Quick start

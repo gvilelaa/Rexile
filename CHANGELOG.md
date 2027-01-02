@@ -7,7 +7,9 @@ Release candidates use the **Unreleased** notes until the stable version ships.
 
 ## [Unreleased]
 
-- Read the Ghostty, Tailscale and JSch licenses offline in **Settings → About**.
+## [0.10.1] - 2027-01-01
+
+Terminals load faster over SSH, and one that stalls no longer takes the others down with it. Rexile also uses less data and CPU while your agents work.
 
 ### Performance
 
@@ -19,6 +21,10 @@ Release candidates use the **Unreleased** notes until the stable version ships.
 ### Fixes
 
 - Over SSH, a terminal, download or forwarded port that stops reading no longer freezes the other terminals of that computer or drops its connection.
+
+### Other changes
+
+- Read the Ghostty, Tailscale and JSch licenses offline in **Settings → About**.
 
 ## [0.10.0] - 2027-01-01
 
@@ -407,7 +413,8 @@ Needs Android 10 or later and a Rex server on another machine.
 - [0.1.0-beta.1]: Tests for the protocol, addresses, themes, SSH and recovery after a drop.
 - [0.1.0-alpha.1]: The terminal, the Rex protocol, three routes and the main screens.
 
-[Unreleased]: https://github.com/gvilelaa/Rexile/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/gvilelaa/Rexile/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/gvilelaa/Rexile/releases/tag/v0.10.1
 [0.10.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.10.0
 [0.9.1]: https://github.com/gvilelaa/Rexile/releases/tag/v0.9.1
 [0.9.0]: https://github.com/gvilelaa/Rexile/releases/tag/v0.9.0
