@@ -60,7 +60,7 @@ notes() {
 
 # The tag only goes on a commit whose own CI run passed the unit tests, lint and every connected test. Waits if it's running.
 ci_passed() {
-  local sha run jobs
+  local sha run jobs job
   sha="$(git rev-parse HEAD)"
   run="$(gh run list --workflow ci.yml --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
   [ -n "$run" ] || die "CI hasn't run for this commit. Start it with: gh workflow run ci.yml --ref $(git branch --show-current)"

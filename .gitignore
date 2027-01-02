@@ -2,6 +2,7 @@
 .cache/
 .kotlin/
 build/
+__pycache__/
 local.properties
 .idea/
 *.iml
