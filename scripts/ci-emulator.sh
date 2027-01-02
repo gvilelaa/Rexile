@@ -32,7 +32,7 @@ boot() { # [EMULATOR_OPTION]...
   echo "Booting after ${SECONDS}s"
   # The other software renderer, swiftshader_indirect, goes offline in OnboardingTest.
   exec emulator -avd ci -no-window -no-audio -no-boot-anim -no-metrics -gpu swangle \
-    -cores 4 -memory 2048 -partition-size 6144 -camera-back emulated -camera-front none "$@"
+    -cores "$((pair > 0 ? 2 : 4))" -memory 2048 -partition-size 6144 -camera-back emulated -camera-front none "$@"
 }
 
 in_background() {

@@ -203,9 +203,18 @@ jobs:
         with:
           path: *cxx-paths
           key: ${{ steps.cxx.outputs.cache-primary-key }}
+      - name: Run the unit tests
+        run: ./gradlew "-Dorg.gradle.jvmargs=$GRADLE_JVM" :app:testDebugUnitTest
+      - name: Keep the reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reports
+          path: app/build/reports
+          retention-days: 7
 
-  checks:
-    name: Android unit tests and lint
+  lint:
+    name: Android lint
     needs: [scripts, native]
     if: ${{ !cancelled() && !failure() && needs.scripts.outputs.android == 'true' }}
     runs-on: ubuntu-latest
@@ -233,13 +242,12 @@ jobs:
           key: debug-v3-${{ hashFiles('gradle/**', 'gradle.properties') }}-${{ github.sha }}
           restore-keys: debug-v3-${{ hashFiles('gradle/**', 'gradle.properties') }}-
           path: *incremental-paths
-      - name: Run the unit tests and lint
-        run: ./gradlew "-Dorg.gradle.jvmargs=$GRADLE_JVM" --continue :app:testDebugUnitTest :app:lintDebug
+      - run: ./gradlew "-Dorg.gradle.jvmargs=$GRADLE_JVM" :app:lintDebug
       - name: Keep the reports
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: reports
+          name: reports-lint
           path: app/build/reports
           retention-days: 7
 

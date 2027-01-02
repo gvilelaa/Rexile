@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import pathlib
+import random
 import re
 import shlex
 import signal
@@ -29,7 +30,7 @@ RUNNER = APP + ".test/androidx.test.runner.AndroidJUnitRunner"
 CLASS_SECONDS, NEW_TEST_SECONDS = 3.5, 8.0
 MISSING = re.compile(r"No Rex server|No (second )?SSH server|No made-up rex")
 # These mostly wait for a slow network or a server and draw little, so that two emulators can share a CI runner.
-WAITING = {"DeadConnectionTest", "HistoryCostTest", "LiveAgentTest", "LiveFilesTest", "LiveStreamTest",
+WAITING = {"DeadConnectionTest", "LiveAgentTest", "LiveFilesTest", "LiveStreamTest",
            "NativeTerminalTest", "NetworkCostTest", "SshTest", "StorageTest"}
 OK, STARTED, ERROR, FAILED, IGNORED, ASSUMED = 0, 1, -1, -2, -3, -4
 
@@ -56,25 +57,34 @@ def results(output):
 
 def split(tests, times, count):
     """Cuts the tests, class by class, into shards of about the same length, so that few classes start twice."""
-    ordered = sorted(tests)
+    classes = {}
+    for test in sorted(tests):
+        classes.setdefault(test.split("#")[0], []).append(test)
 
-    def fill(limit):
-        shards, load, last = [[]], 0.0, None
-        for test in ordered:
-            name, seconds = test.split("#")[0], times.get(test, NEW_TEST_SECONDS)
-            cost = seconds + (CLASS_SECONDS if name != last else 0)
-            if shards[-1] and load + cost > limit:
-                shards.append([])
-                load, cost = 0.0, seconds + CLASS_SECONDS
-            shards[-1].append(test)
-            load, last = load + cost, name
+    def fill(order, limit):
+        shards, load = [[]], 0.0
+        for name in order:
+            load += CLASS_SECONDS
+            for test in classes[name]:
+                seconds = times.get(test, NEW_TEST_SECONDS)
+                if shards[-1] and load + seconds > limit:
+                    shards.append([])
+                    load = CLASS_SECONDS
+                shards[-1].append(test)
+                load += seconds
         return shards
 
-    low, high = 0.0, sum(times.get(t, NEW_TEST_SECONDS) + CLASS_SECONDS for t in ordered)
-    while high - low > 0.5:
-        middle = (low + high) / 2
-        low, high = (low, middle) if len(fill(middle)) <= count else (middle, high)
-    shards = fill(high)
+    # Where the cuts fall depends on the order of the classes. Every shard tries the same ones and keeps the best.
+    best, order, dice = float("inf"), sorted(classes), random.Random(1)
+    shards = []
+    for _ in range(300):
+        low, high = 0.0, min(best, sum(times.get(t, NEW_TEST_SECONDS) + CLASS_SECONDS for t in tests) + 1)
+        if len(fill(order, high - 1)) <= count:
+            while high - low > 0.5:
+                middle = (low + high) / 2
+                low, high = (low, middle) if len(fill(order, middle)) <= count else (middle, high)
+            best, shards = high, fill(order, high)
+        dice.shuffle(order)
     return shards + [[] for _ in range(count - len(shards))]
 
 

@@ -21,7 +21,7 @@ for all changed paths.
 Pushes to `main` that touch only Markdown, `docs/` or `art/` skip the workflow. Pull requests still
 run ShellCheck. To preview the selection, run `scripts/ci-changes.sh BASE_COMMIT` against a committed change.
 
-Android CI builds the debug and instrumentation APKs on one runner, and runs JVM tests and lint on another.
+Android CI builds the debug and instrumentation APKs and then runs the JVM tests on one runner, and lint on another.
 18 more runners share the [connected tests](#connected-tests). Two of them have two emulators, for the
 classes that mostly wait, which `connected-tests.py` lists in `WAITING`. Their emulators boot during the build and take the APKs
 once they're there. Ghostty and the Tailscale AAR are cached separately, and each is built on a runner of its own when it

@@ -81,11 +81,11 @@ class OnboardingTest {
     }
 
     /** Scroll only the page or carousel that can reveal [text]. */
-    private fun scrollTo(text: String, direction: AccessibilityNodeInfo.AccessibilityAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN): Unit = repeat(6) {
+    private fun scrollTo(text: String, direction: AccessibilityNodeInfo.AccessibilityAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN, exact: Boolean = true): Unit = repeat(6) {
         SystemClock.sleep(400)
         if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
         val root = automation.rootInActiveWindow ?: return@repeat
-        if (match(root, text, exact = true) != null) return
+        if (match(root, text, exact) != null) return
         fun page(n: AccessibilityNodeInfo): AccessibilityNodeInfo? = if (direction in n.actionList) n else
             (0 until n.childCount).firstNotNullOfOrNull { n.getChild(it)?.let(::page) }
         page(root)?.performAction(direction.id)
@@ -251,9 +251,8 @@ class OnboardingTest {
             find("Work")
             captureWorkspace("ssh-host")
             assertEquals(listOf(home.id), keysOf(server))
-            // The other key can be on either side of what a small screen shows.
-            scrollTo("Home desk", AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP)
-            scrollTo("Home desk")
+            // The other key can be above what a small screen shows. Its row goes on with the fingerprint.
+            scrollTo("Home desk", AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP, exact = false)
             // The page that's on its way out has the same name on it, and no switch.
             var switch: AccessibilityNodeInfo? = null
             val until = SystemClock.uptimeMillis() + 4_000
