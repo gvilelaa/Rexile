@@ -21,10 +21,10 @@ for all changed paths.
 Pushes to `main` that touch only Markdown, `docs/` or `art/` skip the workflow. Pull requests still
 run ShellCheck. To preview the selection, run `scripts/ci-changes.sh BASE_COMMIT` against a committed change.
 
-Android CI builds the debug and instrumentation APKs, runs JVM tests and checks lint.
-It caches Ghostty and the Tailscale AAR separately. A cached AAR lets lint run alongside assembly.
-On a miss, one job builds the AAR and runs all Android checks. Only assembly saves the incremental
-Kotlin and DEX outputs. A change under `gradle/` or to `gradle.properties` starts a fresh cache.
+Android CI builds the debug and instrumentation APKs, runs JVM tests and checks lint, each on its own runner.
+Another 14 runners share the [connected tests](#connected-tests). Their emulators boot during the build and take the APKs
+once they're there. Ghostty and the Tailscale AAR are cached separately, and each is built on a runner of its own when it
+isn't in the cache, before the rest. Only assembly saves the incremental Kotlin and DEX outputs. A change under `gradle/` or to `gradle.properties` starts a fresh cache.
 
 ## Unit tests and static checks
 
@@ -55,6 +55,20 @@ Once the server is listening on `127.0.0.1:7399`, run the suite from the project
 ```sh
 ./gradlew :app:connectedDebugAndroidTest
 ```
+
+To run them as CI does, install both APKs and use [`scripts/connected-tests.py`](../scripts/connected-tests.py). It starts its own
+Rex and SSH servers, clears the debug app before each class, and fails if a test gives no result or can't find a server.
+A test that fails gets one more try, and is named as flaky if that passes.
+
+```sh
+scripts/connected-tests.py emulator-5554                    # All of them, in about 40 minutes
+scripts/connected-tests.py emulator-5554 --only SshTest     # One class
+scripts/connected-tests.py emulator-5554 --shard 1/3        # A third. Give each emulator its own --port and --ssh-port
+```
+
+`scripts/connected-times.json` has the seconds each test took in CI, to give every runner the same amount of work. A test
+that isn't in it counts as 8 seconds. Every shard uploads its times as `connected-N`. Merge them into the file when
+the shards drift apart.
 
 `TestApp.kt` has what the tests share. Each one sets up and cleans up by itself.
 

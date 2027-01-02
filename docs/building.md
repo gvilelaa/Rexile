@@ -78,6 +78,8 @@ this folder, because nobody can update the app without them.
 | `build-ghostty-vt.sh`, `build-tsbridge.sh` | Build one of them |
 | `test-server.sh` | Runs a throwaway Rex server for the connected tests |
 | `test-ssh.sh` | Runs a throwaway SSH server for `SshTest` |
+| `connected-tests.py` | Runs the connected tests, or a share of them, on one emulator. See [Connected tests](testing.md#connected-tests). |
+| `ci-emulator.sh` | Prepares the emulator of a CI runner |
 | `baseline-profile.sh` | Records which code the app runs, for Android to compile on install. Run it after big changes. |
 | `measure.sh` | Compares debug workloads or release cold starts on one disposable emulator. See [Test comparisons](testing.md#compare-builds). |
 | `themes.py` | Updates the themes, from a folder of Ghostty themes |

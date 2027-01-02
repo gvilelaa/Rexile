@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -18,6 +19,10 @@ env:
   NDK_VERSION: 29.0.14206865
   CMAKE_VERSION: 3.31.6
   ZIG_VERSION: 0.17.0
+  REX_COMMIT: fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0 # 1.0.1
+  REX_SHA256: 5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac
+  # Each job has 16 GB to itself. This overrides gradle.properties, which fits a computer with other things open.
+  GRADLE_JVM: -Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8
 
 jobs:
   scripts:
@@ -27,7 +32,7 @@ jobs:
     outputs:
       android: ${{ steps.changes.outputs.android }}
       bridge: ${{ steps.changes.outputs.bridge }}
-      aar: ${{ steps.aar.outputs.cache-hit }}
+      native: ${{ steps.native.outputs.missing }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,14 +48,30 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: scripts/ci-changes.sh "$BASE" >> "$GITHUB_OUTPUT"
-      - name: Check whether lint and assembly can share a prebuilt bridge
-        if: steps.changes.outputs.android == 'true'
+      - name: Look for Tailscale
         id: aar
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           lookup-only: true
           path: app/libs/tsbridge.aar
           key: &aar-key tsbridge-${{ env.NDK_VERSION }}-${{ hashFiles('scripts/build-tsbridge.sh', 'tsbridge/**', '!tsbridge/**/*_test.go') }}
+      - name: Look for Ghostty
+        id: ghostty
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          lookup-only: true
+          path: app/src/main/cpp/ghostty
+          key: &ghostty-key ghostty-${{ env.NDK_VERSION }}-${{ env.ZIG_VERSION }}-${{ hashFiles('scripts/ghostty.commit', 'scripts/build-ghostty-vt.sh') }}
+      - name: List the native libraries to build
+        id: native
+        env:
+          AAR: ${{ steps.aar.outputs.cache-hit }}
+          GHOSTTY: ${{ steps.ghostty.outputs.cache-hit }}
+        run: |
+          missing=()
+          if [[ "$AAR" != true ]]; then missing+=('"tsbridge"'); fi
+          if [[ "$GHOSTTY" != true ]]; then missing+=('"ghostty"'); fi
+          echo "missing=[$(IFS=,; echo "${missing[*]}")]" >> "$GITHUB_OUTPUT"
 
   tsbridge:
     name: Tailscale bridge
@@ -77,17 +98,59 @@ jobs:
       - run: go test ./...
       - run: go test -tags "$(paste -sd, build-tags.txt)" ./...
 
-  android:
+  # Only when a library isn't in the cache. Each one gets a runner of its own.
+  native:
+    name: Build ${{ matrix.library }}
     needs: scripts
-    if: needs.scripts.outputs.android == 'true'
-    # With no AAR, build both ABIs once and run all Gradle tasks on that runner.
+    if: needs.scripts.outputs.android == 'true' && needs.scripts.outputs.native != '[]'
+    strategy:
+      matrix:
+        library: ${{ fromJSON(needs.scripts.outputs.native) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare the NDK
+        run: |
+          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
+          [[ -x "$ndk/ndk-build" ]] || (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: matrix.library == 'tsbridge'
+        with:
+          go-version-file: tsbridge/go.mod
+          cache-dependency-path: tsbridge/go.sum
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        if: matrix.library == 'ghostty'
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - if: matrix.library == 'tsbridge'
+        run: scripts/build-tsbridge.sh
+      - if: matrix.library == 'ghostty'
+        run: scripts/build-ghostty-vt.sh
+      - if: matrix.library == 'tsbridge'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/libs/tsbridge.aar
+          key: *aar-key
+      - if: matrix.library == 'ghostty'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: app/src/main/cpp/ghostty
+          key: *ghostty-key
+
+  android:
+    name: Android ${{ matrix.check }}
+    needs: [scripts, native]
+    if: ${{ !cancelled() && !failure() && needs.scripts.outputs.android == 'true' }}
     strategy:
       fail-fast: false
       matrix:
-        check: ${{ fromJSON(needs.scripts.outputs.aar == 'true' && '["app","lint"]' || '["all"]') }}
-    name: Android ${{ matrix.check == 'lint' && 'lint' || 'app' }}
+        check: [app, unit tests, lint]
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,58 +160,24 @@ jobs:
           distribution: temurin
           java-version: 21
       - name: Restore Tailscale
-        id: aar
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: &aar-cache
+        with:
           path: app/libs/tsbridge.aar
           key: *aar-key
+          fail-on-cache-miss: true
       - name: Restore Ghostty
-        if: matrix.check != 'lint'
-        id: ghostty
+        if: matrix.check == 'app'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: &ghostty-cache
+        with:
           path: app/src/main/cpp/ghostty
-          key: ghostty-${{ env.NDK_VERSION }}-${{ env.ZIG_VERSION }}-${{ hashFiles('scripts/ghostty.commit', 'scripts/build-ghostty-vt.sh') }}
+          key: *ghostty-key
+          fail-on-cache-miss: true
       - name: Prepare Android native tools
-        if: matrix.check != 'lint' || steps.aar.outputs.cache-hit != 'true'
+        if: matrix.check == 'app'
         run: |
-          ndk="$ANDROID_HOME/ndk/$NDK_VERSION"
-          if [[ ! -x "$ndk/ndk-build" || ! -x "$ANDROID_HOME/cmake/$CMAKE_VERSION/bin/cmake" ]]; then
+          if [[ ! -x "$ANDROID_HOME/ndk/$NDK_VERSION/ndk-build" || ! -x "$ANDROID_HOME/cmake/$CMAKE_VERSION/bin/cmake" ]]; then
             (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" > /dev/null
           fi
-          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: &build-bridge ${{ steps.aar.outputs.cache-hit != 'true' }}
-        with:
-          go-version-file: tsbridge/go.mod
-          cache-dependency-path: tsbridge/go.sum
-      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
-        if: &build-ghostty ${{ matrix.check != 'lint' && steps.ghostty.outputs.cache-hit != 'true' }}
-        with:
-          version: ${{ env.ZIG_VERSION }}
-      - name: Build missing native libraries
-        env:
-          BUILD_BRIDGE: *build-bridge
-          BUILD_GHOSTTY: *build-ghostty
-        run: |
-          if [[ "$BUILD_BRIDGE" == true && "$BUILD_GHOSTTY" == true ]]; then
-            scripts/bootstrap.sh
-          elif [[ "$BUILD_BRIDGE" == true ]]; then
-            scripts/build-tsbridge.sh
-          elif [[ "$BUILD_GHOSTTY" == true ]]; then
-            scripts/build-ghostty-vt.sh
-          fi
-
-      # Keep native work even when the subsequent Gradle build fails or is cancelled.
-      - name: Cache Tailscale
-        if: *build-bridge
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: *aar-cache
-      - name: Cache Ghostty
-        if: *build-ghostty
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: *ghostty-cache
-
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       # setup-gradle caches whole tasks. Keep the project state needed to recompile
       # individual files when the task inputs change. Only assembly writes DEX state.
@@ -168,16 +197,26 @@ jobs:
         env:
           CHECK: ${{ matrix.check }}
         run: |
-          tasks=()
-          if [[ "$CHECK" != lint ]]; then
-            tasks+=(:app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest)
-          fi
-          if [[ "$CHECK" != app ]]; then
-            tasks+=(:app:lintDebug)
-          fi
-          ./gradlew "${tasks[@]}"
+          case "$CHECK" in
+            app) tasks=(:app:assembleDebug :app:assembleDebugAndroidTest) ;;
+            "unit tests") tasks=(:app:testDebugUnitTest) ;;
+            lint) tasks=(:app:lintDebug) ;;
+          esac
+          ./gradlew "-Dorg.gradle.jvmargs=$GRADLE_JVM" "${tasks[@]}"
+      # The emulators are already waiting for this.
+      - name: Hand the app to the emulators
+        if: matrix.check == 'app'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apks
+          path: |
+            app/build/outputs/apk/debug/app-x86_64-debug.apk
+            app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          compression-level: 1
+          retention-days: 1
+          overwrite: true
       - name: Save incremental Kotlin and DEX outputs
-        if: matrix.check != 'lint' && steps.incremental.outputs.cache-hit != 'true'
+        if: matrix.check == 'app' && steps.incremental.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           key: ${{ steps.incremental.outputs.cache-primary-key }}
@@ -188,4 +227,52 @@ jobs:
         with:
           name: reports-${{ matrix.check }}
           path: app/build/reports
+          retention-days: 7
+
+  # Starts along with the build, so the emulators have booted by the time the APKs are there.
+  connected:
+    name: Connected tests ${{ matrix.shard }}
+    needs: [scripts, native]
+    if: ${{ !cancelled() && !failure() && needs.scripts.outputs.android == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Install Rex
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/rex.tar.gz" "https://blob.superlogical.com/download/rex/stable/$REX_COMMIT/rex-linux-amd64.tar.gz"
+          echo "$REX_SHA256  $RUNNER_TEMP/rex.tar.gz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/rex"
+          tar -xzf "$RUNNER_TEMP/rex.tar.gz" -C "$RUNNER_TEMP/rex"
+          dirname "$(find "$RUNNER_TEMP/rex" -name rex -type f | head -1)" >> "$GITHUB_PATH"
+      - name: Start the emulator
+        run: scripts/ci-emulator.sh start
+      - name: Wait for the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-emulator.sh install
+      - name: Run the tests
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: scripts/connected-tests.py emulator-5554 --shard "$SHARD/$SHARDS" --times times.json
+      - name: Keep the log of the device
+        if: failure()
+        run: adb -s emulator-5554 logcat -d > logcat.txt
+      - name: Keep the results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: connected-${{ matrix.shard }}
+          path: |
+            times.json
+            logcat.txt
+          if-no-files-found: ignore
           retention-days: 7

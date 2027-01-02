@@ -77,10 +77,10 @@ The script refuses an existing remote tag.
    Start each section with a sentence or two on what the release is about, on one line, because GitHub's release page keeps
    every line break. `scripts/release.sh notes` previews the result.
 3. Commit as `chore(release): prepare Rexile X.Y.Z`.
-4. Run the connected tests (see [Testing](testing.md)).
-5. Run `scripts/release.sh`. It runs the unit tests, builds, signs and writes the checksums.
+4. Push the release commit. CI runs the [connected tests](testing.md#connected-tests) with everything else.
+5. Meanwhile, run `scripts/release.sh`. It runs the unit tests, builds, signs and writes the checksums.
 6. Install the APK over the last stable one and check that the hosts and settings are still there.
-7. Push the release commit. With a clean working tree at the upstream tip, run `scripts/release.sh publish`. It verifies the checksum, pushes the annotated tag and uploads the draft.
+7. With a clean working tree at the upstream tip, run `scripts/release.sh publish`. It verifies the checksum, waits for CI to pass on that commit, pushes the annotated tag and uploads the draft.
 8. Read the draft on GitHub and publish it.
 
 ## Moving to API 37

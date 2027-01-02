@@ -58,6 +58,20 @@ notes() {
   printf '<details>\n<summary>Commits</summary>\n\n%s\n\n</details>\n' "$(git log --no-merges --reverse --format='- %h %s' "$previous..HEAD")"
 }
 
+# The tag only goes on a commit whose own CI run passed the unit tests, lint and every connected test. Waits if it's running.
+ci_passed() {
+  local sha run jobs
+  sha="$(git rev-parse HEAD)"
+  run="$(gh run list --workflow ci.yml --commit "$sha" --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+  [ -n "$run" ] || die "CI hasn't run for this commit. Start it with: gh workflow run ci.yml --ref $(git branch --show-current)"
+  gh run watch "$run" --exit-status --interval 5 > /dev/null || die "CI didn't pass: $(gh run view "$run" --json url --jq .url)"
+  # A commit that changes no app code passes without these.
+  jobs="$(gh run view "$run" --json jobs --jq '.jobs[] | select(.conclusion == "success") | .name')"
+  for job in "Android app" "Android unit tests" "Android lint" "Connected tests 1"; do
+    grep -qxF "$job" <<< "$jobs" || die "CI skipped \"$job\" for this commit. Run all of it with: gh workflow run ci.yml --ref $(git branch --show-current)"
+  done
+}
+
 check_licenses() {
   local name
   for name in ghostty-MIT tailscale-BSD jsch-BSD; do
@@ -102,6 +116,7 @@ publish() {
   [ "$(git rev-parse HEAD)" = "$(git rev-parse '@{upstream}')" ] || die "Push this branch first, so the tag points at a commit that's on GitHub."
   (cd dist && sha256sum -c --quiet SHA256SUMS.txt)
   check_licenses "dist/$apk"
+  ci_passed
   local body kind=()
   body="$(notes)"
   [[ "$version" == *-* ]] && kind=(--prerelease --latest=false)
