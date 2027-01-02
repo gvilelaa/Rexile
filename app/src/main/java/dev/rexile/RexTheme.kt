@@ -4,6 +4,7 @@ import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.clients
 import dev.rexile.core.readTheme
+import dev.rexile.core.smallestFirst
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.term.TermTheme
 import dev.rexile.term.Themes
@@ -29,10 +30,17 @@ class RexTheme(private val graph: Graph) {
         return mine >= 0 && (source < 0 || mine <= source || graph.hub(themeSource)?.state?.value?.link != LinkState.Online)
     }
 
-    /** Terminals wait for this as they open, so only the first theme from a computer takes their time. */
+    /**
+     * Terminals wait for this as they open, so only the first look at a host takes their time. Where there's no
+     * theme to find, every start would otherwise wait for a few round trips.
+     */
     suspend fun onConnect(hub: HostHub) {
         if (!followsRex(hub)) return
-        if (graph.settings.value.rexScheme.isEmpty()) sync(hub) else graph.scope.launch { runCatching { sync(hub) } }
+        val s = graph.settings.value
+        if (s.rexScheme.isEmpty() && hub.host.id !in s.rexLooked) {
+            sync(hub)
+            graph.store.updateSettings { it.copy(rexLooked = it.rexLooked + hub.host.id) }
+        } else graph.scope.launch { runCatching { sync(hub) } }
     }
 
     /** Takes the theme of Rex on a computer. The server only knows it as the colors of the terminals that the computer shows. */
@@ -45,7 +53,9 @@ class RexTheme(private val graph: Graph) {
             session.tabs.flatMap { it.panes }.filter { it.isTerminal }.map { session.id to it }
         }
         val computers = clients.filter { it.kind == "app" && it.app != "Rexile" && it.platform !in setOf("ios", "android") && it.id != hub.clientId }.associateBy { it.id }
-        for ((sid, pane) in panes.filter { it.second.owner in computers }.take(3)) {
+        // Every terminal of a computer has its colors, so the smallest will do. The first computer still goes first.
+        val theirs = panes.filter { it.second.owner in computers }.groupBy { it.second.owner }.values
+        for ((sid, pane) in theirs.take(3).flatMap { hub.smallestFirst(it) }.take(3)) {
             val colors = try {
                 hub.readTheme(sid, pane.blockId, pane.owner)
             } catch (e: CancellationException) {
@@ -57,7 +67,7 @@ class RexTheme(private val graph: Graph) {
         }
         // With Rex closed, a terminal keeps the last colors it had. Later on, they might as well be this phone's.
         if (graph.settings.value.rexScheme.isNotEmpty()) return false
-        val (sid, pane) = panes.firstOrNull { it.second.owner == null } ?: return false
+        val (sid, pane) = hub.smallestFirst(panes.filter { it.second.owner == null }).firstOrNull() ?: return false
         val colors = hub.readTheme(sid, pane.blockId) ?: return false
         if (Themes.builtIn.any { it.looksLike(colors) }) return false
         adopt(hub, colors, hub.host.name)
@@ -98,7 +108,7 @@ class RexTheme(private val graph: Graph) {
     /** Turns following Rex on, and takes its light or dark mode too. */
     suspend fun followRex(): Boolean {
         themeSource = null
-        graph.store.updateSettings { it.copy(followRex = true, rexScheme = "") }
+        graph.store.updateSettings { it.copy(followRex = true, rexScheme = "", rexLooked = emptyList()) }
         return syncAll()
     }
 }

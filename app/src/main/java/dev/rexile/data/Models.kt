@@ -179,6 +179,8 @@ data class Settings(
     /** Whether Rex was last seen "light" or "dark", and on which computer. Empty until then. */
     val rexScheme: String = "",
     val rexFrom: String = "",
+    /** The hosts where a first look for that theme is over, whether or not there was one. */
+    val rexLooked: List<String> = emptyList(),
     val lightTheme: String = "Rexile Light",
     val darkTheme: String = "Rexile Dark",
     /** Themes that someone chose, newest first. */
