@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs the connected tests on one emulator, with throwaway servers of their own. See "Connected tests" in docs/testing.md.
 
-Usage: scripts/connected-tests.py SERIAL [--shard 2/12] [--port 7399] [--ssh-port 2299] [--only CLASS[,CLASS]] [--times FILE]
+Usage: scripts/connected-tests.py SERIAL [--shard 2/12] [--port 7399] [--ssh-port 2299] [--only CLASS[#TEST][,...]] [--times FILE]
 
 The debug and test APKs have to be installed. It clears the data of dev.rexile.debug before each class.
 Every shard lists the tests in the APK and splits them the same way, by the times in connected-times.json, so together
@@ -44,7 +44,7 @@ def results(output):
             if code == STARTED:
                 began[name] = stamp
             elif code in (OK, ERROR, FAILED, IGNORED, ASSUMED):
-                found.append((name, code, stamp - began[name] if name in began else None, fields.get("stack", "")))
+                found.append((name, code, stamp - began[name] if name in began else None, "" if code == OK else fields.get("stack", "")))
             fields, key = {}, None
         elif key and not line.startswith("INSTRUMENTATION_"):
             fields[key] += "\n" + line
@@ -136,7 +136,8 @@ def main():
     listed = results(device.instrument(["-e", "log", "true"], 120))
     tests = sorted({name for name, *_ in listed})
     if options.only:
-        tests = [t for t in tests if t.split("#")[0].split(".")[-1] in options.only.split(",")]
+        only = options.only.split(",")
+        tests = [t for t in tests if t.split(".")[-1] in only or t.split("#")[0].split(".")[-1] in only]
     if not tests:
         sys.exit("Found no tests. Are both APKs installed?")
     times = json.loads(TIMES.read_text()) if TIMES.exists() else {}
@@ -163,12 +164,12 @@ def main():
             for name, names in classes.items():
                 began = time.monotonic()
                 outcome = run(names)
-                bad = [t for t in names if outcome[t][0] in (ERROR, FAILED)]
+                bad = [t for t in names if outcome[t][0] in (ERROR, FAILED) or MISSING.search(outcome[t][2])]
                 if bad:
                     first = {t: outcome[t][2] for t in bad}
                     outcome.update(run(bad))
                     for t in bad:
-                        if outcome[t][0] in (OK, ASSUMED):
+                        if outcome[t][0] in (OK, ASSUMED) and not MISSING.search(outcome[t][2]):
                             flaky.append((t, first[t]))
                 for t, (code, seconds, reason) in outcome.items():
                     if seconds is not None:

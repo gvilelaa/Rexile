@@ -11,7 +11,10 @@ export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
 
 boot() {
   mkdir -p "$ANDROID_AVD_HOME"
-  (yes || true) | sdkmanager --install emulator platform-tools "$image" > /dev/null
+  # A copy from the cache is complete. sdkmanager would spend a while on finding that out.
+  if [[ ! -x "$ANDROID_HOME/emulator/emulator" || ! -f "$ANDROID_HOME/${image//;//}/package.xml" ]]; then
+    (yes || true) | sdkmanager --install emulator platform-tools "$image" > /dev/null
+  fi
   echo no | avdmanager create avd --force --name ci --package "$image" --device pixel_9 > /dev/null
   # A quarter of the pixels of a Pixel 9, and the same size in dp. The runner draws without a GPU.
   sed -i -E '/^hw\.lcd\.(width|height|density)=/d; /^skin\./d' "$ANDROID_AVD_HOME/ci.avd/config.ini"

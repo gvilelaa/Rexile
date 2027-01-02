@@ -553,7 +553,7 @@ class NetworkCostTest : NetworkCost() {
             assertEquals("Lost with the first load", 40, info(opened)?.report?.progress)
             relay.hold = { false }
             withTimeout(15_000) { phone.state.first { it.link == LinkState.Online && it.order.toSet() == it.views.keys && opened.first in it.views && gone.first !in it.views && brief.first !in it.views } }
-            assertTrue(info(opened)?.pwd != null && info(opened)?.title != null)
+            assertTrue("pwd=${info(opened)?.pwd} title=${info(opened)?.title}", info(opened)?.pwd != null && info(opened)?.title != null)
             withTimeout(10_000) { while (info(opened)?.report != null) { assertEquals(40, info(opened)?.report?.progress); delay(20) } }
             val shown = (System.nanoTime() - reported) / 1_000_000
             log("progress through a load of ${made.size} sessions=${shown}ms")
