@@ -68,8 +68,8 @@ case "${1:-}" in
     echo "The emulator was ready after ${SECONDS}s"
     grep -iE "^Booting|snapshot|Boot completed" "$log" || true
     adb -s "$serial" shell "wm size; wm density"
-    adb -s "$serial" install -r -t "$dir"/apk/debug/*.apk & app=$!
-    adb -s "$serial" install -r -t "$dir"/apk/androidTest/debug/*.apk
+    adb -s "$serial" install -r -t "$dir"/debug/*.apk & app=$!
+    adb -s "$serial" install -r -t "$dir"/androidTest/debug/*.apk
     wait "$app"
     ;;
   snapshot)
