@@ -224,12 +224,15 @@ class ReconnectionHistoryTest {
         val relay = relay()
         val secret = "zebra-private"
         val hosts = listOf(Host(name = "$secret laptop", addresses = listOf(relay.url)), Host(name = "$secret desk", addresses = listOf(relay().url)))
-        hosts.forEach(graph.store::putHost)
         lateinit var activity: android.app.Activity
         instrumentation.addMonitor(MainActivity::class.java.name, null, false).let { m ->
             show()
             activity = checkNotNull(instrumentation.waitForMonitorWithTimeout(m, 10_000))
         }
+        // Added with the app already watching the network, as a person would. They have to hear about it too.
+        SystemClock.sleep(1_000)
+        hosts.forEach(graph.store::putHost)
+        runBlocking { until("the app has the hosts") { hosts.all { graph.hub(it.id) != null } } }
         try {
             runBlocking {
                 val c = withTimeout(10_000) { graph.activeWindow.first { it != null }!! }

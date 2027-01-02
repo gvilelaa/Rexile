@@ -181,6 +181,11 @@ class Graph(private val app: Application) {
         hubList.value.forEach { if (it.host.enabled) it.history.network(now) }
     }
 
+    /** A host added later hears what the others already did. */
+    @Synchronized private fun tellNetwork(hub: HostHub) {
+        toldNetwork?.let { (_, now) -> if (hub.host.enabled) hub.history.network(now) }
+    }
+
     private fun NetworkCapabilities.kind() = PhoneNetwork(
         when {
             hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Carrier.Wifi
@@ -289,6 +294,7 @@ class Graph(private val app: Application) {
                 h, router, ::clientInfo, CoroutineScope(scope.coroutineContext + Dispatchers.Default + SupervisorJob(scope.coroutineContext[Job])), { offer?.value }, rexTheme::onConnect, { network.value },
             ).also { hub ->
                 if (ConnectionService.running && !foreground.value) hub.background = true
+                tellNetwork(hub)
                 watch(hub)
             }
         }
