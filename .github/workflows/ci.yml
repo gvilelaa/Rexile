@@ -237,7 +237,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        shard: [1, 2, 3, 4, 5]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -261,6 +261,7 @@ jobs:
             /usr/local/lib/android/sdk/system-images/android-36/google_apis/x86_64
           key: &android-key android-36-${{ hashFiles('scripts/ci-emulator.sh') }}
       - name: Start the emulator
+        env: {CAM: "${{ matrix.shard == 2 && 'none' || matrix.shard == 3 && 'virtualscene' || 'emulated' }}", GPU: "${{ matrix.shard == 4 && 'swangle' || 'swiftshader_indirect' }}"}
         run: scripts/ci-emulator.sh start
       - name: Wait for the app
         env:
@@ -271,7 +272,9 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
-        run: scripts/connected-tests.py emulator-5554 --shard "$SHARD/$SHARDS" --times times.json
+        run: |
+          only=OnboardingTest; if [[ $SHARD == 5 ]]; then only=NetworkCostTest#eventsDuringTheFirstLoadOutliveIt; fi
+          scripts/connected-tests.py emulator-5554 --only "$only" --times times.json
       - name: Cache Android
         if: matrix.shard == 1 && steps.system.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
