@@ -89,7 +89,9 @@ abstract class LiveServer {
     }
 
     protected suspend fun waitFor(t: TerminalSession, what: String) {
-        val ok = runCatching { withTimeout(8_000) { while (what !in text(t)) delay(50) } }.isSuccess
+        // A long path wraps wherever the row ends.
+        fun found() = text(t).let { what in it || what in it.replace("\n", "") }
+        val ok = runCatching { withTimeout(8_000) { while (!found()) delay(50) } }.isSuccess
         assertTrue("Didn't find '$what' in:\n${text(t)}", ok)
     }
 }

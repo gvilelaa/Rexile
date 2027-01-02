@@ -16,17 +16,19 @@ boot() {
     (yes || true) | sdkmanager --install emulator platform-tools "$image" > /dev/null
   fi
   echo no | avdmanager create avd --force --name ci --package "$image" --device pixel_9 > /dev/null
+  # The other software renderer, swiftshader_indirect, goes offline in OnboardingTest.
   # A quarter of the pixels of a Pixel 9, and the same size in dp. The runner draws without a GPU.
   sed -i -E '/^hw\.lcd\.(width|height|density)=/d; /^skin\./d' "$ANDROID_AVD_HOME/ci.avd/config.ini"
   printf '%s\n' hw.lcd.width=540 hw.lcd.height=1212 hw.lcd.density=210 >> "$ANDROID_AVD_HOME/ci.avd/config.ini"
   echo "Booting after ${SECONDS}s"
-  exec emulator -avd ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
+  exec emulator -avd ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swangle \
     -cores 4 -memory 4096 -partition-size 6144 -camera-back emulated -camera-front none
 }
 
 case "${1:-}" in
   start)
     sudo chmod 666 /dev/kvm
+    "$ANDROID_HOME/platform-tools/adb" start-server
     echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
     nohup "$0" boot > "$log" 2>&1 &
     echo $! > "$RUNNER_TEMP/emulator.pid"
