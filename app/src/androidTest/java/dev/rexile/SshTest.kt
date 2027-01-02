@@ -7,9 +7,12 @@ import androidx.test.platform.app.InstrumentationRegistry
 import com.jcraft.jsch.JSch
 import com.jcraft.jsch.KeyPair
 import dev.rexile.core.ClientInfo
+import dev.rexile.core.DataChannel
+import dev.rexile.core.Handshake
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.Probe
+import dev.rexile.core.TERMINAL_PROTOCOL
 import dev.rexile.core.closeSession
 import dev.rexile.core.newSession
 import dev.rexile.core.probe
@@ -34,7 +37,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.put
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -113,6 +118,47 @@ class SshTest {
         assertEquals(hub.state.value.error, LinkState.Online, hub.state.value.link)
         assertEquals("Each hop asks about its own key", 2, asked)
         hub.stop(clean = true)
+    }
+
+    /** All channels share one login. A terminal that prints more than anyone reads must not hold up the keys of another. */
+    @Test fun aStalledStreamDoesNotHoldUpTheLogin() = stalls(SshOptions(), address!!)
+
+    @Test fun norBehindAJumpHost() =
+        stalls(SshOptions(jumps = listOf(address!!.removePrefix("ssh://").substringBefore('/'))), address.replace("10.0.2.2", "127.0.0.1"))
+
+    private fun stalls(ssh: SshOptions, to: String) = runBlocking {
+        store.setSecret("ssh-key", key)
+        val hub = connect(ssh, to = to)
+        assertEquals(hub.state.value.error, LinkState.Online, hub.state.value.link)
+        val (sid, bid) = hub.newSession("stalled")
+        try {
+            hub.ensureAttached(sid)
+            val (stream, _) = DataChannel.open(hub.route(), TERMINAL_PROTOCOL, Handshake.hello(hub.ticket(sid, bid, "terminal", TERMINAL_PROTOCOL)))
+            try {
+                // Random, or the server's compression makes next to nothing of it.
+                hub.terminal(sid, bid, "write") { put("data", "base64 /dev/urandom | head -c 20000000; echo all-''printed\r") }
+                // Long enough to fill every buffer on the way.
+                delay(4_000)
+                repeat(5) { withTimeout(2_000) { hub.call("server.status") } }
+                // And nothing is lost once someone reads on.
+                var read = 0L
+                val end = StringBuilder()
+                withTimeout(60_000) {
+                    for (chunk in stream.incoming) {
+                        read += chunk.size
+                        end.append(chunk.utf8())
+                        if (end.length > 200_000) end.delete(0, end.length - 100)
+                        if ("all-printed" in end) break
+                    }
+                }
+                assertTrue("Only $read bytes", read > 5_000_000)
+            } finally {
+                stream.finish()
+            }
+        } finally {
+            hub.closeSession(sid)
+            hub.stop(clean = true)
+        }
     }
 
     @Test fun stopsWhenTheHostKeyIsRefused() {

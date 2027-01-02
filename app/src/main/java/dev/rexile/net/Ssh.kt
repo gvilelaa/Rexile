@@ -173,6 +173,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
     /** Replaced and never changed, because OkHttp's threads read it while another one closes the login. */
     @Volatile private var sessions = emptyList<Session>()
     @Volatile private var socketPath: String? = address.socket
+    private val trip = RoundTrip()
 
     /** The channel that showed that a typed path works, which the first connection then takes. */
     private val first = AtomicReference<StreamSocketFactory.Streams?>()
@@ -375,10 +376,10 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
 
     private fun channel(path: String, timeoutMs: Int): StreamSocketFactory.Streams {
         val session = main
-        val pipe = Pipe()
+        var input: ChannelInput? = null
         var channel: Channel? = null
         val release: () -> Unit = {
-            pipe.input.close()
+            input?.close()
             channel?.disconnect()
         }
         try {
@@ -386,12 +387,13 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
             val ch = session.openChannel("direct-streamlocal@openssh.com") as? ChannelDirectStreamLocal ?: throw IOException(DROPPED)
             channel = ch
             ch.setSocketPath(path)
-            ch.setOutputStream(pipe.output)
+            val incoming = ChannelInput(ch, trip)
+            input = incoming
             val output = ch.outputStream
-            ch.connect(timeoutMs)
+            incoming.connect(timeoutMs)
             // JSch swallows a network error here and returns as if the channel had opened.
             if (!ch.isConnected) throw IOException(DROPPED)
-            return StreamSocketFactory.Streams(pipe.input, output, release)
+            return StreamSocketFactory.Streams(incoming.stream, output, release)
         } catch (e: Exception) {
             release()
             throw e as? IOException ?: NotOpened(path, e)
@@ -402,7 +404,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
 
     /** Carries a login to the next hop inside a direct-tcpip channel of [via], so that nothing listens on the phone for it. */
     private class Through(private val via: Session) : Proxy {
-        private val pipe = Pipe()
+        @Volatile private var input: ChannelInput? = null
         @Volatile private var channel: Channel? = null
         private var output: OutputStream? = null
 
@@ -411,7 +413,7 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
             private var timeout = 0
             override fun setSoTimeout(t: Int) {
                 timeout = t
-                pipe.readTimeout(t)
+                input?.readTimeout(t)
             }
             override fun getSoTimeout() = timeout
             override fun setTcpNoDelay(on: Boolean) {}
@@ -423,10 +425,12 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
             channel = ch
             ch.setHost(host)
             ch.setPort(port)
-            ch.setOutputStream(pipe.output)
+            val incoming = ChannelInput(ch, RoundTrip())
+            incoming.readTimeout(socket.soTimeout)
+            input = incoming
             output = ch.outputStream
             val refused = try {
-                ch.connect(if (timeout > 0) timeout else 15_000)
+                incoming.connect(if (timeout > 0) timeout else 15_000)
                 null
             } catch (e: JSchException) {
                 e
@@ -435,11 +439,11 @@ class SshLink(private val host: Host, private val address: Address.Ssh, private 
             if (refused != null || !ch.isConnected) throw IOException("The jump host couldn’t reach $host:$port.", refused)
         }
 
-        override fun getInputStream(): InputStream = pipe.input
+        override fun getInputStream(): InputStream = input?.stream ?: throw IOException(DROPPED)
         override fun getOutputStream(): OutputStream = output ?: throw IOException(DROPPED)
         override fun getSocket(): Socket = socket
         override fun close() {
-            pipe.input.close()
+            input?.close()
             channel?.disconnect()
         }
     }
