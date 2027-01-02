@@ -40,6 +40,7 @@ import kotlinx.coroutines.yield
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -406,9 +407,11 @@ class NetworkCostTest : NetworkCost() {
                 val started = System.nanoTime()
                 net.up = true
                 phone.nudge()
-                withTimeout(20_000) {
+                var waiting = -1
+                val caughtUp = withTimeoutOrNull(20_000) {
                     phone.state.first { it.link == LinkState.Online }
                     terminals.forEachIndexed { i, t ->
+                        waiting = i
                         t.state.first { it == StreamState.Live }
                         val hits = IntArray(2)
                         do {
@@ -419,7 +422,11 @@ class NetworkCostTest : NetworkCost() {
                         } while (hits[0] == 0)
                         assertEquals(1, hits[0])
                     }
+                    true
                 }
+                // Whether the server has the text tells a lost stream from a command that never ran.
+                if (caughtUp == null) fail("Round $round, terminal $waiting of ${terminals.size}, ${terminals.getOrNull(waiting)?.state?.value}. The server ends with: " +
+                    made.getOrNull(waiting)?.let { (sid, bid) -> setup.previewEnd(sid, bid, 300, "text") })
                 log("4 streams round=$round caught up in ${(System.nanoTime() - started) / 1_000_000}ms $net")
             }
         } finally {

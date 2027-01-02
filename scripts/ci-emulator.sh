@@ -51,7 +51,6 @@ case "${1:-}" in
     "$ANDROID_HOME/platform-tools/adb" start-server
     echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
     # Android starts as usual if the snapshot is missing or comes from another kind of processor.
-    # Android starts as usual if the snapshot is missing or comes from another kind of processor.
     in_background -no-snapshot-save
     ;;
   boot) shift; boot "$@" ;;
@@ -60,6 +59,11 @@ case "${1:-}" in
     dir="$RUNNER_TEMP/apks"
     until gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n apks -D "$dir" 2> /dev/null; do
       app=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "Android app") | .conclusion // ""' || true)
+      if [[ "$app" == skipped ]]; then
+        echo "::notice::Nothing in this change needs the connected tests"
+        echo "skip=true" >> "$GITHUB_OUTPUT"
+        exit
+      fi
       if [[ -n "$app" && "$app" != success ]]; then echo "::error::The app wasn't built"; exit 1; fi
       (( SECONDS < 1200 )) || { echo "::error::No app after 20 minutes"; exit 1; }
       sleep 2

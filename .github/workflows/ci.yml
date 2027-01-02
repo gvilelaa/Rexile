@@ -46,7 +46,7 @@ jobs:
       - name: Select checks
         id: changes
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD~1' }}
         run: scripts/ci-changes.sh "$BASE" >> "$GITHUB_OUTPUT"
       - name: Look for Tailscale
         id: aar
@@ -251,12 +251,10 @@ jobs:
           path: app/build/reports
           retention-days: 7
 
-  # Starts along with the build, so the emulators have booted by the time the APKs are there.
+  # Starts first, so the emulators have booted by the time the APKs are there. If the app isn't needed, this ends early.
   # With the two Android jobs this is all that runs at once on a free plan, which allows 20.
   connected:
     name: Connected tests ${{ matrix.shard }}
-    needs: [scripts, native]
-    if: ${{ !cancelled() && !failure() && needs.scripts.outputs.android == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -287,11 +285,13 @@ jobs:
       - name: Start the emulator
         run: scripts/ci-emulator.sh start
       - name: Wait for the app
+        id: app
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/ci-emulator.sh install
       - name: Run the tests
         id: tests
+        if: steps.app.outputs.skip != 'true'
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
