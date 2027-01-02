@@ -21,8 +21,8 @@ for all changed paths.
 Pushes to `main` that touch only Markdown, `docs/` or `art/` skip the workflow. Pull requests still
 run ShellCheck. To preview the selection, run `scripts/ci-changes.sh BASE_COMMIT` against a committed change.
 
-Android CI builds the debug and instrumentation APKs, runs JVM tests and checks lint, each on its own runner.
-Another 17 runners share the [connected tests](#connected-tests). Their emulators boot during the build and take the APKs
+Android CI builds the debug and instrumentation APKs on one runner, and runs JVM tests and lint on another.
+18 more runners share the [connected tests](#connected-tests). Their emulators boot during the build and take the APKs
 once they're there. Ghostty and the Tailscale AAR are cached separately, and each is built on a runner of its own when it
 isn't in the cache, before the rest. Only assembly saves the incremental Kotlin and DEX outputs. A change under `gradle/` or to `gradle.properties` starts a fresh cache.
 

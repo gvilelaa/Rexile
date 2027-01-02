@@ -148,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [app, unit tests, lint]
+        check: [app, unit tests and lint]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -185,22 +185,24 @@ jobs:
         id: incremental
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          key: debug-v1-${{ hashFiles('gradle/**', 'gradle.properties') }}-${{ github.sha }}
-          restore-keys: debug-v1-${{ hashFiles('gradle/**', 'gradle.properties') }}-
+          key: debug-v2-${{ hashFiles('gradle/**', 'gradle.properties') }}-${{ github.sha }}
+          restore-keys: debug-v2-${{ hashFiles('gradle/**', 'gradle.properties') }}-
           path: &incremental-paths |
             .gradle/*/executionHistory
             .gradle/buildOutputCleanup
             app/build/kotlin/compileDebugKotlin
             app/build/intermediates/built_in_kotlinc/debug
             app/build/intermediates/*/debug/dexBuilderDebug
+            app/build/kotlin/compileDebugAndroidTestKotlin
+            app/build/intermediates/built_in_kotlinc/debugAndroidTest
+            app/build/intermediates/*/debugAndroidTest/dexBuilderDebugAndroidTest
       - name: Run Android checks
         env:
           CHECK: ${{ matrix.check }}
         run: |
           case "$CHECK" in
             app) tasks=(:app:assembleDebug :app:assembleDebugAndroidTest) ;;
-            "unit tests") tasks=(:app:testDebugUnitTest) ;;
-            lint) tasks=(:app:lintDebug) ;;
+            *) tasks=(:app:testDebugUnitTest :app:lintDebug) ;;
           esac
           ./gradlew "-Dorg.gradle.jvmargs=$GRADLE_JVM" "${tasks[@]}"
       # The emulators are already waiting for this.
@@ -230,6 +232,7 @@ jobs:
           retention-days: 7
 
   # Starts along with the build, so the emulators have booted by the time the APKs are there.
+  # With the two Android jobs this is all that runs at once on a free plan, which allows 20.
   connected:
     name: Connected tests ${{ matrix.shard }}
     needs: [scripts, native]
@@ -237,7 +240,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

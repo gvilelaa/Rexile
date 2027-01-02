@@ -251,6 +251,8 @@ class OnboardingTest {
             find("Work")
             captureWorkspace("ssh-host")
             assertEquals(listOf(home.id), keysOf(server))
+            // The other key can be above what a small screen shows.
+            scrollTo("Home desk", AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP)
             // The page that's on its way out has the same name on it, and no switch.
             var switch: AccessibilityNodeInfo? = null
             val until = SystemClock.uptimeMillis() + 4_000
