@@ -12,7 +12,7 @@ val keystore = Properties().apply {
 }
 
 // The only place the version is written. versionCode comes from it. See docs/releasing.md.
-val appVersion = "0.10.2-alpha.5"
+val appVersion = "0.10.2-alpha.6"
 
 /** MAJOR * 1000000 + MINOR * 10000 + PATCH * 100 + stage: alpha.N is N, beta.N is 30 + N, rc.N is 60 + N, stable is 99. */
 fun versionCodeOf(name: String): Int {
