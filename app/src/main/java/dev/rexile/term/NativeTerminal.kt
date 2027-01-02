@@ -2,6 +2,7 @@ package dev.rexile.term
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ColorSpace
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.IntBuffer
@@ -178,7 +179,6 @@ class NativeTerminal {
         val cols get() = meta[0]
         val rows get() = meta[1]
         val overscanAbove get() = meta[3]
-        val overscanBelow get() = meta[4]
         val cursorX get() = meta[5]
         val cursorY get() = meta[6]
         val cursorStyle get() = meta[7]
@@ -309,7 +309,7 @@ class NativeTerminal {
                 inPremultiplied = false
                 inScaled = false
                 inPreferredConfig = Bitmap.Config.ARGB_8888
-                inPreferredColorSpace = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB)
+                inPreferredColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
             })
         } catch (_: OutOfMemoryError) {
             null
@@ -317,10 +317,7 @@ class NativeTerminal {
 
         const val EV_CLOSED = -1
         const val EV_FAILED = -2
-        const val EV_OUTPUT = 1
         const val EV_READY = 2
-        const val EV_RESIZED = 4
-        const val EV_EXITED = 8
         const val EV_BELL = 16
 
         const val BOLD = 1
