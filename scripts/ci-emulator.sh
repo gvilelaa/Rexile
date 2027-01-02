@@ -20,8 +20,8 @@ boot() {
   sed -i -E '/^hw\.lcd\.(width|height|density)=/d; /^skin\./d' "$ANDROID_AVD_HOME/ci.avd/config.ini"
   printf '%s\n' hw.lcd.width=540 hw.lcd.height=1212 hw.lcd.density=210 >> "$ANDROID_AVD_HOME/ci.avd/config.ini"
   echo "Booting after ${SECONDS}s"
-  exec emulator -avd ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu "${GPU:-swiftshader_indirect}" \
-    -cores 4 -memory 4096 -partition-size 6144 -camera-back "${CAM:-emulated}" -camera-front none
+  exec emulator -avd ci -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -no-metrics -gpu swiftshader_indirect \
+    -cores 4 -memory 4096 -partition-size 6144 -camera-back emulated -camera-front none
 }
 
 case "${1:-}" in
