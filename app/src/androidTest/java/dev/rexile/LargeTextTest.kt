@@ -1,6 +1,5 @@
 package dev.rexile
 
-import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -20,16 +19,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.ActivityState
 import dev.rexile.core.LinkState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
 import dev.rexile.term.TerminalView
 import java.io.File
 import kotlin.math.roundToInt
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonPrimitive
@@ -50,12 +49,10 @@ class LargeTextTest {
     private val context = instrumentation.targetContext
     private val store = context.graph.store
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private lateinit var activity: MainActivity
     private val ownDpi = context.resources.configuration.densityDpi
     private val ownText = context.resources.configuration.fontScale
-
-    private suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
 
     private suspend fun keyboard() = ui { ViewCompat.getRootWindowInsets(activity.window.decorView)!!.getInsets(WindowInsetsCompat.Type.ime()).bottom }
 
@@ -137,7 +134,7 @@ class LargeTextTest {
         store.updateSettings { Settings(onboardingComplete = true, setupFinished = true, opening = false, tipsRead = 100, defaults = before.defaults, manualKeyboard = true) }
         val host = Host(name = "Large text", addresses = listOf(server))
         store.putHost(host)
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        activity = launchApp()
         val failures = ArrayList<String>()
         try {
             val c = context.graph.activeWindow.first { it != null }!!

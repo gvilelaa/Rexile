@@ -4,8 +4,6 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.app.UiAutomation
 import android.content.ClipboardManager
-import android.content.Context
-import android.content.Intent
 import android.graphics.Rect
 import android.os.Build
 import android.os.Bundle
@@ -13,7 +11,6 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -24,19 +21,20 @@ import dev.rexile.core.ActivityState
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.StreamState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
-import dev.rexile.term.TerminalView
 import dev.rexile.ui.Confirm
 import dev.rexile.ui.Controller
 import dev.rexile.ui.PalettePage
+import dev.rexile.ui.forward
+import dev.rexile.ui.openLink
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -59,7 +57,7 @@ class AccessibilityTest {
     private val arguments = InstrumentationRegistry.getArguments()
     private val automation = instrumentation.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
     private val context = instrumentation.targetContext
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val graph = context.graph
     private val original = graph.settings.value
     private val manager = context.getSystemService(AccessibilityManager::class.java)
@@ -73,8 +71,6 @@ class AccessibilityTest {
     private lateinit var hub: HostHub
     private var session = ""
     private var block = ""
-
-    private suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
 
     @Before fun open() = runBlocking {
         assumeTrue("Hosts of its own", graph.store.hosts.value.isEmpty())
@@ -93,7 +89,7 @@ class AccessibilityTest {
         val at = URI(server)
         net = BadNetwork(at.host, at.port)
         graph.store.putHost(Host(name = "bench", addresses = listOf(net!!.url)))
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        activity = launchApp()
         hub = withTimeout(8_000) { graph.hubs.first { it.isNotEmpty() }.first() }
         assumeTrue("No Rex server at $server", withTimeoutOrNull(10_000) { hub.state.first { it.link == LinkState.Online } } != null)
         c = withTimeout(5_000) { graph.activeWindow.first { it != null }!! }
@@ -121,14 +117,7 @@ class AccessibilityTest {
         delay(300)
     }
 
-    private suspend fun view(): TerminalView {
-        fun all(v: View): TerminalView? = (v as? TerminalView)?.takeIf { it.session()?.blockId == block } ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { all(g.getChildAt(it)) } }
-        return withTimeout(8_000) {
-            var v: TerminalView? = null
-            while (v == null) { v = ui { all(activity!!.window.decorView) }; if (v == null) delay(50) }
-            v
-        }
-    }
+    private suspend fun view() = activity!!.window.decorView.awaitTerminal(block)
 
     private suspend fun type(text: String) { val v = view(); ui { v.session()!!.type(text) } }
 
@@ -167,20 +156,20 @@ class AccessibilityTest {
         ui {
             c.openLink(hub, "https://localhost:8443/docs")
             assertTrue(c.confirm?.text.orEmpty().contains("Any app"))
-            assertTrue(graph.forwards().isEmpty())
+            assertTrue(graph.ports.list().isEmpty())
             c.confirm = null
             c.forward(hub, 8443)
-            assertTrue(graph.forwards().isEmpty())
+            assertTrue(graph.ports.list().isEmpty())
             val question = requireNotNull(c.confirm)
             c.confirm = null
             question.run()
         }
-        withTimeout(5_000) { graph.activeForwards.first { it.isNotEmpty() } }
+        withTimeout(5_000) { graph.ports.active.first { it.isNotEmpty() } }
         ui {
-            val f = graph.forwards().single()
+            val f = graph.ports.list().single()
             assertEquals(8443, f.remote)
-            graph.closeForward(f.key)
-            assertTrue(graph.forwards().isEmpty())
+            graph.ports.close(f.key)
+            assertTrue(graph.ports.list().isEmpty())
         }
     }
 

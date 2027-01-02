@@ -64,7 +64,7 @@ internal object Motion {
 internal fun <T> moving(spec: FiniteAnimationSpec<T>): FiniteAnimationSpec<T> = if (animated()) spec else snap()
 
 /** A light tap under the finger, if Haptic Feedback is on. A strong one marks a moment. */
-internal val LocalTap = staticCompositionLocalOf<(Boolean) -> Unit> { {} }
+internal val LocalTap = staticCompositionLocalOf<() -> Unit> { {} }
 
 // ---- Layers that are only there while something moves ----
 

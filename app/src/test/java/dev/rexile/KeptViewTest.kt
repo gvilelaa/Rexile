@@ -1,8 +1,6 @@
 package dev.rexile
 
 import dev.rexile.data.Settings
-import dev.rexile.data.decodeSettings
-import dev.rexile.data.encodeSettings
 import dev.rexile.term.KeptView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

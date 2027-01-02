@@ -65,7 +65,7 @@ internal fun DiagnosticsPage(c: Controller) {
     val hubs by c.graph.hubs.collectAsStateWithLifecycle()
     val ts by c.graph.tailscale.state.collectAsStateWithLifecycle()
     val network by c.graph.network.collectAsStateWithLifecycle()
-    val forwards by c.graph.activeForwards.collectAsStateWithLifecycle()
+    val forwards by c.graph.ports.active.collectAsStateWithLifecycle()
     Group(footer = "The report has versions, addresses and connection errors. It has no passwords, keys or terminal text.") {
         CopyRow("Copy debug info") { c.copy(c.debugInfo()) }
     }
@@ -76,7 +76,7 @@ internal fun DiagnosticsPage(c: Controller) {
     }
     hubs.forEach { h -> key(h.host.id) { HubFacts(c, h) } }
     if (forwards.isNotEmpty()) Group("Port forwards", "Tap one to close it.") {
-        c.graph.forwards().forEachIndexed { i, f -> if (i > 0) RowDivider(); SettingRow("${f.remote} on ${f.host}", "${f.local} on this device", chevron = false, onClick = { c.graph.closeForward(f.key) }) { Icon(Glyphs.Close, null, Modifier.size(17.dp), tint = rx.secondary) } }
+        c.graph.ports.list().forEachIndexed { i, f -> if (i > 0) RowDivider(); SettingRow("${f.remote} on ${f.host}", "${f.local} on this device", chevron = false, onClick = { c.graph.ports.close(f.key) }) { Icon(Glyphs.Close, null, Modifier.size(17.dp), tint = rx.secondary) } }
     }
     if (ts.log.isNotEmpty()) Group("Tailscale log") {
         Text(ts.log.takeLast(60).joinToString("\n"), Modifier.padding(14.dp), style = MaterialTheme.typography.labelSmall.copy(fontFamily = LocalMono.current, lineHeight = 16.sp), color = rx.secondary)

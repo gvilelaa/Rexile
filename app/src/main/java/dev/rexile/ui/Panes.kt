@@ -44,6 +44,7 @@ import dev.rexile.data.EdgeColor
 import dev.rexile.data.EdgeMotion
 import dev.rexile.data.PaneMotion
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /** The desktop and touch positions both start at the left. Text and controls keep the device's direction. */
 internal val paneOrigin = AbsoluteAlignment.TopLeft
@@ -72,7 +73,7 @@ class LiveSplits {
 internal fun rememberLiveSplits(tab: Tab): LiveSplits {
     val live = remember(tab.id) { LiveSplits() }
     LaunchedEffect(tab.layout) {
-        kotlinx.coroutines.delay(400)
+        delay(400)
         live.ratios.clear()
     }
     return live
@@ -137,17 +138,12 @@ internal fun Dividers(hub: HostHub, sessionId: String, layout: LayoutNode, live:
 
 /** The mark around the pane that has the keyboard, in a color from the theme. */
 @Composable
-private fun edgeColor(s: dev.rexile.data.Settings): Color {
-    val t = LocalTermTheme.current
-    val c = when (s.activeEdgeColor) {
-        EdgeColor.Accent -> rx.accent
-        EdgeColor.Text -> rx.content
-        else -> Color(t.ansi[listOf(EdgeColor.Red, EdgeColor.Green, EdgeColor.Yellow, EdgeColor.Blue, EdgeColor.Magenta, EdgeColor.Cyan).indexOf(s.activeEdgeColor) + 1])
-    }
-    return if (s.activeEdge) c.copy(alpha = s.activeEdgeOpacity) else rx.strokeSubtle
+internal fun edgeColor(s: dev.rexile.data.Settings): Color {
+    val tone = edgeTone(s.activeEdgeColor, LocalTermTheme.current)
+    return if (s.activeEdge) tone.copy(alpha = s.activeEdgeOpacity) else rx.strokeSubtle
 }
 
-private fun motion(m: PaneMotion): FiniteAnimationSpec<Float> = when (m) {
+internal fun motion(m: PaneMotion): FiniteAnimationSpec<Float> = when (m) {
     PaneMotion.Snappy -> spring(0.95f, Spring.StiffnessMedium)
     PaneMotion.Natural -> spring(0.82f, Spring.StiffnessMediumLow)
     PaneMotion.Off -> snap()
@@ -199,7 +195,7 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
     val grip = rx.tertiary
     val sliding = settings.activeEdge && settings.activeEdgeMotion == EdgeMotion.Move
     LaunchedEffect(tab.panes) {
-        kotlinx.coroutines.delay(400)
+        delay(400)
         moved.clear()
     }
     BoxWithConstraints(
@@ -209,10 +205,11 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
         val w = maxWidth
         val h = maxHeight
         val rects = tab.layout?.let { Layouts.rects(it, live.ratios) }.orEmpty()
+        fun place(p: Pane) = moved[p.layerId]?.let { p.rect.along(p.bounds, it) } ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
         tab.panes.filter { it.isTerminal && !it.minimized }.sortedBy { it.floating }.forEach { p ->
             key(p.blockId) {
                 val on = p.blockId == focused
-                val r = moved[p.layerId]?.let { p.rect.along(p.bounds, it) } ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
+                val r = place(p)
                 val shape = RoundedCornerShape(if (p.floating) 16.dp else 11.dp)
                 val shown = st
                 val info = shown.blocks[p.blockId]
@@ -313,7 +310,7 @@ fun PaneLayout(c: Controller, hub: HostHub, s: SessionView, tab: Tab, focused: S
             }
         }
         if (sliding) tab.panes.firstOrNull { it.blockId == focused && !it.minimized }?.let { p ->
-            val r = moved[p.layerId]?.let { p.rect.along(p.bounds, it) } ?: rects[p.blockId]?.takeIf { !p.floating } ?: p.rect
+            val r = place(p)
             val spec = if (live.ratios.isNotEmpty() || p.layerId in moved) snap<Float>() else moving(spring(0.9f, Spring.StiffnessMedium))
             val x by animateFloatAsState(r.x, spec, label = "edge x")
             val y by animateFloatAsState(r.y, spec, label = "edge y")

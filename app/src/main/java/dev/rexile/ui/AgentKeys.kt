@@ -30,7 +30,7 @@ internal object AgentKeys {
     /** A list to move through, for agents that document no answer keys. */
     private val choose = listOf(enter) + arrows + no
 
-    private fun shiftEnter() = key("⇧↵", "shift+enter", note = "new line")
+    private val shiftEnter = key("⇧↵", "shift+enter", note = "new line")
 
     // The numbers are the choices on screen, whose wording changes, so only the first is named.
     private val numbers = listOf(text("1", note = "yes"), text("2"), text("3"), no, enter) + arrows
@@ -111,7 +111,7 @@ internal object AgentKeys {
             listOf(text("a", note = "allow"), text("d", note = "deny"), text("s", note = "session"), text("t", note = "diff"), text("f", note = "full screen"), enter) + arrows,
         )
         "droid" -> Agent(
-            interrupt, shiftEnter(), mode("plan"),
+            interrupt, shiftEnter, mode("plan"),
             listOf(slash, at, ctrl('n', "next model"), key("⇥", "tab", note = "effort"), ctrl('l', "autonomy"), ctrl('o', "transcript"), bang, command("/model"), text("?", note = "help")),
             choose,
         )
@@ -145,7 +145,7 @@ internal object AgentKeys {
             queue = ctrl('q', "queue"),
         )
         "cline" -> Agent(
-            esc, shiftEnter(), key("⇥", "tab", note = "plan/act"),
+            esc, shiftEnter, key("⇥", "tab", note = "plan/act"),
             listOf(slash, at, command("/model"), twice("undo"), ctrl('p', "commands"), ctrl('l', "clear"), mode("auto-approve")),
             yesNo,
             queue = ctrl('s', "steer"),
@@ -167,7 +167,7 @@ internal object AgentKeys {
             listOf(text("y", note = "once"), text("n", note = "deny"), text("1"), text("2"), text("3"), text("4")) + choose,
         )
         "mastra" -> Agent(
-            esc, shiftEnter(), mode(),
+            esc, shiftEnter, mode(),
             listOf(slash, command("/models"), command("/think"), ctrl('e', "expand"), bang, ctrl('t', "thoughts"), alt(os, 'z', "unclear"), ctrl('y', "YOLO")),
             listOf(text("y", note = "yes"), text("n", note = "no"), text("a", note = "always"), no),
             queue = ctrl('f', "queue"),
@@ -178,7 +178,7 @@ internal object AgentKeys {
             choose,
         )
         "prime-agent" -> Agent(
-            esc, shiftEnter(), null,
+            esc, shiftEnter, null,
             listOf(slash, at, ctrl('l', "model"), alt(os, 'm', "next model"), ctrl('o', "detail"), ctrl('s', "stash"), alt(os, 'a', "activity")),
             choose,
             queue = altEnter(os, "queue"),

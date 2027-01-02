@@ -2,7 +2,6 @@ package dev.rexile
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.view.InputDevice
 import android.view.KeyCharacterMap
@@ -18,9 +17,10 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.HostHub
-import dev.rexile.core.KeyInput
 import dev.rexile.core.LinkState
 import dev.rexile.core.StreamState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
@@ -29,11 +29,9 @@ import dev.rexile.term.StickyMods
 import dev.rexile.term.TerminalView
 import dev.rexile.ui.Controller
 import java.io.File
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -57,7 +55,7 @@ class ReturnKeyTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation = instrumentation.uiAutomation
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val agents = arguments.getString("agents")
     private val graph = context.graph
     private val original = graph.settings.value
@@ -68,8 +66,6 @@ class ReturnKeyTest {
     private var session = ""
     private var block = ""
 
-    private suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
-
     @Before fun open() = runBlocking {
         assumeTrue("Hosts of its own", graph.store.hosts.value.isEmpty())
         graph.store.updateSettings {
@@ -79,7 +75,7 @@ class ReturnKeyTest {
             )
         }
         graph.store.putHost(Host(name = "bench", addresses = listOf(server)))
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        activity = launchApp()
         hub = withTimeout(8_000) { graph.hubs.first { it.isNotEmpty() }.first() }
         assumeTrue("No Rex server at $server", withTimeoutOrNull(10_000) { hub.state.first { it.link == LinkState.Online } } != null)
         c = withTimeout(5_000) { graph.activeWindow.first { it != null }!! }
@@ -158,12 +154,6 @@ class ReturnKeyTest {
     private suspend fun InputConnection.type(text: String) = ui { commitText(text, 1) }
     private suspend fun InputConnection.press(code: Int) = ui {
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) sendKeyEvent(KeyEvent(0, 0, action, code, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0))
-    }
-
-    private fun node(n: AccessibilityNodeInfo?, name: String): AccessibilityNodeInfo? = when {
-        n == null -> null
-        n.isVisibleToUser && n.contentDescription?.toString() == name -> n
-        else -> (0 until n.childCount).firstNotNullOfOrNull { node(n.getChild(it), name) }
     }
 
     private suspend fun find(name: String, within: Long = 5_000) = withTimeoutOrNull(within) {

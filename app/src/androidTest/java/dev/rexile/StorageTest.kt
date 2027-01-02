@@ -3,10 +3,11 @@ package dev.rexile
 import android.content.Context
 import android.content.ContextWrapper
 import android.provider.MediaStore
-import com.jcraft.jsch.JSch
-import com.jcraft.jsch.KeyPair
+import android.util.Base64
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.KeyPair
 import dev.rexile.core.IncomingFile
 import dev.rexile.data.AppStore
 import dev.rexile.data.DEVICE_KEY
@@ -19,6 +20,11 @@ import dev.rexile.data.TextInput
 import dev.rexile.data.using
 import dev.rexile.net.SshLink
 import dev.rexile.ui.saveToDownloads
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.serializer
@@ -26,11 +32,6 @@ import kotlinx.serialization.encoding.Encoder
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.ByteArrayOutputStream
-import java.io.File
-import java.io.IOException
-import java.util.UUID
-import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class StorageTest {
@@ -308,7 +309,7 @@ class StorageTest {
 
     @Test fun aKeyThatCannotBeOpenedStaysAndDoesNotStopTheOthers() {
         // Sealed with a Keystore key that this device no longer has.
-        val lost = android.util.Base64.encodeToString(ByteArray(64) { it.toByte() }, android.util.Base64.NO_WRAP)
+        val lost = Base64.encodeToString(ByteArray(64) { it.toByte() }, Base64.NO_WRAP)
         oldInstall(mapOf("ssh-key" to lost)) { dir, start ->
             val store = start()
             assertEquals(setOf(FIRST_KEY), store.readKeys())

@@ -1,13 +1,12 @@
 package dev.rexile
 
-import android.content.Intent
 import android.graphics.Bitmap
-import androidx.compose.ui.platform.ComposeView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.BlockInfo
@@ -17,13 +16,13 @@ import dev.rexile.term.Themes
 import dev.rexile.ui.Logos
 import dev.rexile.ui.ProgramTile
 import dev.rexile.ui.RexileTheme
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class ProgramIconTest {
     @Test fun allProgramMarksParse() {
@@ -53,7 +52,7 @@ class ProgramIconTest {
     @Test fun renderProgramTiles() {
         val run = InstrumentationRegistry.getInstrumentation()
         val context = run.targetContext
-        val activity = run.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val activity = launchApp()
         lateinit var view: ComposeView
         val ready = CountDownLatch(1)
         try {

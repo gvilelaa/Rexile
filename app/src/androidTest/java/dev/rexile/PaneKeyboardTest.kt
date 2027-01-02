@@ -1,7 +1,6 @@
 package dev.rexile
 
 import android.content.ComponentCallbacks
-import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -15,7 +14,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.HostHub
+import dev.rexile.core.closeSession
 import dev.rexile.core.int
+import dev.rexile.core.newSession
+import dev.rexile.core.split
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
@@ -43,7 +45,7 @@ class PaneKeyboardTest {
     private val context = instrumentation.targetContext
     private val store = context.graph.store
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
 
     /** The rows of the grid that are in view, the cursor's row, how many there are, and where they're drawn. */
     private data class Seen(val rows: IntRange, val cursor: Int, val all: Int, val top: Float, val cell: Float, val text: String) {
@@ -119,12 +121,6 @@ class PaneKeyboardTest {
         }
     }
 
-    private fun <T> main(f: () -> T): T {
-        var out: Result<T>? = null
-        instrumentation.runOnMainSync { out = runCatching(f) }
-        return out!!.getOrThrow()
-    }
-
     /** One shell in the app on a clean install, behind a proxy that names what the app sends. */
     private fun desk(settings: Settings = Settings(), test: suspend Desk.() -> Unit) = runBlocking {
         assumeTrue("Needs an app without hosts", store.hosts.value.isEmpty())
@@ -134,7 +130,7 @@ class PaneKeyboardTest {
         store.updateSettings { settings.copy(onboardingComplete = true, setupFinished = true, opening = false, tipsRead = 100, defaults = before.defaults) }
         val host = Host(name = "Keyboard", addresses = listOf(net.url))
         store.putHost(host)
-        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val activity = launchApp()
         try {
             withTimeout(120_000) {
                 val c = context.graph.activeWindow.first { it != null }!!

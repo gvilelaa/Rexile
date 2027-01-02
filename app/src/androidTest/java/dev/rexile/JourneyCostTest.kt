@@ -32,6 +32,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.TypingProbe.Companion.at
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
 import dev.rexile.term.NativeTerminal
@@ -67,7 +69,7 @@ class JourneyCostTest {
     private val context = instrumentation.targetContext
     private val store = context.graph.store
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val rounds = arguments.getString("rounds")?.toInt() ?: 3
     private val sessions = arguments.getString("sessions")?.toInt() ?: 24
     private val still = arguments.getString("still") == "true"
@@ -223,7 +225,7 @@ class JourneyCostTest {
         }
         val host = store.hosts.value.first { it.name == "Journeys" }
         // Without a window the app doesn't connect.
-        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val activity = launchApp()
         var first: Pair<String, String>? = null
         try {
             val hub = context.graph.hubs.first { all -> all.any { it.host.id == host.id } }.first { it.host.id == host.id }
@@ -253,7 +255,7 @@ class JourneyCostTest {
         store.updateSettings { Settings(onboardingComplete = true, setupFinished = true, opening = false, tipsRead = 100, defaults = before.defaults, manualKeyboard = true).let(settings) }
         val host = Host(name = "Journeys", addresses = listOf(url))
         store.putHost(host)
-        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val activity = launchApp()
         val display = @Suppress("DEPRECATION") activity.windowManager.defaultDisplay
         val period = 1000.0 / display.refreshRate
         val frames = Frames(period)

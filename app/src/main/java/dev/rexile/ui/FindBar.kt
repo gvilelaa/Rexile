@@ -54,7 +54,7 @@ fun FindBar(view: TerminalView?, blockId: String, ink: Ink, initial: String, onC
         snapshotFlow { window.isWindowFocused }.first { it }
         if (focus.requestFocus() && initial.isEmpty()) keyboard?.show()
     }
-    androidx.compose.runtime.DisposableEffect(view, blockId) {
+    DisposableEffect(view, blockId) {
         onDispose { view?.find("") }
     }
     VisibleEffect(view, blockId, query) {

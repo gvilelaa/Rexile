@@ -1,12 +1,12 @@
 package dev.rexile.data
 
-import dev.rexile.core.ServerOs
 import dev.rexile.core.ActivityState
-import dev.rexile.core.RexJson
-import dev.rexile.term.TermTheme
 import dev.rexile.core.KeyInput
-import kotlinx.serialization.Serializable
+import dev.rexile.core.RexJson
+import dev.rexile.core.ServerOs
+import dev.rexile.term.TermTheme
 import java.util.UUID
+import kotlinx.serialization.Serializable
 
 @Serializable
 data class PortForward(val id: String = UUID.randomUUID().toString(), val localPort: Int, val remoteHost: String = "127.0.0.1", val remotePort: Int, val enabled: Boolean = true)
@@ -331,6 +331,3 @@ data class Settings(
         )
     }
 }
-
-fun encodeSettings(s: Settings): String = RexJson.encodeToString(Settings.serializer(), s)
-fun decodeSettings(s: String): Settings = RexJson.decodeFromString(Settings.serializer(), s)

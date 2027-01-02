@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
@@ -22,16 +21,16 @@ import dev.rexile.core.HostHub
 import dev.rexile.core.KeyInput
 import dev.rexile.core.LinkState
 import dev.rexile.core.StreamState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
 import dev.rexile.term.StickyMods
 import dev.rexile.term.TerminalView
 import dev.rexile.ui.Controller
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -49,7 +48,7 @@ class HideKeyboardTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation = instrumentation.uiAutomation
-    private val server = InstrumentationRegistry.getArguments().getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val net = java.net.URI(server).let { BadNetwork(it.host, it.port) }
     private val graph = context.graph
     private val original = graph.settings.value
@@ -61,14 +60,12 @@ class HideKeyboardTest {
     private var block = ""
     private var runs = 0
 
-    private suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
-
     @Before fun open() = runBlocking {
         assumeTrue("Hosts of its own", graph.store.hosts.value.isEmpty())
         graph.store.updateSettings { Settings(onboardingComplete = true, opening = false, tipsRead = 100, defaults = 3, hideKeyboardAfterSend = true, barKeys = listOf("enter", "paste", "up", "shift")) }
         val host = Host(name = "bench", addresses = listOf(net.url))
         graph.store.putHost(host)
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        activity = launchApp()
         hub = withTimeout(8_000) { graph.hubs.first { it.isNotEmpty() }.first() }
         assumeTrue("No Rex server at $server", withTimeoutOrNull(10_000) { hub.state.first { it.link == LinkState.Online } } != null)
         c = withTimeout(5_000) { graph.activeWindow.first { it != null }!! }
@@ -117,12 +114,6 @@ class HideKeyboardTest {
 
     /** What Android's keyboard would type through. It's a new one each time, as after the keyboard opens. */
     private suspend fun ime() = ui { view.onCreateInputConnection(EditorInfo())!! }
-
-    private fun node(n: AccessibilityNodeInfo?, name: String): AccessibilityNodeInfo? = when {
-        n == null -> null
-        n.isVisibleToUser && n.contentDescription?.toString() == name -> n
-        else -> (0 until n.childCount).firstNotNullOfOrNull { node(n.getChild(it), name) }
-    }
 
     private suspend fun tap(name: String) {
         var n = withTimeoutOrNull(5_000) {

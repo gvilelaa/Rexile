@@ -1,6 +1,7 @@
 package dev.rexile
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -17,7 +18,9 @@ import android.os.SystemClock
 import android.system.ErrnoException
 import android.system.OsConstants
 import android.util.Log
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -25,7 +28,9 @@ import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.StreamState
 import dev.rexile.core.TerminalSession
+import dev.rexile.core.closeSession
 import dev.rexile.core.download
+import dev.rexile.core.newSession
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
 import dev.rexile.term.TerminalView
@@ -35,8 +40,15 @@ import dev.rexile.ui.SmallerCopy
 import dev.rexile.ui.SmallerCopyException
 import dev.rexile.ui.copyFailed
 import dev.rexile.ui.largePhoto
+import dev.rexile.ui.sendFiles
 import dev.rexile.ui.uploadAll
 import dev.rexile.ui.writeJpeg
+import java.io.File
+import java.io.IOException
+import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -44,7 +56,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -56,11 +67,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.io.IOException
-import java.io.OutputStream
-import kotlin.concurrent.thread
-import kotlin.random.Random
 
 /** JPEG copies of large and HEIC photos, made from pictures that this test draws itself. */
 @RunWith(AndroidJUnit4::class)
@@ -242,13 +248,11 @@ class PhotoCopyTest {
 
     // ---- With a server ----
 
-    private val server = args.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val graph = context.graph
     private val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
 
     private class App(val activity: android.app.Activity, val c: Controller, val hub: HostHub, val terminal: TerminalSession, val session: String, val block: String)
-
-    private suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
 
     /** The whole app on a shell, whose files go in a folder of their own on the server. */
     private fun withApp(run: suspend App.() -> Unit) = runBlocking {
@@ -257,7 +261,7 @@ class PhotoCopyTest {
         graph.store.updateSettings { Settings(onboardingComplete = true, opening = false, tipsRead = 100, defaults = 3) }
         val host = Host(name = "bench", addresses = listOf(server))
         graph.store.putHost(host)
-        val activity = InstrumentationRegistry.getInstrumentation().startActivitySync(android.content.Intent(context, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        val activity = launchApp()
         var session = ""
         val hub = withTimeout(8_000) { graph.hubs.first { it.isNotEmpty() }.first() }
         try {
@@ -376,7 +380,7 @@ class PhotoCopyTest {
         assertEquals(emptyList<File>(), leftovers().toList())
 
         // Stopped while the decoder is at work, it lets go at once and nothing comes back later.
-        val started = java.util.concurrent.atomic.AtomicBoolean()
+        val started = AtomicBoolean()
         for (photo in listOf(big, File(other, "big.heic").saveHeic(5632, 4096))) {
             started.set(false)
             val job = CoroutineScope(Dispatchers.Default).launch { uploadAll(context, hub, session, block, listOf(uri(photo)), smaller = true, shrinking = { started.set(true) }) {} }
@@ -402,7 +406,7 @@ class PhotoCopyTest {
         ui { c.shares = listOf(uri(drawing)) }
         delay(1_500)
         // A low window has no room for the files while the keyboard is up.
-        if (seen("Remove drawing.png") == null) ui { activity.window.insetsController().hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
+        if (seen("Remove drawing.png") == null) ui { activity.window.insetsController().hide(WindowInsetsCompat.Type.ime()) }
         await("Remove drawing.png")
         assertNull(seen("Smaller"))
         ui { c.shares = listOf(uri(photo)) }
@@ -449,7 +453,7 @@ class PhotoCopyTest {
     @Test fun aHeicPhotoIsOfferedAsAJpeg() = withApp {
         assumeTrue("No HEVC decoder", readsHeic)
         // Room for the texts, which go while a keyboard is up in a low window.
-        ui { activity.window.insetsController().hide(androidx.core.view.WindowInsetsCompat.Type.ime()) }
+        ui { activity.window.insetsController().hide(WindowInsetsCompat.Type.ime()) }
         // The last box is there to be skipped, and makes it weigh what a photo does.
         val small = File(other, "IMG_1.heic").saveHeic(1536, 1024).apply { appendBytes(java.nio.ByteBuffer.allocate(900_000).putInt(900_000).put("free".toByteArray()).array()) }
         ui { c.shares = listOf(uri(small)) }
@@ -468,7 +472,7 @@ class PhotoCopyTest {
         val notes = File(other, "notes.txt").apply { writeText("not a picture") }
         val mixed = listOf(photo, small, drawing, notes)
         suspend fun straight(files: List<File>, answer: suspend () -> Unit) {
-            val done = java.util.concurrent.atomic.AtomicBoolean()
+            val done = AtomicBoolean()
             ui { c.sendFiles(hub, session, block, files.map(::uri)) { done.set(true) } }
             answer()
             withTimeout(30_000) { while (!done.get()) delay(20) }
@@ -489,9 +493,9 @@ class PhotoCopyTest {
 
     private fun android.view.Window.insetsController() = androidx.core.view.WindowCompat.getInsetsController(this, decorView)
 
-    private fun nodes(): List<android.view.accessibility.AccessibilityNodeInfo> {
-        val all = ArrayList<android.view.accessibility.AccessibilityNodeInfo>()
-        fun walk(n: android.view.accessibility.AccessibilityNodeInfo?) { if (n == null) return; all += n; for (i in 0 until n.childCount) walk(n.getChild(i)) }
+    private fun nodes(): List<AccessibilityNodeInfo> {
+        val all = ArrayList<AccessibilityNodeInfo>()
+        fun walk(n: AccessibilityNodeInfo?) { if (n == null) return; all += n; for (i in 0 until n.childCount) walk(n.getChild(i)) }
         // Setting the service info is what empties the cache on older versions.
         if (Build.VERSION.SDK_INT >= 34) automation.clearCache() else automation.serviceInfo = automation.serviceInfo
         walk(automation.rootInActiveWindow)
@@ -504,7 +508,7 @@ class PhotoCopyTest {
         await(text)
         var n = seen(text)
         while (n != null && !n.isClickable) n = n.parent
-        assertTrue(text, n!!.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))
+        assertTrue(text, n!!.performAction(AccessibilityNodeInfo.ACTION_CLICK))
     }
 
     private suspend fun capture(name: String) {
@@ -514,7 +518,7 @@ class PhotoCopyTest {
         File(context.cacheDir, "shot-$name-${if (dark) "dark" else "light"}.png").outputStream().use { automation.takeScreenshot().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    private fun android.content.res.Configuration.isNightModeActive() = uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    private fun Configuration.isNightModeActive() = uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
     /** Not a check: size, time and memory for photos put in the cache as measure-*. `measurePhotos=true` runs it. Before Android 16, a HEIC is held outside of the native heap. */
     @Test fun measuresPhotos() = runBlocking {

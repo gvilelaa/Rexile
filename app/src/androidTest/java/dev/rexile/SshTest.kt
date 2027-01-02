@@ -10,22 +10,27 @@ import dev.rexile.core.ClientInfo
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.Probe
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
 import dev.rexile.core.probe
 import dev.rexile.data.AppStore
 import dev.rexile.data.Host
 import dev.rexile.data.SshOptions
+import dev.rexile.net.Address
 import dev.rexile.net.DeviceKey
 import dev.rexile.net.Router
 import dev.rexile.net.SshPrompts
 import dev.rexile.net.StartAnswer
 import dev.rexile.net.StartQuestion
 import dev.rexile.net.Tailscale
+import java.util.Base64
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -37,7 +42,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.Base64
 
 /** Needs scripts/test-ssh.sh on the computer, which prints the arguments to pass. */
 @RunWith(AndroidJUnit4::class)
@@ -136,7 +140,7 @@ class SshTest {
         works(store, a, address!!)
         works(store, b, otherAddress!!)
         // Past the last write, so that opening the files again can't disturb it.
-        kotlinx.coroutines.delay(2_500)
+        delay(2_500)
         val restarted = AppStore(context)
         works(restarted, a, address)
         works(restarted, b, otherAddress)
@@ -189,7 +193,7 @@ class SshTest {
     private var questions = 0
 
     private fun onServer(command: String): String {
-        val at = dev.rexile.net.Address.parseSsh(address!!)
+        val at = Address.parseSsh(address!!)
         val jsch = JSch().apply { addIdentity("test", key!!.encodeToByteArray(), null, null) }
         val session = jsch.getSession(at.user, at.host, at.port).apply { setConfig("StrictHostKeyChecking", "no"); connect(10_000) }
         try {
@@ -227,7 +231,7 @@ class SshTest {
             keys.cancel()
             asks.cancel()
             // A server on its way must not turn up in the next test.
-            if (mode in setOf("slow", "late", "drop")) kotlinx.coroutines.delay(4_500)
+            if (mode in setOf("slow", "late", "drop")) delay(4_500)
             onServer("rm -f \"\$HOME/mode\" \"\$HOME/starts\" \"\$HOME/run/server.sock\"")
         }
     }
@@ -278,7 +282,7 @@ class SshTest {
         assertEquals(1, questions)
         assertEquals(emptyList<String>(), starts())
         hub.restart()
-        withTimeoutOrNull(10_000) { while (questions < 2) kotlinx.coroutines.delay(50) }
+        withTimeoutOrNull(10_000) { while (questions < 2) delay(50) }
         assertEquals(2, questions)
         // Someone starts it on the computer, and the phone finds it by itself.
         onServer("rex server start; echo own > \"\$HOME/starts\"")
@@ -316,18 +320,18 @@ class SshTest {
             val other = hub()
             val q = withTimeoutOrNull(15_000) { prompts.starts.questions.first { it.isNotEmpty() } }!!.single()
             q.answer.complete(StartAnswer.Once)
-            kotlinx.coroutines.delay(ms)
+            delay(ms)
             q.stopped.complete(Unit)
             other.fails()
             other.stop(clean = true)
-            prompts.starts.runs(dev.rexile.net.SshLink.serverOf(dev.rexile.net.Address.parseSsh(login), other.host))
+            prompts.starts.runs(dev.rexile.net.SshLink.serverOf(Address.parseSsh(login), other.host))
         }
         onServer("rm -f \"\$HOME/starts\"")
         questions = 0
         val hub = hub()
         val q = withTimeoutOrNull(15_000) { prompts.starts.questions.first { it.isNotEmpty() } }!!.single()
         q.answer.complete(StartAnswer.Once)
-        withTimeoutOrNull(10_000) { while (starts().isEmpty()) kotlinx.coroutines.delay(200) }
+        withTimeoutOrNull(10_000) { while (starts().isEmpty()) delay(200) }
         q.stopped.complete(Unit)
         assertEquals("You stopped waiting for Rex to start there. Rexile connects if it still does.", hub.fails())
         assertEquals(listOf("start"), starts())
@@ -392,7 +396,7 @@ class SshTest {
             val first = connect()
             val (session, block) = first.newSession("key")
             first.terminal(session, block, "write") { put("data", kotlinx.serialization.json.JsonPrimitive("echo '${DeviceKey.publicLine()}' >> $file\n")) }
-            kotlinx.coroutines.delay(1_500)
+            delay(1_500)
             first.closeSession(session)
             first.stop(clean = true)
             store.setSecret("ssh-key", null)

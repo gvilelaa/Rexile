@@ -1,15 +1,31 @@
 package dev.rexile
 
-import android.content.Intent
+import android.app.Activity
 import android.graphics.Bitmap
+import android.graphics.Rect
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.KeyEvent
 import android.view.PixelCopy
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.rexile.core.LabelKind
+import dev.rexile.core.LinkState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
+import dev.rexile.core.newTab
+import dev.rexile.core.setLabel
+import dev.rexile.data.Host
 import dev.rexile.data.Settings
+import dev.rexile.data.SshOptions
+import dev.rexile.ui.PalettePage
+import dev.rexile.ui.Screen
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -19,9 +35,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class OnboardingTest {
@@ -46,7 +59,7 @@ class OnboardingTest {
         labels.clear()
         val until = SystemClock.uptimeMillis() + 6_000
         while (SystemClock.uptimeMillis() < until) {
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
             val root = automation.rootInActiveWindow
             if (root?.packageName == context.packageName) {
                 (match(root, text, exact = true) ?: match(root, text, exact = false))?.let { return it }
@@ -59,7 +72,7 @@ class OnboardingTest {
     private fun waitUntilGone(text: String) {
         val until = SystemClock.uptimeMillis() + 6_000
         while (SystemClock.uptimeMillis() < until) {
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
             val root = automation.rootInActiveWindow
             if (root?.packageName == context.packageName && match(root, text, exact = true) == null) return
             SystemClock.sleep(100)
@@ -70,7 +83,7 @@ class OnboardingTest {
     /** Scroll only the page or carousel that can reveal [text]. */
     private fun scrollTo(text: String, direction: AccessibilityNodeInfo.AccessibilityAction = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN): Unit = repeat(6) {
         SystemClock.sleep(400)
-        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
         val root = automation.rootInActiveWindow ?: return@repeat
         if (match(root, text, exact = true) != null) return
         fun page(n: AccessibilityNodeInfo): AccessibilityNodeInfo? = if (direction in n.actionList) n else
@@ -98,7 +111,7 @@ class OnboardingTest {
         labels.clear()
         val until = SystemClock.uptimeMillis() + 6_000
         while (SystemClock.uptimeMillis() < until) {
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
             val root = automation.rootInActiveWindow?.takeIf { it.packageName == context.packageName }
             if (root != null && match(root, "More actions", exact = true) != null) return
             val hide = root?.let { match(it, "Hide keyboard", exact = true) }
@@ -108,10 +121,6 @@ class OnboardingTest {
         error("Missing the header in $labels")
     }
 
-    private fun launch() = instrumentation.startActivitySync(
-        Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-    )
-
     private fun captureWorkspace(name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureWorkspace") != "true") return
         SystemClock.sleep(600)
@@ -120,7 +129,7 @@ class OnboardingTest {
         image.recycle()
     }
 
-    private fun capture(activity: android.app.Activity, name: String) {
+    private fun capture(activity: Activity, name: String) {
         if (InstrumentationRegistry.getArguments().getString("captureWelcome") != "true") return
         SystemClock.sleep(600)
         val latch = CountDownLatch(1)
@@ -137,7 +146,7 @@ class OnboardingTest {
     }
 
     private val store = context.graph.store
-    private val server = InstrumentationRegistry.getArguments().getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
 
     /** Runs [test] in an app that looks new, and puts everything back after it. Never on an app with hosts of its own. */
     private fun fresh(settings: Settings = Settings(defaults = 3), test: () -> Unit) {
@@ -154,10 +163,10 @@ class OnboardingTest {
         }
     }
 
-    private var opened: android.app.Activity? = null
+    private var opened: Activity? = null
 
     private fun open() {
-        opened = launch()
+        opened = launchApp()
     }
 
     private fun reopen() {
@@ -175,7 +184,7 @@ class OnboardingTest {
         var field: AccessibilityNodeInfo? = null
         while (field == null && SystemClock.uptimeMillis() < until) {
             SystemClock.sleep(150)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
             field = automation.rootInActiveWindow?.let(::typing)
         }
         val args = android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
@@ -191,7 +200,7 @@ class OnboardingTest {
     private fun fill(label: String, text: String) {
         repeat(8) {
             SystemClock.sleep(400)
-            if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+            if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
             val root = automation.rootInActiveWindow ?: return@repeat
             val field = field(root, label)
             if (field != null) {
@@ -216,14 +225,14 @@ class OnboardingTest {
         try {
             val home = store.importKey("Home desk", throwawayKey(), "")
             val (studio, server) = listOf("Studio", "Server").map { name ->
-                dev.rexile.data.Host(name = name, addresses = listOf("ssh://you@${name.lowercase()}.example"), enabled = false, ssh = dev.rexile.data.SshOptions().signingWith(listOf(home.id)))
+                Host(name = name, addresses = listOf("ssh://you@${name.lowercase()}.example"), enabled = false, ssh = SshOptions().signingWith(listOf(home.id)))
             }
             store.putHost(studio)
             store.putHost(server)
-            fun keysOf(host: dev.rexile.data.Host) = store.hosts.value.single { it.id == host.id }.ssh.identities
+            fun keysOf(host: Host) = store.hosts.value.single { it.id == host.id }.ssh.identities
             open()
             val window = runBlocking { withTimeout(8_000) { context.graph.activeWindow.first { it != null }!! } }
-            instrumentation.runOnMainSync { window.push(dev.rexile.ui.Screen.HostEditor(server.id)) }
+            instrumentation.runOnMainSync { window.push(Screen.HostEditor(server.id)) }
             find("Addresses")
             scrollTo("SSH keys and trusted servers")
             click("SSH keys and trusted servers")
@@ -257,7 +266,7 @@ class OnboardingTest {
             assertEquals(listOf(work.id), keysOf(server))
             assertEquals(listOf(home.id), keysOf(studio))
             // Removing it says who loses it, and nobody else does.
-            instrumentation.runOnMainSync { window.push(dev.rexile.ui.Screen.Settings("ssh")) }
+            instrumentation.runOnMainSync { window.push(Screen.Settings("ssh")) }
             find("This device’s key")
             scrollTo("Actions for Work")
             find("Used by Server")
@@ -297,7 +306,7 @@ class OnboardingTest {
         val key = store.importKey("Test", pem, "")
         onServer("rm -f \"\$HOME/run/server.sock\"; echo slow > \"\$HOME/mode\"")
         try {
-            val studio = dev.rexile.data.Host(name = "Studio", addresses = listOf("ssh://$login"), ssh = dev.rexile.data.SshOptions().signingWith(listOf(key.id)))
+            val studio = Host(name = "Studio", addresses = listOf("ssh://$login"), ssh = SshOptions().signingWith(listOf(key.id)))
             open()
             val window = runBlocking { withTimeout(8_000) { context.graph.activeWindow.first { it != null }!! } }
             store.putHost(studio)
@@ -311,7 +320,7 @@ class OnboardingTest {
             find("Try again if you want Rexile to start it")
             // The button is busy until the app has tried a few times by itself, which doesn't bring the question back.
             val hub = checkNotNull(context.graph.hub(studio.id))
-            runBlocking { withTimeout(20_000) { hub.state.first { it.link == dev.rexile.core.LinkState.Failed } } }
+            runBlocking { withTimeout(20_000) { hub.state.first { it.link == LinkState.Failed } } }
             captureWorkspace("start-refused")
             click("Try again")
             find("Start Rex on Studio?")
@@ -321,9 +330,9 @@ class OnboardingTest {
             click("Start")
             find("Starting Rex on Studio")
             captureWorkspace("start-waiting")
-            runBlocking { withTimeout(20_000) { hub.state.first { it.link == dev.rexile.core.LinkState.Online } } }
+            runBlocking { withTimeout(20_000) { hub.state.first { it.link == LinkState.Online } } }
             assertTrue(store.hosts.value.single().startServer)
-            instrumentation.runOnMainSync { window.push(dev.rexile.ui.Screen.HostEditor(studio.id)) }
+            instrumentation.runOnMainSync { window.push(Screen.HostEditor(studio.id)) }
             find("Addresses")
             scrollTo("Start Rex if it’s stopped")
             val switch = generateSequence(find("Start Rex if it’s stopped")) { it.parent }.first { it.isCheckable }
@@ -348,14 +357,14 @@ class OnboardingTest {
     ) {
         open()
         val window = runBlocking { withTimeout(8_000) { context.graph.activeWindow.first { it != null }!! } }
-        instrumentation.runOnMainSync { window.palette = dev.rexile.ui.PalettePage.Themes }
+        instrumentation.runOnMainSync { window.palette = PalettePage.Themes }
         type("rexile li")
         click("Rexile Light")
         instrumentation.waitForIdleSync()
         assertEquals("Rexile Light", store.settings.value.lightTheme)
         instrumentation.runOnMainSync {
             assertEquals(null, window.palette)
-            window.push(dev.rexile.ui.Screen.Settings("themes"))
+            window.push(Screen.Settings("themes"))
         }
         find("Search themes")
         scrollTo("Catppuccin Latte")
@@ -375,26 +384,26 @@ class OnboardingTest {
     ) {
         open()
         val window = runBlocking { withTimeout(8_000) { context.graph.activeWindow.first { it != null }!! } }
-        instrumentation.runOnMainSync { window.palette = dev.rexile.ui.PalettePage.Commands }
+        instrumentation.runOnMainSync { window.palette = PalettePage.Commands }
         type("term")
-        val first = android.graphics.Rect()
-        val second = android.graphics.Rect()
+        val first = Rect()
+        val second = Rect()
         find("Terminal").getBoundsInScreen(first)
         find("Terminal Notifications").getBoundsInScreen(second)
         assertTrue(first.top < second.top)
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_DOWN)
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
         instrumentation.waitForIdleSync()
-        instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ENTER)
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
         find("Notifications")
         instrumentation.runOnMainSync {
-            assertEquals("notifications", (window.current as dev.rexile.ui.Screen.Settings).page)
+            assertEquals("notifications", (window.current as Screen.Settings).page)
         }
     }
 
     @Test fun hardwareArrowsOpenTheChosenSearchResult() = fresh(
         Settings(onboardingComplete = true, opening = false, tipsRead = 100, manualKeyboard = true),
     ) {
-        val host = dev.rexile.data.Host(name = "Workspace", addresses = listOf(server))
+        val host = Host(name = "Workspace", addresses = listOf(server))
         store.putHost(host)
         open()
         val graph = context.graph
@@ -406,14 +415,14 @@ class OnboardingTest {
                 try {
                     val last = hub.newTab(sid)
                     val tab = hub.state.first { it.findBlock(last) != null }.findBlock(last)!!.second
-                    hub.setLabel(dev.rexile.core.LabelKind.Tab, sid, tab.id, "Metrics dashboard")
+                    hub.setLabel(LabelKind.Tab, sid, tab.id, "Metrics dashboard")
                     hub.state.first { it.findBlock(last)?.second?.label == "Metrics dashboard" }
                     click("Search and filter")
                     type("maintenance workspace")
                     find("2 tabs")
-                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_DPAD_UP)
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_UP)
                     SystemClock.sleep(250)
-                    instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_ENTER)
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_ENTER)
                     find("More actions")
                     instrumentation.runOnMainSync {
                         assertEquals(last, window.place()?.pane?.blockId)
@@ -424,8 +433,8 @@ class OnboardingTest {
                     type("maintenancee")
                     find("No matches")
                     instrumentation.runOnMainSync {
-                        for (key in listOf(android.view.KeyEvent.KEYCODE_DEL, android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_ENTER)) {
-                            for (action in 0..1) opened!!.dispatchKeyEvent(android.view.KeyEvent(action, key))
+                        for (key in listOf(KeyEvent.KEYCODE_DEL, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_ENTER)) {
+                            for (action in 0..1) opened!!.dispatchKeyEvent(KeyEvent(action, key))
                         }
                     }
                     find("More actions")
@@ -440,7 +449,7 @@ class OnboardingTest {
     @Test fun aPinnedSearchResultReopensTheRightTab() = fresh(
         Settings(onboardingComplete = true, opening = false, tipsRead = 100, manualKeyboard = true),
     ) {
-        val host = dev.rexile.data.Host(name = "Studio", addresses = listOf(server))
+        val host = Host(name = "Studio", addresses = listOf(server))
         store.putHost(host)
         open()
         val graph = context.graph
@@ -451,7 +460,7 @@ class OnboardingTest {
                 val (sid, bid) = hub.newSession("Billing", cwd = "/usr")
                 try {
                     val tab = hub.state.first { it.findBlock(bid) != null }.findBlock(bid)!!.second
-                    hub.setLabel(dev.rexile.core.LabelKind.Tab, sid, tab.id, "Invoice export")
+                    hub.setLabel(LabelKind.Tab, sid, tab.id, "Invoice export")
                     hub.state.first { it.findBlock(bid)?.second?.label == "Invoice export" }
                     click("Search and filter")
                     type("studio billing invoice")
@@ -479,7 +488,7 @@ class OnboardingTest {
     }
 
     @Test fun filesAndWindowFollowTheChosenPane() = fresh(Settings(onboardingComplete = true, opening = false, tipsRead = 100, manualKeyboard = true)) {
-        val host = dev.rexile.data.Host(name = "Workspace", addresses = listOf(server))
+        val host = Host(name = "Workspace", addresses = listOf(server))
         store.putHost(host)
         open()
         val graph = context.graph
@@ -516,9 +525,9 @@ class OnboardingTest {
                         findHeader()
                         captureWorkspace("window")
                         instrumentation.runOnMainSync {
-                            assertEquals(dev.rexile.ui.Screen.Sessions, first.current)
+                            assertEquals(Screen.Sessions, first.current)
                             assertEquals(bid, second.place()?.pane?.blockId)
-                            assertTrue((second.context as android.app.Activity).taskId != opened!!.taskId)
+                            assertTrue((second.context as Activity).taskId != opened!!.taskId)
                         }
                     } finally {
                         instrumentation.runOnMainSync { second.run("client.window.close") }
@@ -590,7 +599,7 @@ class OnboardingTest {
             click("Skip the tour")
             click("SSH")
             type("jane@127.0.0.1:1")
-            instrumentation.runOnMainSync { context.graph.activeWindow.value!!.push(dev.rexile.ui.Screen.Settings("ssh")) }
+            instrumentation.runOnMainSync { context.graph.activeWindow.value!!.push(Screen.Settings("ssh")) }
             find("This device’s key")
             fill("Private key", throwawayKey())
             scrollTo("Import")
@@ -668,7 +677,7 @@ class OnboardingTest {
 
     /** Needs an app without permission for notifications. Dismisses only the request that it opened. */
     @Test fun refusedNotificationsKeepNothingRunning() {
-        assumeTrue(android.os.Build.VERSION.SDK_INT >= 33)
+        assumeTrue(Build.VERSION.SDK_INT >= 33)
         assumeTrue(!context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled())
         fresh(Settings(defaults = 3, onboardingComplete = true, setupFinished = true)) {
             open()
@@ -688,7 +697,7 @@ class OnboardingTest {
             val until = SystemClock.uptimeMillis() + 5_000
             while (deny == null && SystemClock.uptimeMillis() < until) {
                 SystemClock.sleep(100)
-                if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+                if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
                 deny = automation.rootInActiveWindow?.takeIf { it.packageName?.endsWith("permissioncontroller") == true }?.let(::refusal)
             }
             assumeTrue("Android no longer asks", automation.rootInActiveWindow?.packageName?.endsWith("permissioncontroller") == true)

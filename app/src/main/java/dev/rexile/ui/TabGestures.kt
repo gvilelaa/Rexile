@@ -25,11 +25,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.unit.toSize
 import dev.rexile.core.HostHub
+import dev.rexile.core.moveTab
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlin.math.abs
 
 /** The destination is a slot, even when moving forward over several rows. */
 internal fun moveTabTo(ids: List<String>, id: String, slot: Int): List<String> {

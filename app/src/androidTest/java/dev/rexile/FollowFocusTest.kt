@@ -1,6 +1,5 @@
 package dev.rexile
 
-import android.content.Intent
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
@@ -15,7 +14,15 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.rexile.core.ClientInfo
 import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
+import dev.rexile.core.closePane
+import dev.rexile.core.closeSession
+import dev.rexile.core.floatPane
+import dev.rexile.core.handoff
 import dev.rexile.core.int
+import dev.rexile.core.newSession
+import dev.rexile.core.newTab
+import dev.rexile.core.split
+import dev.rexile.core.zoom
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
@@ -57,7 +64,7 @@ class FollowFocusTest {
     private val context = instrumentation.targetContext
     private val store = context.graph.store
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
 
     /** Session one has a tab with [a] beside [b] and a tab with [c]. Session two has [d] beside [e]. */
     private inner class Desk(
@@ -145,13 +152,6 @@ class FollowFocusTest {
         }
     }
 
-    private fun <T> main(f: () -> T): T {
-        if (android.os.Looper.getMainLooper().isCurrentThread) return f()
-        var out: Result<T>? = null
-        instrumentation.runOnMainSync { out = runCatching(f) }
-        return out!!.getOrThrow()
-    }
-
     private fun client(name: String, scope: CoroutineScope, url: String = server) =
         HostHub(Host(name = name, addresses = listOf(url)), Router(store, Tailscale(context), SshPrompts()), { ClientInfo("Rex.app", "test", name) }, scope).also { it.start() }
 
@@ -187,7 +187,7 @@ class FollowFocusTest {
                 mac.focusBlock(two, d)
                 mac.focusBlock(one, a)
                 store.putHost(host)
-                activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+                activity = launchApp()
                 // The window of the test before can take a moment to go.
                 val phone = context.graph.activeWindow.first { it?.context === activity }!!
                 val hub = context.graph.hubs.first { all -> all.any { it.host.id == host.id } }.first { it.host.id == host.id }

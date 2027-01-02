@@ -4,8 +4,6 @@ import dev.rexile.data.Host
 import dev.rexile.net.Address
 import dev.rexile.net.Route
 import dev.rexile.net.Router
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.TimeoutCancellationException
 
 /** How an address did when someone tried it. */
 sealed interface Probe {
@@ -27,7 +25,7 @@ internal suspend fun probe(router: Router, host: Host, address: String, me: Clie
             conn.greet(me, null, 8_000)
             return Probe.Works(route.description, (System.nanoTime() - at) / 1_000_000)
         } catch (e: Exception) {
-            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+            if (e.stops) throw e
             // Once connected, the network can't be what's in the way.
             first = first ?: if (conn == null) router.explain(e, host, way) else e
         } finally {

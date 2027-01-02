@@ -25,7 +25,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class TypeAheadTest {
     private val context: Context = ApplicationProvider.getApplicationContext()
-    private val server = InstrumentationRegistry.getArguments().getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val net = java.net.URI(server).let { BadNetwork(it.host, it.port) }
     private lateinit var other: HostHub
@@ -270,7 +270,7 @@ class TypeAheadTest {
         val graph = context.graph
         assumeTrue(graph.store.hosts.value.isEmpty())
         val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val activity = instrumentation.startActivitySync(android.content.Intent(context, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        val activity = launchApp()
         val host = Host(name = "bench", addresses = listOf(net.url))
         try {
             t.close()

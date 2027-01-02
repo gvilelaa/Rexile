@@ -1,5 +1,6 @@
 package dev.rexile.ui
 
+import android.text.format.DateFormat
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -46,6 +47,7 @@ import dev.rexile.core.Program
 import dev.rexile.core.Programs
 import dev.rexile.core.Question
 import dev.rexile.term.Fonts
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -153,10 +155,10 @@ private fun AwayScene(compact: Boolean, small: Boolean, given: Choice?, onOpen: 
         if (!compact) Pictured { Column(Modifier.fillMaxWidth().padding(top = if (small) 12.dp else 38.dp).clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
             val now = remember { java.util.Date() }
             val context = LocalContext.current
-            Text(remember { android.text.format.DateFormat.getTimeFormat(context).format(now).substringBefore(' ') }, color = ink, style = MaterialTheme.typography.displayLarge.copy(fontSize = 60.sp, lineHeight = 64.sp))
-            Text(remember { java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(java.util.Locale.ENGLISH, "EEEEdMMMM"), java.util.Locale.ENGLISH).format(now) }, color = ink.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp))
+            Text(remember { DateFormat.getTimeFormat(context).format(now).substringBefore(' ') }, color = ink, style = MaterialTheme.typography.displayLarge.copy(fontSize = 60.sp, lineHeight = 64.sp))
+            Text(remember { java.text.SimpleDateFormat(DateFormat.getBestDateTimePattern(Locale.ENGLISH, "EEEEdMMMM"), Locale.ENGLISH).format(now) }, color = ink.copy(alpha = 0.8f), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 20.sp))
         } }
-        AnimatedVisibility(
+        androidx.compose.animation.AnimatedVisibility(
             arrived, Modifier.align(if (compact) Alignment.Center else Alignment.TopCenter).padding(top = if (compact) 0.dp else if (small) 94.dp else 150.dp),
             enter = if (moving) slideInVertically(spring(0.7f, 260f)) { -it } + fadeIn(tween(160)) + scaleIn(spring(0.7f, 260f), 0.9f) else EnterTransition.None,
         ) {

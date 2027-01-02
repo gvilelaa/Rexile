@@ -19,6 +19,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -132,7 +133,7 @@ class Notifier(private val app: Context) {
         val body = SpannableStringBuilder(ask?.let { body(it, told) } ?: told)
         val where = SpannableStringBuilder(body).apply {
             if (isNotEmpty()) append("\n")
-            append(listOfNotNull(st.views[s.sessionId]?.label?.ifBlank { null }, hub.host.name).joinToString(" · "), StyleSpan(android.graphics.Typeface.ITALIC), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append(listOfNotNull(st.views[s.sessionId]?.label?.ifBlank { null }, hub.host.name).joinToString(" · "), StyleSpan(Typeface.ITALIC), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         val before = if (s.status.state == ActivityState.Done) talks[asked.id].orEmpty() else emptyList()
         if (before.isNotEmpty()) talks[asked.id] = (before + Said(body, at, false)).takeLast(6)
@@ -196,8 +197,8 @@ class Notifier(private val app: Context) {
             looks.forEach { setSpan(it, from, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }
         }
         // Android takes the terminal's font out on some phones, and bold still sets it apart.
-        fun code(s: String) = line(s, TypefaceSpan("monospace"), StyleSpan(android.graphics.Typeface.BOLD))
-        if (a.free) line(a.question.ask, StyleSpan(android.graphics.Typeface.BOLD))
+        fun code(s: String) = line(s, TypefaceSpan("monospace"), StyleSpan(Typeface.BOLD))
+        if (a.free) line(a.question.ask, StyleSpan(Typeface.BOLD))
         if (a.whole) a.about.forEach { if (a.free) line(it) else code(it) } else {
             var room = width() * 4
             for (l in a.about) {
@@ -205,7 +206,7 @@ class Notifier(private val app: Context) {
                 room -= l.length
                 if (room <= 0) break
             }
-            line("It goes on. Open it to read the rest.", StyleSpan(android.graphics.Typeface.ITALIC))
+            line("It goes on. Open it to read the rest.", StyleSpan(Typeface.ITALIC))
         }
         if (a.blind && told.isNotEmpty()) line(told)
         if (!a.free) line(a.question.ask)
@@ -374,7 +375,7 @@ class Notifier(private val app: Context) {
             return manager.cancel(GROUP + hostId, 0)
         }
         val title = headline(mine.map { it.state }, mine.all { it.agent })
-        val lines = mine.map { s -> SpannableStringBuilder().append(s.name, StyleSpan(android.graphics.Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE).append("  ").append(s.line) }
+        val lines = mine.map { s -> SpannableStringBuilder().append(s.name, StyleSpan(Typeface.BOLD), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE).append("  ").append(s.line) }
         val now = title + lines.joinToString("\n")
         if (groups.put(hostId, now) == now) return
         val style = NotificationCompat.InboxStyle().setBigContentTitle(title)
@@ -459,7 +460,7 @@ class Notifier(private val app: Context) {
             paint.color = -1
             paint.textAlign = Paint.Align.CENTER
             paint.textSize = seen * 0.5f
-            paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+            paint.typeface = Typeface.DEFAULT_BOLD
             canvas.drawText(p.name.take(1).ifEmpty { ">" }, side / 2f, side / 2f - (paint.ascent() + paint.descent()) / 2, paint)
         }
         out.also { faces.put(p.name, it) }

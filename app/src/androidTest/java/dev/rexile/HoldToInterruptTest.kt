@@ -2,7 +2,6 @@ package dev.rexile
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
@@ -10,8 +9,6 @@ import android.os.SystemClock
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.View
-import android.view.ViewGroup
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.EditorInfo
@@ -25,21 +22,21 @@ import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.Programs
 import dev.rexile.core.StreamState
+import dev.rexile.core.closeSession
+import dev.rexile.core.newSession
+import dev.rexile.core.split
 import dev.rexile.data.ColorSchemePref
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
 import dev.rexile.term.StickyMods
-import dev.rexile.term.TerminalView
 import dev.rexile.ui.Controller
 import dev.rexile.ui.Screen
 import java.io.File
 import java.net.URI
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -62,7 +59,7 @@ class HoldToInterruptTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val automation = instrumentation.uiAutomation
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val graph = context.graph
     private val original = graph.settings.value
     private val told = CopyOnWriteArrayList<String>()
@@ -73,8 +70,6 @@ class HoldToInterruptTest {
     private var session = ""
     private var block = ""
 
-    private suspend fun <T> ui(f: () -> T) = withContext(Dispatchers.Main) { f() }
-
     @Before fun open() = runBlocking {
         assumeTrue("Hosts of its own", graph.store.hosts.value.isEmpty())
         automation.setOnAccessibilityEventListener { e -> if (e.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) told += e.text.joinToString(" ") }
@@ -82,7 +77,7 @@ class HoldToInterruptTest {
         val at = URI(server)
         net = BadNetwork(at.host, at.port)
         graph.store.putHost(Host(name = "bench", addresses = listOf(net!!.url)))
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        activity = launchApp()
         hub = withTimeout(8_000) { graph.hubs.first { it.isNotEmpty() }.first() }
         assumeTrue("No Rex server at $server", withTimeoutOrNull(10_000) { hub.state.first { it.link == LinkState.Online } } != null)
         c = withTimeout(5_000) { graph.activeWindow.first { it != null }!! }
@@ -107,14 +102,7 @@ class HoldToInterruptTest {
         delay(300)
     }
 
-    private suspend fun view(of: String = block): TerminalView {
-        fun all(v: View): TerminalView? = (v as? TerminalView)?.takeIf { it.session()?.blockId == of } ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { all(g.getChildAt(it)) } }
-        return withTimeout(8_000) {
-            var v: TerminalView? = null
-            while (v == null) { v = ui { all(activity!!.window.decorView) }; if (v == null) delay(50) }
-            v
-        }
-    }
+    private suspend fun view(of: String = block) = activity!!.window.decorView.awaitTerminal(of)
 
     private suspend fun screen(of: String = block) = hub.previewEnd(session, of, 9_000, "text").orEmpty()
     private suspend fun sees(text: String, of: String = block) {
@@ -165,12 +153,6 @@ class HoldToInterruptTest {
     }
 
     // ---- On the glass ----
-
-    private fun node(n: AccessibilityNodeInfo?, name: String): AccessibilityNodeInfo? = when {
-        n == null -> null
-        n.isVisibleToUser && n.contentDescription?.toString() == name -> n
-        else -> (0 until n.childCount).firstNotNullOfOrNull { node(n.getChild(it), name) }
-    }
 
     private suspend fun find(name: String): AccessibilityNodeInfo = withTimeoutOrNull(5_000) {
         var found: AccessibilityNodeInfo? = null

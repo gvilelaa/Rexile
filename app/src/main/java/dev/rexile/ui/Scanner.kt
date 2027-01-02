@@ -3,7 +3,6 @@ package dev.rexile.ui
 import android.Manifest
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -293,7 +292,7 @@ private fun Scanning(c: Controller) {
                 when {
                     eye == Eye.Broken -> { broken = false; lens?.start() }
                     canAsk -> ask.launch(Manifest.permission.CAMERA)
-                    else -> context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+                    else -> context.startActivity(appDetails(context))
                 }
             }
         }
@@ -348,7 +347,7 @@ private fun Other(icon: ImageVector, text: String, modifier: Modifier, onClick: 
     val source = remember { MutableInteractionSource() }
     val tap = LocalTap.current
     Row(
-        modifier.springy(source, 0.95f).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).border(0.75.dp, Color.White.copy(alpha = 0.2f), CircleShape).clickable(source, LocalIndication.current, role = Role.Button) { tap(false); onClick() }.heightIn(min = 50.dp).padding(horizontal = 12.dp, vertical = 6.dp),
+        modifier.springy(source, 0.95f).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).border(0.75.dp, Color.White.copy(alpha = 0.2f), CircleShape).clickable(source, LocalIndication.current, role = Role.Button) { tap(); onClick() }.heightIn(min = 50.dp).padding(horizontal = 12.dp, vertical = 6.dp),
         Arrangement.Center, Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(17.dp), tint = Color.White)

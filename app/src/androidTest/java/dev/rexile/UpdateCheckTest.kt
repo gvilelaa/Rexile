@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -14,6 +15,13 @@ import dev.rexile.data.Settings
 import dev.rexile.net.Updates
 import dev.rexile.net.Version
 import dev.rexile.ui.Screen
+import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -31,13 +39,6 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import kotlin.concurrent.thread
 
 /** The check for updates in About, against a stand-in for GitHub on this device. Nothing here asks the real one. */
 @RunWith(AndroidJUnit4::class)
@@ -106,7 +107,7 @@ class UpdateCheckTest {
     private fun renew(url: String = fake.url, timeoutMs: Long = 20_000) {
         activity?.let { a -> instrumentation.runOnMainSync { a.finish() }; SystemClock.sleep(600) }
         graph.updates = Updates(scope, url.toHttpUrl(), timeoutMs)
-        activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        activity = launchApp()
         val c = runBlocking { withTimeout(10_000) { graph.activeWindow.first { it != null }!! } }
         instrumentation.runOnMainSync { c.push(Screen.Settings("about", "Check for updates")) }
         find("Check for updates")
@@ -118,7 +119,7 @@ class UpdateCheckTest {
     }
 
     private fun look(text: String): AccessibilityNodeInfo? {
-        if (android.os.Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
         return automation.rootInActiveWindow?.takeIf { it.packageName == context.packageName }?.let { match(it, text) }
     }
 
@@ -219,7 +220,7 @@ class UpdateCheckTest {
         find("Rexile checked less than a minute ago.")
         assertEquals(1, fake.asked.size)
         val head = fake.asked.single()
-        for (word in listOf(SECRET, BuildConfig.VERSION_NAME, android.os.Build.MODEL, "Android", "Cookie")) assertFalse("$word in $head", word in head)
+        for (word in listOf(SECRET, BuildConfig.VERSION_NAME, Build.MODEL, "Android", "Cookie")) assertFalse("$word in $head", word in head)
     }
 
     @Test fun neverOffersAnOlderOrTheSameVersion() {

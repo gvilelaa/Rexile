@@ -1,5 +1,6 @@
 package dev.rexile.ui
 
+import android.content.res.Configuration
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -35,6 +36,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.*
@@ -150,7 +152,7 @@ internal fun RexField(
     // The cursor starts after what's there. With [whole] all of it is marked, to be typed over.
     var typed by remember { mutableStateOf(TextFieldValue(value, if (whole) TextRange(0, value.length) else TextRange(value.length))) }
     val shownText = if (typed.text == value) typed else TextFieldValue(value, TextRange(value.length))
-    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     var shown by remember { mutableStateOf(false) }
@@ -222,7 +224,7 @@ internal fun SearchField(value: String, onChange: (String) -> Unit, hint: String
 @Composable
 internal fun RexSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, modifier: Modifier = Modifier, steps: Int = 0, label: String = "", say: (Float) -> String = { "$it" }, onDone: () -> Unit = {}) {
     val feel = LocalFeel.current
-    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val now by rememberUpdatedState(value)
     val change by rememberUpdatedState(onChange)
     val done by rememberUpdatedState(onDone)
@@ -397,7 +399,7 @@ internal fun Badge(icon: ImageVector, tint: Color = rx.accent, back: Color = rx.
 
 /** Whether someone has keys to press. Without them, the shortcuts next to the names of commands say nothing. */
 @Composable
-internal fun hasKeyboard(): Boolean = LocalConfiguration.current.run { keyboard == android.content.res.Configuration.KEYBOARD_QWERTY && hardKeyboardHidden != android.content.res.Configuration.HARDKEYBOARDHIDDEN_YES }
+internal fun hasKeyboard(): Boolean = LocalConfiguration.current.run { keyboard == Configuration.KEYBOARD_QWERTY && hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES }
 
 /**
  * [hasKeyboard], and for a moment after it goes. A wireless one can come and go a few times while it connects. It counts

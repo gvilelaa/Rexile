@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -90,7 +89,7 @@ private fun AppIcons(c: Controller, s: Settings, set: ((Settings) -> Settings) -
             val tap = LocalTap.current
             val edge by animateColorAsState(if (on) rx.accent else Color.Transparent, moving(Motion.tint()), label = "icon")
             Box(
-                Modifier.weight(1f).springy(source, 0.88f).selectable(on, source, null, role = Role.RadioButton) { if (!on) { tap(false); setIcon(c, id); set { it.copy(appIcon = id) } } }.semantics { contentDescription = icon.first }, contentAlignment = Alignment.Center,
+                Modifier.weight(1f).springy(source, 0.88f).selectable(on, source, null, role = Role.RadioButton) { if (!on) { tap(); setIcon(c, id); set { it.copy(appIcon = id) } } }.semantics { contentDescription = icon.first }, contentAlignment = Alignment.Center,
             ) { AppIcon(id, 60.dp, Modifier.border(2.5.dp, edge, CircleShape).padding(5.dp)) }
         }
     }
@@ -188,7 +187,7 @@ private fun EdgeColors(s: Settings, onPick: (EdgeColor) -> Unit) {
                 val source = remember { MutableInteractionSource() }
                 val color = edgeTone(e, t)
                 val ring by animateColorAsState(if (on) color else Color.Transparent, moving(Motion.tint()), label = "edge color")
-                Box(Modifier.size(44.dp).springy(source, 0.85f).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(false); onPick(e) }.semantics { contentDescription = e.name }, contentAlignment = Alignment.Center) {
+                Box(Modifier.size(44.dp).springy(source, 0.85f).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(); onPick(e) }.semantics { contentDescription = e.name }, contentAlignment = Alignment.Center) {
                     Box(Modifier.size(32.dp).border(2.dp, ring, CircleShape).padding(5.dp).clip(CircleShape).background(color))
                 }
             }
@@ -197,7 +196,7 @@ private fun EdgeColors(s: Settings, onPick: (EdgeColor) -> Unit) {
 }
 
 @Composable
-private fun edgeTone(e: EdgeColor, t: TermTheme): Color = when (e) {
+internal fun edgeTone(e: EdgeColor, t: TermTheme): Color = when (e) {
     EdgeColor.Accent -> rx.accent
     EdgeColor.Text -> rx.content
     else -> Color(t.ansi[listOf(EdgeColor.Red, EdgeColor.Green, EdgeColor.Yellow, EdgeColor.Blue, EdgeColor.Magenta, EdgeColor.Cyan).indexOf(e) + 1])
@@ -214,11 +213,7 @@ private fun PanesDemo(s: Settings) {
     val moving = animated()
     val how = s.activeEdgeMotion
     val style = s.paneMotion
-    val spec: FiniteAnimationSpec<Float> = when (style) {
-        PaneMotion.Snappy -> spring(0.95f, Spring.StiffnessMedium)
-        PaneMotion.Natural -> spring(0.82f, Spring.StiffnessMediumLow)
-        PaneMotion.Off -> snap()
-    }
+    val spec = motion(style)
     var opened by remember { mutableStateOf(style) }
     VisibleEffect(style, how, s.activeEdgeColor, s.activeEdge, moving) {
         suspend fun go(to: Int) {
@@ -241,7 +236,7 @@ private fun PanesDemo(s: Settings) {
     }
     val back = Color(t.background)
     val ink = Color(t.foreground)
-    val tone = if (s.activeEdge) edgeTone(s.activeEdgeColor, t).copy(alpha = s.activeEdgeOpacity) else rx.strokeSubtle
+    val tone = edgeColor(s)
     val line = rx.strokeSubtle
     val well = rx.well
     val marks = listOf(2, 4, 3, 5).map { Color(t.ansi[it]) }

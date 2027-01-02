@@ -33,7 +33,6 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -190,7 +189,7 @@ private fun FontRow(c: Controller, name: String, on: Boolean, onRemove: (() -> U
     val source = remember { MutableInteractionSource() }
     val tap = LocalTap.current
     Row(
-        Modifier.fillMaxWidth().selectable(on, source, LocalIndication.current, role = Role.RadioButton) { if (!on) tap(false); onPick() }.heightIn(min = 68.dp).padding(start = 16.dp, end = if (onRemove != null) 6.dp else 16.dp, top = 11.dp, bottom = 11.dp),
+        Modifier.fillMaxWidth().selectable(on, source, LocalIndication.current, role = Role.RadioButton) { if (!on) tap(); onPick() }.heightIn(min = 68.dp).padding(start = 16.dp, end = if (onRemove != null) 6.dp else 16.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

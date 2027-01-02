@@ -1,9 +1,10 @@
 package dev.rexile.ui
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,7 +25,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -35,20 +35,20 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.rexile.core.*
 import dev.rexile.term.Fonts
 import dev.rexile.term.TerminalView
+import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 class PaneHooks(
     val onView: (String, TerminalView) -> Unit,
@@ -224,7 +224,7 @@ fun PaneView(
     var latest by remember(blockId) { mutableStateOf(true) }
     // Only the server knows that echo is off, so it's asked whenever that may have changed while the keyboard is there. Some
     // keyboards learn or compose whatever they're asked, and Return can do something else after a password.
-    val typing = focused && session.hub.renderer(blockId) == dev.rexile.core.TERMINAL && WindowInsets.isImeVisible
+    val typing = focused && session.hub.renderer(blockId) == TERMINAL && WindowInsets.isImeVisible
     VisibleEffect(session, typing, stream) {
         if (typing && stream == StreamState.Live) try {
             session.output.whenQuiet(quietMs = 150, maxMs = 3_000, initially = true) {
@@ -244,13 +244,13 @@ fun PaneView(
         session.stream(c.graph.foreground.value)
         onDispose { c.graph.releaseTerminal(session) }
     }
-    androidx.lifecycle.compose.LifecycleStartEffect(hub, blockId, holding) {
+    LifecycleStartEffect(hub, blockId, holding) {
         if (holding) hub.show(blockId, true)
         onStopOrDispose { if (holding) hub.show(blockId, false) }
     }
     // Hold the size while it's on screen. The desktop gets its layout back a little after leaving, so that a
     // look at the next pane doesn't reflow this one twice, and at once when the app goes away.
-    androidx.lifecycle.compose.LifecycleStartEffect(session, fit, holding) {
+    LifecycleStartEffect(session, fit, holding) {
         val mine = fit && holding
         if (mine) session.hold(view, true) else session.hold(view, false, 12_000)
         onStopOrDispose { if (mine) session.hold(view, false, 5_000) }
@@ -263,8 +263,8 @@ fun PaneView(
     }
     LaunchedEffect(focused, view) { if (focused) { calls.onView(blockId, view); view.requestFocus() } }
     VisibleEffect(session) {
-        val feedback = if (android.os.Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.REJECT
-            else android.view.HapticFeedbackConstants.LONG_PRESS
+        val feedback = if (android.os.Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT
+            else HapticFeedbackConstants.LONG_PRESS
         session.bell.collect { view.performHapticFeedback(feedback) }
     }
     LaunchedEffect(native) { view.invalidate() }
@@ -297,7 +297,7 @@ fun PaneView(
                         override fun onOpenLink(uri: String, shown: String?) = c.openLink(hub, uri, sessionId, blockId, shown)
                         override fun onPasteFiles(uris: List<android.net.Uri>, done: () -> Unit) { c.sendFiles(hub, sessionId, blockId, uris, done) }
                         override fun onDownload(path: String) { c.downloadFile(hub, sessionId, blockId, path) }
-                        override val canCompose get() = hub.renderer(blockId) == dev.rexile.core.TERMINAL
+                        override val canCompose get() = hub.renderer(blockId) == TERMINAL
                         override fun onCompose(text: String) = calls.onWrite(blockId, text)
                         override fun onFind(text: String) = calls.onFind(blockId, text)
                         override fun onTyping() = c.attention.here()
@@ -366,7 +366,7 @@ fun PaneView(
 private fun Elsewhere(show: Boolean, modifier: Modifier, onFit: () -> Unit) = AnimatedVisibility(show, modifier, enter = fadeIn(tween(200, 500)) + slideInVertically(moving(spring(0.74f, 380f))) { -it / 2 }, exit = fadeOut()) {
     val source = remember { MutableInteractionSource() }
     Floating(Modifier.springy(source, 0.95f)) {
-        Row(Modifier.clickable(source, androidx.compose.foundation.LocalIndication.current, role = Role.Button, onClick = onFit).heightIn(min = 44.dp).padding(start = 14.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.clickable(source, LocalIndication.current, role = Role.Button, onClick = onFit).heightIn(min = 44.dp).padding(start = 14.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Glyphs.MonitorSmartphone, null, Modifier.size(17.dp), tint = rx.secondary)
             Text("Sized for another device", Modifier.padding(start = 9.dp), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), color = rx.secondary, maxLines = 1)
             Text("Fit here", Modifier.padding(start = 10.dp), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp), color = rx.accent, maxLines = 1)
@@ -517,7 +517,7 @@ private fun HistoryControls(session: TerminalSession, view: TerminalView, show: 
                     }
                     Row(
                         Modifier.springy(source, 0.9f).height(44.dp).widthIn(min = 44.dp).clip(CircleShape).background(back)
-                            .clickable(source, androidx.compose.foundation.LocalIndication.current, role = Role.Button) { feel(Feel.Key); view.jumpToEnd() }
+                            .clickable(source, LocalIndication.current, role = Role.Button) { feel(Feel.Key); view.jumpToEnd() }
                             .semantics(mergeDescendants = true) {
                                 liveRegion = LiveRegionMode.Polite
                                 contentDescription = if (fresh) "New output. Jump to it" else "Jump to the newest output"

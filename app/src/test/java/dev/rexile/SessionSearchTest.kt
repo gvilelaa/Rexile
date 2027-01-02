@@ -2,8 +2,6 @@ package dev.rexile
 
 import dev.rexile.core.*
 import dev.rexile.data.Settings
-import dev.rexile.data.decodeSettings
-import dev.rexile.data.encodeSettings
 import dev.rexile.ui.Show
 import dev.rexile.ui.TabRow
 import dev.rexile.ui.searchWords

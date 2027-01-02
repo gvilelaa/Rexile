@@ -196,7 +196,7 @@ internal fun Picture(label: String, on: Boolean, modifier: Modifier, height: Dp,
     val tap = LocalTap.current
     val edge by animateColorAsState(if (on) rx.accent else rx.strokeSubtle, moving(Motion.tint()), label = "picture")
     val ink by animateColorAsState(if (on) rx.content else rx.secondary, moving(Motion.tint()), label = "picture ink")
-    Column(modifier.springy(source, 0.95f).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(false); onSelect() }, horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.springy(source, 0.95f).selectable(on, source, null, role = Role.RadioButton) { if (!on) tap(); onSelect() }, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier.fillMaxWidth().height(height).border(if (on) 2.dp else 1.dp, edge, RoundedCornerShape(17.dp)).padding(if (on) 4.dp else 1.dp).clip(RoundedCornerShape(if (on) 13.dp else 16.dp)).background(rx.well),
             contentAlignment = Alignment.Center, content = picture,

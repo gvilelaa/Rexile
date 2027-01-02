@@ -2,13 +2,14 @@ package dev.rexile
 
 import dev.rexile.core.ActivityState
 import dev.rexile.core.BlockEdit
-import dev.rexile.core.HostState
 import dev.rexile.core.BlockInfo
+import dev.rexile.core.HostState
 import dev.rexile.core.ProgramStatus
+import dev.rexile.core.needsAlertAfter
 import dev.rexile.core.patience
 import dev.rexile.core.reconnectDelay
 import dev.rexile.core.sameTitle
-import dev.rexile.core.needsAlertAfter
+import dev.rexile.net.Pipe
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -62,7 +63,7 @@ class PerformanceTest {
     }
 
     @Test fun pipeCarriesEverythingInOrder() {
-        val pipe = dev.rexile.net.Pipe(1_000)
+        val pipe = Pipe(1_000)
         val data = ByteArray(300_000) { (it * 7).toByte() }
         val writer = kotlin.concurrent.thread {
             var at = 0
@@ -72,7 +73,7 @@ class PerformanceTest {
         assertTrue(data.contentEquals(pipe.input.readBytes()))
         writer.join()
         // A reader that leaves lets a blocked writer go.
-        val full = dev.rexile.net.Pipe(10)
+        val full = Pipe(10)
         val stuck = kotlin.concurrent.thread { runCatching { full.output.write(ByteArray(100)) } }
         full.input.close()
         stuck.join(2_000)
@@ -80,7 +81,7 @@ class PerformanceTest {
     }
 
     @Test(timeout = 3_000) fun singleBytesArriveImmediatelyAndClosingUnblocksReaders() {
-        val pipe = dev.rexile.net.Pipe(8)
+        val pipe = Pipe(8)
         pipe.output.write(255)
         assertEquals(255, pipe.input.read())
         val read = java.util.concurrent.FutureTask { runCatching { pipe.input.read() }.exceptionOrNull() }

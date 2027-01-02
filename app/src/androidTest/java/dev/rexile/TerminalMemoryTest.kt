@@ -2,7 +2,6 @@ package dev.rexile
 
 import android.app.Activity
 import android.app.ActivityManager
-import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.os.Build
 import android.util.Log
@@ -16,6 +15,8 @@ import dev.rexile.core.HostHub
 import dev.rexile.core.LinkState
 import dev.rexile.core.StreamState
 import dev.rexile.core.TerminalSession
+import dev.rexile.core.newSession
+import dev.rexile.core.newTab
 import dev.rexile.data.Host
 import dev.rexile.data.Settings
 import dev.rexile.net.Router
@@ -24,7 +25,6 @@ import dev.rexile.net.Tailscale
 import dev.rexile.term.NativeTerminal
 import dev.rexile.term.TerminalView
 import dev.rexile.term.Themes
-import dev.rexile.ui.Controller
 import dev.rexile.ui.Screen
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,7 +55,7 @@ class TerminalMemoryTest {
     private val context = instrumentation.targetContext
     private val graph = context.graph
     private val arguments = InstrumentationRegistry.getArguments()
-    private val server = arguments.getString("rexServer") ?: "http://10.0.2.2:7399"
+    private val server = rexServer
     private val rounds = arguments.getString("memoryRounds")?.toInt() ?: 2
     private val warm = if (context.getSystemService(ActivityManager::class.java).isLowRamDevice) 2 else 6
 
@@ -266,7 +266,7 @@ class TerminalMemoryTest {
         store.updateSettings { Settings(onboardingComplete = true, setupFinished = true, opening = false, tipsRead = 100, defaults = settings.defaults, manualKeyboard = true, followRex = false, smoothResize = true) }
         val host = Host(name = "Memory", addresses = listOf(server))
         store.putHost(host)
-        val activity = instrumentation.startActivitySync(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val activity = launchApp()
         val made = ArrayList<Pair<String, String>>()
         var hub: HostHub? = null
         try {

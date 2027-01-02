@@ -2,6 +2,7 @@ package dev.rexile.ui
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -43,7 +44,7 @@ internal fun rememberNotificationAccess(c: Controller, onResult: (Boolean) -> Un
     fun show(vararg pages: Intent) {
         for (page in pages) if (runCatching { context.startActivity(page) }.isSuccess) return
     }
-    val details = Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
+    val details = appDetails(context)
     val page = Intent(AndroidSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName)
     val open = { show(page, details) }
     fun explains() = Build.VERSION.SDK_INT >= 33 && activity?.shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS) == true
@@ -64,3 +65,6 @@ internal fun rememberNotificationAccess(c: Controller, onResult: (Boolean) -> Un
         show(Intent(AndroidSettings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(AndroidSettings.EXTRA_APP_PACKAGE, context.packageName).putExtra(AndroidSettings.EXTRA_CHANNEL_ID, id), page, details)
     })
 }
+
+/** Android's page for this app, where a permission that was refused for good can still be given. */
+internal fun appDetails(context: Context) = Intent(AndroidSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

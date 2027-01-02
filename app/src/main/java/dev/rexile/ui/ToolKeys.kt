@@ -27,13 +27,13 @@ internal object ToolKeys {
     private val shellMarks = listOf(text("|"), text("-"), text("/"), text("~"), text(" && ", "&&"))
     private val shellEditing = listOf(
         key("^A", "ctrl+a", note = "start"), key("^E", "ctrl+e", note = "end"), key("^W", "ctrl+w", note = "del word"), key("^U", "ctrl+u", note = "del line"),
-        key("^K", "ctrl+k", note = "del rest"), key("^Y", "ctrl+y", note = "yank"), key("M-.", "alt+.", note = "last arg"), key("^L", "ctrl+l", note = "clear"),
-        key("^D", "ctrl+d", note = "exit"), key("^Z", "ctrl+z", note = "pause"),
+        key("^K", "ctrl+k", note = "del rest"), key("^Y", "ctrl+y", note = "yank"), key("M-.", "alt+.", note = "last arg"), clear,
+        eof, key("^Z", "ctrl+z", note = "pause"),
     )
 
     // PowerShell has no ^A to the start of the line, ^E, ^U or ^D, and Escape clears the line. Older ones lack &&.
     private val powershell = listOf(
-        key("^R", "ctrl+r", note = "history"), key("^C", "ctrl+c"), key("esc", "escape", note = "clear"), text("|"), text("~"), text("\\"), text("-"), text("; ", ";"),
+        search, interruptKey, key("esc", "escape", note = "clear"), text("|"), text("~"), text("\\"), text("-"), text("; ", ";"),
         key("^L", "ctrl+l"), key("^W", "ctrl+w"),
     )
 
@@ -47,7 +47,7 @@ internal object ToolKeys {
     // Git.
 
     /** git itself is in front when it asks about each hunk, or while it talks to a remote. */
-    private val git = listOf(text("y", note = "yes"), text("n", note = "no"), text("q", note = "quit"), text("a", note = "all"), text("d", note = "skip file"), text("s", note = "split"), text("e", note = "edit"), help, enter, stop)
+    private val git = listOf(text("y", note = "yes"), text("n", note = "no"), quit, text("a", note = "all"), text("d", note = "skip file"), text("s", note = "split"), text("e", note = "edit"), help, enter, stop)
     private val lazygit = listOf(
         space.copy(note = "stage"), text("c", note = "commit"), text("a", note = "all"), text("P", note = "push"), text("p", note = "pull"), enter, esc,
         text("["), text("]"), text("z", note = "undo"), help, quit,
@@ -107,17 +107,17 @@ internal object ToolKeys {
 
     // Databases and languages that read a line at a time. Only their own short commands, which work like shortcuts.
 
-    private val lineKeys = listOf(key("^R", "ctrl+r", note = "history"), stop, key("^D", "ctrl+d", note = "exit"), key("^L", "ctrl+l", note = "clear"))
+    private val lineKeys = listOf(search, stop, eof, clear)
     private val psql = listOf(line("\\dt", note = "tables"), text("\\d ", note = "describe")) + lineKeys + listOf(line("\\x", note = "expanded"), line("\\l", note = "databases"), line("\\q", note = "quit"))
     private val sqlite = listOf(line(".tables"), text(".schema ", ".schema"), line(".quit")) + lineKeys
     private val mysql = listOf(text(";"), text("\\G", note = "vertical"), text("\\c", note = "cancel")) + lineKeys
     private val pythonRepl = listOf(text("    ", "⇥4", "indent")) + lineKeys
     private val ipython = listOf(text("?", note = "docs"), key("M-↵", "alt+enter", note = "run")) + lineKeys
     private val nodeRepl = listOf(line(".editor"), line(".break"), line(".exit")) + lineKeys
-    private val iex = listOf(key("^C ^C", "ctrl+c", "ctrl+c", note = "quit"), key("^L", "ctrl+l", note = "clear"))
+    private val iex = listOf(key("^C ^C", "ctrl+c", "ctrl+c", note = "quit"), clear)
     private val ghci = listOf(line(":r", note = "reload"), text(":t ", note = "type"), line(":q", note = "quit")) + lineKeys
     private val julia = listOf(text("?", note = "help"), text("]", note = "packages"), text(";", note = "shell")) + lineKeys
-    private val chat = listOf(text("\"\"\"", note = "multiline"), stop, key("^D", "ctrl+d", note = "exit"), line("/?", note = "help"), line("/bye", note = "exit"))
+    private val chat = listOf(text("\"\"\"", note = "multiline"), stop, eof, line("/?", note = "help"), line("/bye", note = "exit"))
 
     // Dev servers, test watchers and builds.
 
@@ -125,7 +125,7 @@ internal object ToolKeys {
     private val vite = listOf(line("r", "r ↵", "restart"), line("o", "o ↵", "open"), stop, line("u", "u ↵", "urls"), line("c", "c ↵", "clear"), line("h", "h ↵", "help"), line("q", "q ↵", "quit"))
     private val server = listOf(stop, enter, clear)
     private val testWatch = listOf(text("a", note = "all"), text("f", note = "failed"), enter.copy(note = "rerun"), text("p", note = "file"), text("t", note = "name"), text("u", note = "snapshots"), quit, stop)
-    private val flutter = listOf(text("r", note = "reload"), text("R", note = "restart"), text("q", note = "quit"), text("p", note = "paint"), text("o", note = "platform"), text("c", note = "clear"), text("h", note = "help"), text("d", note = "detach"))
+    private val flutter = listOf(text("r", note = "reload"), text("R", note = "restart"), quit, text("p", note = "paint"), text("o", note = "platform"), text("c", note = "clear"), text("h", note = "help"), text("d", note = "detach"))
     private val expo = listOf(text("r", note = "reload"), text("a", note = "Android"), text("i", note = "iOS"), text("w", note = "web"), text("m", note = "menu"), text("j", note = "debugger"), help, stop)
     private val wrangler = listOf(text("b", note = "browser"), text("d", note = "devtools"), text("c", note = "clear"), text("x", note = "exit"), stop)
 
@@ -133,8 +133,8 @@ internal object ToolKeys {
 
     private val install = listOf(stop, text("y", note = "yes"), text("n", note = "no"), enter.copy(note = "default"), key("↓", "down"), space.copy(note = "select"))
     private val plan = listOf(text("yes"), text("no"), enter, stop, key("↑", "up"), key("↓", "down"))
-    private val docker = listOf(stop, key("^P ^Q", "ctrl+p", "ctrl+q", note = "detach"), eof, enter, key("^L", "ctrl+l", note = "clear"))
-    private val remote = listOf(stop, eof, enter, key("^L", "ctrl+l", note = "clear"))
+    private val docker = listOf(stop, key("^P ^Q", "ctrl+p", "ctrl+q", note = "detach"), eof, enter, clear)
+    private val remote = listOf(stop, eof, enter, clear)
     /** ssh reads ~. only at the start of a line, so a Return goes first. */
     private val disconnect = Suggestion("~.", listOf(Suggestion.Press("enter"), Suggestion.Type("~.")), "disconnect")
 
@@ -160,10 +160,7 @@ internal object ToolKeys {
             "micro" -> micro
             "pager", "bat", "delta", "log" -> pager
             "yazi" -> yazi
-            "files" -> when (command) {
-                "ranger" -> ranger
-                else -> files
-            }
+            "files" -> if (command == "ranger") ranger else files
             "htop" -> htop
             "btop" -> btop
             "top" -> top
