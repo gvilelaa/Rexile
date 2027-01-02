@@ -172,12 +172,6 @@ jobs:
           path: app/src/main/cpp/ghostty
           key: *ghostty-key
           fail-on-cache-miss: true
-      - name: Prepare Android native tools
-        if: matrix.check == 'app'
-        run: |
-          if [[ ! -x "$ANDROID_HOME/ndk/$NDK_VERSION/ndk-build" || ! -x "$ANDROID_HOME/cmake/$CMAKE_VERSION/bin/cmake" ]]; then
-            (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" > /dev/null
-          fi
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
       # setup-gradle caches whole tasks. Keep the project state needed to recompile
       # individual files when the task inputs change. Only assembly writes DEX state.
@@ -185,9 +179,10 @@ jobs:
         id: incremental
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          key: debug-v2-${{ hashFiles('gradle/**', 'gradle.properties') }}-${{ github.sha }}
-          restore-keys: debug-v2-${{ hashFiles('gradle/**', 'gradle.properties') }}-
+          key: debug-v3-${{ hashFiles('gradle/**', 'gradle.properties') }}-${{ github.sha }}
+          restore-keys: debug-v3-${{ hashFiles('gradle/**', 'gradle.properties') }}-
           path: &incremental-paths |
+            /usr/local/lib/android/sdk/cmake/3.31.6
             .gradle/*/executionHistory
             .gradle/buildOutputCleanup
             app/build/kotlin/compileDebugKotlin
@@ -196,6 +191,12 @@ jobs:
             app/build/kotlin/compileDebugAndroidTestKotlin
             app/build/intermediates/built_in_kotlinc/debugAndroidTest
             app/build/intermediates/*/debugAndroidTest/dexBuilderDebugAndroidTest
+      - name: Prepare Android native tools
+        if: matrix.check == 'app'
+        run: |
+          if [[ ! -x "$ANDROID_HOME/ndk/$NDK_VERSION/ndk-build" || ! -x "$ANDROID_HOME/cmake/$CMAKE_VERSION/bin/cmake" ]]; then
+            (yes || true) | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" > /dev/null
+          fi
       - name: Run Android checks
         env:
           CHECK: ${{ matrix.check }}
@@ -264,7 +265,7 @@ jobs:
             /usr/local/lib/android/sdk/system-images/android-36/google_apis/x86_64
             /home/runner/work/_temp/avd
           key: &android-key android-36-${{ hashFiles('scripts/ci-emulator.sh') }}
-      - name: Start the emulator
+      - name: Start the emulators
         run: scripts/ci-emulator.sh start
       - name: Wait for the app
         env:
@@ -275,21 +276,21 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
-        run: scripts/connected-tests.py emulator-5554 --shard "$SHARD/$SHARDS" --times times.json
-      - name: Keep the log of the device
+        run: scripts/ci-emulator.sh test "$SHARD" "$SHARDS"
+      - name: Keep the logs of the emulators
         if: failure() && steps.tests.outcome == 'failure'
         run: |
-          cp "$RUNNER_TEMP/emulator.log" .
-          timeout 30 adb -s emulator-5554 logcat -d > logcat.txt
+          cp "$RUNNER_TEMP"/*.log .
+          scripts/ci-emulator.sh logs
       - name: Keep the results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: connected-${{ matrix.shard }}
           path: |
-            times.json
-            logcat.txt
-            emulator.log
+            times-*.json
+            logcat-*.txt
+            *.log
           if-no-files-found: ignore
           retention-days: 7
       - name: Keep Android as it is after booting
